@@ -1,0 +1,89 @@
+# DBeagle Testing
+
+## Quality Strategy
+
+The plan assumes three layers of validation:
+
+1. Rust unit tests for the core data engine and parser behavior
+2. TypeScript unit tests for orchestration and VS Code-facing logic
+3. Integration tests for the end-to-end extension workflow
+
+CI should enforce type safety, correctness, and performance regressions before release packaging.
+
+## Rust Unit Tests (`cargo test`)
+
+- ResultStore correctness: ingest, sort, filter, paginate, aggregate
+- Sort stability and edge cases such as null handling, empty sets, and single-row inputs
+- Filter predicate matching for regex, ranges, and nulls
+- CSV and JSON export correctness
+- SQL parser behavior for validation, completion context, and formatting
+- Benchmark coverage for sort/filter at 10K, 100K, and 1M rows
+
+## TypeScript Unit Tests (Vitest)
+
+- Driver interface compliance with mocked Trino HTTP behavior
+- Native binding wrapper behavior with the Rust addon mocked
+- Cache manager TTL and invalidation behavior
+- Connection config validation
+
+## Integration Tests (`@vscode/test-electron`)
+
+- Tree view rendering and navigation
+- Command registration and command execution
+- Full query pipeline: execute -> Rust ingest -> sort -> page -> webview display
+- Webview panel lifecycle
+- IntelliSense provider responses
+- Settings integration
+
+## Performance Benchmarks (`test/bench/`)
+
+Automated benchmarks should run via `cargo bench` and a Vitest harness that calls the native module.
+
+| Benchmark | Target | Fail Threshold |
+| --- | --- | --- |
+| Sort 100K rows (1 col) | <100ms | 200ms |
+| Sort 100K rows (3 cols) | <200ms | 400ms |
+| Sort 500K rows (1 col) | <500ms | 1s |
+| Filter 100K rows (regex) | <50ms | 100ms |
+| Filter 500K rows (regex) | <250ms | 500ms |
+| Export 100K rows CSV | <200ms | 400ms |
+| Export 500K rows CSV | <1s | 2s |
+| SQL parse (complex query) | <10ms | 50ms |
+| Ingest 100K rows (MessagePack -> columnar) | <100ms | 200ms |
+
+If any benchmark exceeds the fail threshold in CI, the build should fail.
+
+## Manual Testing Matrix
+
+- [ ] Fresh install activation time stays under 100ms
+- [ ] Connect to Trino, browse schema, and run a query end to end
+- [ ] Sort and filter a 100K+ row result set with no UI freeze
+- [ ] Complete a 500K-row sort in under 200ms after ingestion
+- [ ] Cancel a long-running query
+- [ ] Reconnect after a network interruption
+- [ ] Use multiple simultaneous connections
+- [ ] Verify missing-native-module failures are clear and block activation
+
+## Performance Budgets
+
+| Metric | Target | Powered By |
+| --- | --- | --- |
+| Extension activation | <100ms | Lazy activation, esbuild |
+| Tree view first paint | <200ms after connect | Lazy tree, cached metadata |
+| Result display after last row received | <500ms | Rust ingest + first `get_page` |
+| Sort 100K rows | <100ms | Rust Rayon parallel sort |
+| Filter 100K rows | <50ms | Rust regex/predicate engine |
+| CSV export 100K rows | <200ms | Rust streaming file I/O |
+| SQL parse (autocomplete) | <10ms | `sqlparser-rs` WASM |
+| Result grid scroll | 60fps, no dropped frames | Page-based rendering |
+| Extension bundle size | <8MB per platform | Native binary + WASM + JS |
+| Memory (idle, 1 connection) | <50MB | Lean extension host behavior |
+| Memory (1 connection, 100K rows) | <150MB steady-state | Rust columnar storage, with temporary JS-side ingest overhead |
+
+## CI and Release Gates
+
+- Run lint, typecheck, Rust tests, Rust benchmarks, and Vitest in CI
+- Build release artifacts for supported platforms
+- Include the SQL parser WASM artifact in every package
+- Block regressions on benchmark thresholds
+- Keep release builds optimized for runtime performance, not just binary size
