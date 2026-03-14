@@ -15,7 +15,7 @@ A fast, lightweight VS Code extension for read-only database exploration and que
 1. **Performance is non-negotiable**: Sub-100ms activation, lazy everything, stream results, and use Rust-powered data operations where it matters.
 2. **Zero friction**: Connect and query in under 30 seconds from install.
 3. **Read-only by design**: Query, explore, visualize. No writes, no accidents.
-4. **Inline-feeling results**: Results should stay close to the query workflow, not feel like a separate tool.
+4. **Editor-adjacent results**: Results should stay anchored to the active query workflow without pretending they are literal in-editor cells.
 5. **Native feel**: Lean on VS Code's native UI patterns instead of fighting them.
 6. **No JVM dependency**: TypeScript + Rust only. No Java, no Python, no external runtimes.
 7. **Progressive disclosure**: Simple by default, powerful when needed.
@@ -29,7 +29,10 @@ A fast, lightweight VS Code extension for read-only database exploration and que
 |                     |    | +--------------------------------------+ |
 |                     |    | | Editor Area                          | |
 |                     |    | |  SQL Query                           | |
-|                     |    | |  Result Grid                         | |
+|                     |    | +--------------------------------------+ |
+|                     |    | +--------------------------------------+ |
+|                     |    | | Result View (Bottom Panel)           | |
+|                     |    | |  Grid                                | |
 |                     |    | |  + Charts                            | |
 |                     |    | +--------------------------------------+ |
 |                     |    | +-------------------+                   |
@@ -81,23 +84,23 @@ A fast, lightweight VS Code extension for read-only database exploration and que
 Query Results (from DB)
     |
     v
-TypeScript: receive rows from driver
+TypeScript: receive streamed pages from driver
     |
     v
-Rust (napi-rs): ingest into columnar ResultStore
-    |-- MessagePack-encoded Buffer from JS
-    |-- column-oriented layout for cache-friendly operations
+Rust (napi-rs): append pages into a Streaming ResultStore
+    |-- MessagePack-encoded page from JS
+    |-- append-only ingest into columnar storage
     |
-    |-- get_page(sort, filter, offset, limit) -> one page
-    |-- export_csv(path, sort, filter)        -> stream to file
-    |-- aggregate(column, fn, filter)         -> chart stats
+    |-- once pageSize rows exist: get_page(0, pageSize) -> first render
+    |-- while streaming: expose row count + progress state
+    |-- on completion: finalize store for full sort/filter/export/charting
     |
     | (page data returned as MessagePack Buffer)
     v
-TypeScript: decode page, send to webview via postMessage
+TypeScript: decode page, send to result webview via postMessage
     |
     v
-Webview: render grid / chart
+Webview: render result view / chart
 ```
 
 ## Project Structure
@@ -283,6 +286,20 @@ Preferred order:
 
 Once data is in Rust, sort/filter/page/export should stay in Rust until a page comes back to JS.
 
+### Streaming Result Materialization
+
+The MVP should not buffer an entire query result in JavaScript before anything is shown. That is simple to implement, but it creates the wrong performance profile for a tool that is explicitly performance-first.
+
+Chosen direction:
+
+1. Create a streaming Rust-side result builder when a query starts.
+2. Forward each driver page into Rust immediately.
+3. Render the first grid page as soon as enough rows have been materialized.
+4. Keep the result view visibly marked as `streaming` while the query is still running.
+5. Finalize the store when the query completes, then enable full-dataset sort, filter, export, and chart actions.
+
+For MVP, this means partial visibility arrives early, but full-dataset operations are only considered authoritative after finalization. That keeps semantics clear and avoids misleading users with sorts or charts over incomplete data.
+
 ### Columnar Storage in Rust
 
 ```text
@@ -351,15 +368,27 @@ Decision: esbuild, with separate `tsc --noEmit` type checking.
 
 ### Results UI Strategy
 
-The plan aims for a DataGrip-like feel, but the practical implementation is a bottom panel webview with per-editor state and a detach flow.
+The goal is query-adjacent results, not literal inline rendering inside the editor buffer. In VS Code terms, the right implementation is a bottom-panel result view that follows the active SQL editor, plus a detach flow when the user wants side-by-side work.
 
 | Approach | Pros | Cons |
 | --- | --- | --- |
-| Panel webview | Native panel placement, persistent, resizable | Singleton, so results are not literally embedded inside each editor |
-| Editor split | Closer to per-file results | `setEditorLayout` is global |
+| Panel webview | Native panel placement, persistent, resizable, editor-adjacent | Singleton, so results are not literally embedded inside each editor |
+| Editor split | Closer to per-file layout | `setEditorLayout` is global |
 | Custom editor | Full control | Heavy and disruptive |
 
-Decision: bottom panel webview plus per-editor result state and a detachable panel.
+Decision: bottom-panel webview plus per-editor result state and a detachable panel. The docs should describe this as an editor-adjacent result surface, not truly inline results.
+
+### Charting MVP Choice
+
+Decision: use `Chart.js` in the webview for Phase 1 and Phase 2 charting.
+
+Why this is the right MVP choice:
+
+- It is the simplest path to bar, line, pie, and scatter charts with consistent scales, legends, and PNG export.
+- Performance is good enough because the webview should receive aggregated or otherwise bounded chart data from Rust, not raw 500K-row series.
+- It keeps the charting surface maintainable while the rest of the product is still being proven.
+
+Pure canvas remains an optimization option later, but it is not the MVP direction.
 
 ### Read-Only Scope
 
@@ -424,7 +453,7 @@ Warming: Fetch catalogs on connect, lazy-load everything else
 | Package | Purpose | Size |
 | --- | --- | --- |
 | `trino-client` | Trino/Presto connectivity | ~50KB |
-| `chart.js` | Charting in the result webview | ~65KB minified |
+| `chart.js` | Selected MVP charting library for the result webview | ~65KB minified |
 | `@msgpack/msgpack` | MessagePack encode/decode | ~30KB |
 | `pg` | PostgreSQL support | ~200KB |
 | `mysql2` | MySQL support | ~300KB |

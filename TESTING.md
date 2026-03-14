@@ -13,6 +13,7 @@ CI should enforce type safety, correctness, and performance regressions before r
 ## Rust Unit Tests (`cargo test`)
 
 - ResultStore correctness: ingest, sort, filter, paginate, aggregate
+- Streaming builder correctness: append, finalize, and partial page availability
 - Sort stability and edge cases such as null handling, empty sets, and single-row inputs
 - Filter predicate matching for regex, ranges, and nulls
 - CSV and JSON export correctness
@@ -30,8 +31,9 @@ CI should enforce type safety, correctness, and performance regressions before r
 
 - Tree view rendering and navigation
 - Command registration and command execution
-- Full query pipeline: execute -> Rust ingest -> sort -> page -> webview display
+- Full query pipeline: execute -> Rust streaming ingest -> first page render -> finalize -> full result interactions
 - Webview panel lifecycle
+- Streaming result lifecycle, including partial-state UI and final-state UI
 - IntelliSense provider responses
 - Settings integration
 
@@ -49,7 +51,7 @@ Automated benchmarks should run via `cargo bench` and a Vitest harness that call
 | Export 100K rows CSV | <200ms | 400ms |
 | Export 500K rows CSV | <1s | 2s |
 | SQL parse (complex query) | <10ms | 50ms |
-| Ingest 100K rows (MessagePack -> columnar) | <100ms | 200ms |
+| Ingest 100K rows (streamed MessagePack -> columnar) | <100ms | 200ms |
 
 If any benchmark exceeds the fail threshold in CI, the build should fail.
 
@@ -57,12 +59,14 @@ If any benchmark exceeds the fail threshold in CI, the build should fail.
 
 - [ ] Fresh install activation time stays under 100ms
 - [ ] Connect to Trino, browse schema, and run a query end to end
+- [ ] First result page appears before the full query finishes on long-running streams
 - [ ] Sort and filter a 100K+ row result set with no UI freeze
 - [ ] Complete a 500K-row sort in under 200ms after ingestion
 - [ ] Cancel a long-running query
 - [ ] Reconnect after a network interruption
 - [ ] Use multiple simultaneous connections
 - [ ] Verify missing-native-module failures are clear and block activation
+- [ ] Verify charting uses the selected MVP library and behaves correctly after result finalization
 
 ## Performance Budgets
 
@@ -70,7 +74,8 @@ If any benchmark exceeds the fail threshold in CI, the build should fail.
 | --- | --- | --- |
 | Extension activation | <100ms | Lazy activation, esbuild |
 | Tree view first paint | <200ms after connect | Lazy tree, cached metadata |
-| Result display after last row received | <500ms | Rust ingest + first `get_page` |
+| Result first paint after enough rows for page 1 | <200ms | Streaming ingest + immediate `get_page(0, pageSize)` |
+| Result ready for full interactions after last row received | <500ms | Rust finalize + stable first page |
 | Sort 100K rows | <100ms | Rust Rayon parallel sort |
 | Filter 100K rows | <50ms | Rust regex/predicate engine |
 | CSV export 100K rows | <200ms | Rust streaming file I/O |
@@ -78,7 +83,7 @@ If any benchmark exceeds the fail threshold in CI, the build should fail.
 | Result grid scroll | 60fps, no dropped frames | Page-based rendering |
 | Extension bundle size | <8MB per platform | Native binary + WASM + JS |
 | Memory (idle, 1 connection) | <50MB | Lean extension host behavior |
-| Memory (1 connection, 100K rows) | <150MB steady-state | Rust columnar storage, with temporary JS-side ingest overhead |
+| Memory (1 connection, 100K rows) | <150MB steady-state | Rust columnar storage, without full-result JS buffering |
 
 ## CI and Release Gates
 

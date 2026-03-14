@@ -19,6 +19,7 @@ All tasks are intentionally reset to unchecked so this document can serve as a c
 - [ ] Initialize the Cargo workspace with the `native/` crate
 - [ ] Configure napi-rs with `@napi-rs/cli`
 - [ ] Implement `ResultStore` as columnar in-memory storage
+- [ ] Add a streaming builder or append/finalize path so results can materialize incrementally
 - [ ] Add page retrieval, counting, export, aggregate, and search APIs
 - [ ] Use MessagePack between JS and Rust
 - [ ] Use Rayon for parallel sort/filter
@@ -96,18 +97,20 @@ All tasks are intentionally reset to unchecked so this document can serve as a c
 - [ ] Record query history metadata
 - [ ] Use the planned pipeline:
   1. Validate SQL for read-only safety
-  2. Stream pages from the driver
-  3. Accumulate the full row buffer
-  4. Ingest the full buffer into Rust
-  5. Request the first page from Rust
-  6. Render after full ingestion for MVP
+  2. Create a streaming Rust result builder
+  3. Stream pages from the driver directly into Rust
+  4. Render the first page as soon as `pageSize` rows are materialized
+  5. Keep the result view in a visible streaming state with live progress and cancel support
+  6. Finalize the store on completion, then enable full sort/filter/export/charting actions
 
-### 1.10 Result Grid
+### 1.10 Result View (Editor-Adjacent Grid)
 
 - [ ] Register a bottom-panel `WebviewViewProvider`
 - [ ] Maintain per-editor result state
 - [ ] Add a detach flow into a `WebviewPanel`
+- [ ] Treat the panel as an editor-adjacent result surface, not literal inline editor content
 - [ ] Show tabular results
+- [ ] Show a clear streaming / partial-results state while the query is still materializing
 - [ ] Show data-type-aware column headers
 - [ ] Add page-based navigation
 - [ ] Add column sorting
@@ -125,10 +128,13 @@ All tasks are intentionally reset to unchecked so this document can serve as a c
 - [ ] Add a chart/grid toggle
 - [ ] Auto-detect chart-friendly columns
 - [ ] Support bar, line, pie, and scatter charts
+- [ ] Use `Chart.js` for MVP chart rendering
+- [ ] Feed charts with aggregated or otherwise bounded data from Rust
 - [ ] Let users map X and Y columns
 - [ ] Export charts as PNG
 - [ ] Respect VS Code themes
 - [ ] Use Rust aggregations as the chart data source
+- [ ] Enable full chart interactions only after the query result has finalized
 
 ### 1.12 Status Bar
 
@@ -250,7 +256,7 @@ All tasks are intentionally reset to unchecked so this document can serve as a c
 - [ ] Add saved queries and snippets
 - [ ] Add parameterized query prompts
 - [ ] Add EXPLAIN and EXPLAIN ANALYZE visualization
-- [ ] Support multiple inline result sets per editor
+- [ ] Support multiple result sets per editor session within the result view
 
 ## Implementation Order
 
@@ -265,7 +271,7 @@ Phase 1 (MVP - Read-Only Trino Explorer with Rust Core):
 1.7  Connection manager + secret storage
 1.8  Connection tree view
 1.9  Query execution
-1.10 Result grid
+1.10 Result view
 1.11 Basic charting
 1.12 Status bar
 1.13 Connection form
@@ -295,7 +301,6 @@ Phase 3:
 - Quick data preview on tree hover
 - Multi-connection query execution and diffing
 - Marketplace release process and changelog automation
-- Final charting library choice
 - Degree of read-only enforcement configurability
 - Shared workspace connections and saved queries
 - Arrow IPC as an alternative to MessagePack in later phases
