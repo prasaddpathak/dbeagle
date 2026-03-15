@@ -47,11 +47,11 @@ All tasks are intentionally reset to unchecked so this document can serve as a c
 
 ### 1.5 Driver Abstraction Layer
 
-- [ ] Define the `DatabaseDriver` interface
-- [ ] Define connection, result, and result-page types
-- [ ] Separate small bounded queries from streamed user queries
-- [ ] Keep the driver layer read-only
-- [ ] Ensure raw driver rows feed directly into Rust after retrieval
+- [x] Define the `DatabaseDriver` interface
+- [x] Define connection, result, and result-page types
+- [x] Separate small bounded queries from streamed user queries
+- [x] Keep the driver layer read-only
+- [x] Ensure raw driver rows feed directly into Rust after retrieval
 
 ### 1.6 Trino Driver Implementation
 

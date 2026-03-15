@@ -3,7 +3,9 @@ import { ExtensionContext, window } from 'vscode';
 import { getConfiguration } from './config';
 import { registerCommands } from './commands';
 import { VIEW_IDS } from './constants';
+import { DriverRegistry } from './drivers/registry';
 import { ConnectionManager } from './managers/connectionManager';
+import { DriverManager } from './managers/driverManager';
 import { ConnectionTreeProvider } from './providers/connectionTreeProvider';
 import { initializeNativeBinding } from './native/nativeBinding';
 import { initializeSqlParser } from './sql/sqlParser';
@@ -15,6 +17,8 @@ export async function activate(context: ExtensionContext): Promise<void> {
   initializeNativeBinding(configuration.nativeThreads);
   initializeSqlParser();
   const connectionManager = new ConnectionManager(context);
+  const driverRegistry = new DriverRegistry();
+  const driverManager = new DriverManager(connectionManager, driverRegistry);
   const connectionTreeProvider = new ConnectionTreeProvider(connectionManager);
   const connectionStatusBar = new ConnectionStatusBar(connectionManager);
 
@@ -27,7 +31,7 @@ export async function activate(context: ExtensionContext): Promise<void> {
 
   context.subscriptions.push(
     window.registerTreeDataProvider(VIEW_IDS.connections, connectionTreeProvider),
-    ...registerCommands(connectionManager, connectionTreeProvider),
+    ...registerCommands(connectionManager, driverManager, connectionTreeProvider),
   );
 
   if (configuration.blockMutations) {

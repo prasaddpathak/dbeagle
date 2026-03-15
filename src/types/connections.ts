@@ -1,7 +1,9 @@
+export type ConnectionDriverId = 'trino';
+
 export interface StoredConnectionConfig {
   readonly id: string;
   readonly name: string;
-  readonly driver: 'trino';
+  readonly driver: ConnectionDriverId;
   readonly host: string;
   readonly port: number;
   readonly catalog?: string;
@@ -15,7 +17,7 @@ export interface StoredConnectionConfig {
 
 export interface ConnectionDraft {
   readonly name: string;
-  readonly driver: 'trino';
+  readonly driver: ConnectionDriverId;
   readonly host: string;
   readonly port: number;
   readonly catalog?: string;
