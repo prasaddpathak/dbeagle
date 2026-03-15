@@ -11,7 +11,7 @@ export interface NativeColumnDefinition {
 
 export interface NativeResultPageInput {
   readonly columns: readonly NativeColumnDefinition[];
-  readonly rows: readonly unknown[][];
+  readonly rows: readonly (readonly unknown[])[];
 }
 
 export interface NativeSortCriterion {

@@ -8,7 +8,9 @@ import {
 
 import { getConfiguration } from './config';
 import { COMMANDS, VIEW_IDS } from './constants';
+import { getDriverDisplayName } from './drivers/interfaces';
 import { ConnectionManager } from './managers/connectionManager';
+import { DriverManager } from './managers/driverManager';
 import { ConnectionTreeProvider } from './providers/connectionTreeProvider';
 import {
   ConnectionDraft,
@@ -104,9 +106,10 @@ async function promptForConnectionDraft(
     readonly includePassword?: boolean;
   } = {},
 ): Promise<ConnectionDraft | undefined> {
+  const driverLabel = seed.driver ? getDriverDisplayName(seed.driver) : 'Trino';
   const name = await promptForText(
     'Connection name',
-    'Local Trino',
+    `Local ${driverLabel}`,
     {
       value: seed.name,
       validateInput: (value) => (value.trim().length === 0 ? 'A connection name is required.' : undefined),
@@ -117,7 +120,7 @@ async function promptForConnectionDraft(
   }
 
   const host = await promptForText(
-    'Trino host',
+    `${driverLabel} host`,
     'trino.example.com',
     {
       value: seed.host,
@@ -129,7 +132,7 @@ async function promptForConnectionDraft(
   }
 
   const portRaw = await promptForText(
-    'Trino port',
+    `${driverLabel} port`,
     '8080',
     {
       value: typeof seed.port === 'number' ? String(seed.port) : undefined,
@@ -261,6 +264,7 @@ async function promptForPasswordUpdate(hasSavedPassword: boolean): Promise<Conne
 
 async function chooseConnection(
   connectionManager: ConnectionManager,
+  driverManager: DriverManager,
 ): Promise<StoredConnectionConfig | 'create' | undefined> {
   const connections = connectionManager.getConnections();
 
@@ -273,11 +277,13 @@ async function chooseConnection(
       ...connections.map((connection) => ({
         label: connection.name,
         description: `${connection.host}:${connection.port}`,
-        detail: connection.catalog ? `Catalog: ${connection.catalog}` : 'Saved Trino connection',
+        detail: connection.catalog
+          ? `${driverManager.getDriverDisplayName(connection.driver)} • Catalog: ${connection.catalog}`
+          : `Saved ${driverManager.getDriverDisplayName(connection.driver)} connection`,
         connection,
       })),
       {
-        label: 'Add new Trino connection',
+        label: `Add new ${driverManager.getDriverDisplayName('trino')} connection`,
         description: 'Create and save a connection',
         detail: 'Stored in DBeagle settings, password kept in SecretStorage',
         connection: 'create' as const,
@@ -296,6 +302,7 @@ async function chooseConnection(
 
 async function chooseSavedConnection(
   connectionManager: ConnectionManager,
+  driverManager: DriverManager,
   title: string,
 ): Promise<StoredConnectionConfig | undefined> {
   const connections = connectionManager.getConnections();
@@ -309,7 +316,9 @@ async function chooseSavedConnection(
     connections.map((connection) => ({
       label: connection.name,
       description: `${connection.host}:${connection.port}`,
-      detail: connection.catalog ? `Catalog: ${connection.catalog}` : 'Saved Trino connection',
+      detail: connection.catalog
+        ? `${driverManager.getDriverDisplayName(connection.driver)} • Catalog: ${connection.catalog}`
+        : `Saved ${driverManager.getDriverDisplayName(connection.driver)} connection`,
       connection,
     })),
     {
@@ -326,13 +335,14 @@ async function chooseSavedConnection(
 async function resolveConnection(
   value: unknown,
   connectionManager: ConnectionManager,
+  driverManager: DriverManager,
   title: string,
 ): Promise<StoredConnectionConfig | undefined> {
   if (isConnectionSelectionArg(value)) {
     return connectionManager.getConnection(value.connectionId);
   }
 
-  return chooseSavedConnection(connectionManager, title);
+  return chooseSavedConnection(connectionManager, driverManager, title);
 }
 
 async function createConnection(
@@ -361,6 +371,7 @@ async function connectToConnection(
 
 export function registerCommands(
   connectionManager: ConnectionManager,
+  driverManager: DriverManager,
   connectionTreeProvider: ConnectionTreeProvider,
 ) {
   const registrations = [
@@ -376,7 +387,7 @@ export function registerCommands(
     commands.registerCommand(COMMANDS.connect, async (value?: unknown) => {
       const selected = isConnectionSelectionArg(value)
         ? connectionManager.getConnection(value.connectionId)
-        : await chooseConnection(connectionManager);
+        : await chooseConnection(connectionManager, driverManager);
       if (!selected) {
         return;
       }
@@ -402,7 +413,12 @@ export function registerCommands(
       await window.showInformationMessage(`Disconnected from ${activeConnection.name}.`);
     }),
     commands.registerCommand(COMMANDS.editConnection, async (value?: unknown) => {
-      const connection = await resolveConnection(value, connectionManager, 'Select a connection to edit');
+      const connection = await resolveConnection(
+        value,
+        connectionManager,
+        driverManager,
+        'Select a connection to edit',
+      );
       if (!connection) {
         return;
       }
@@ -434,7 +450,12 @@ export function registerCommands(
       }
     }),
     commands.registerCommand(COMMANDS.removeConnection, async (value?: unknown) => {
-      const connection = await resolveConnection(value, connectionManager, 'Select a connection to remove');
+      const connection = await resolveConnection(
+        value,
+        connectionManager,
+        driverManager,
+        'Select a connection to remove',
+      );
       if (!connection) {
         return;
       }
@@ -453,7 +474,12 @@ export function registerCommands(
       await window.showInformationMessage(`Removed connection ${connection.name}.`);
     }),
     commands.registerCommand(COMMANDS.duplicateConnection, async (value?: unknown) => {
-      const connection = await resolveConnection(value, connectionManager, 'Select a connection to duplicate');
+      const connection = await resolveConnection(
+        value,
+        connectionManager,
+        driverManager,
+        'Select a connection to duplicate',
+      );
       if (!connection) {
         return;
       }
@@ -489,7 +515,7 @@ export function registerCommands(
       }
 
       if (!activeConnection) {
-        await window.showWarningMessage('Connect to Trino before running a DBeagle query.');
+        await window.showWarningMessage('Connect to a database before running a DBeagle query.');
         return;
       }
 
@@ -498,14 +524,45 @@ export function registerCommands(
         return;
       }
 
+      const streamRequest = driverManager.createStreamQueryRequest(sql, {
+        pageSize: configuration.resultGridPageSize,
+        timeoutSeconds: activeConnection.timeoutSeconds ?? configuration.queryTimeoutSeconds,
+      });
       const preview = sql.length > 160 ? `${sql.slice(0, 157)}...` : sql;
+      const driver = driverManager.getDriver(activeConnection);
+      if (!driver) {
+        await window.showInformationMessage(
+          `Driver abstraction ready for ${driverManager.getDriverDisplayName(activeConnection.driver)}, but the runtime driver is not registered yet. Phase 1.6 will wire streaming execution.\n\n${preview}`,
+        );
+        return;
+      }
+
       await window.showInformationMessage(
-        `Query pipeline scaffold ready for ${activeConnection.name}. Next step: wire Trino streaming execution.\n\n${preview}`,
+        `Prepared a ${streamRequest.kind} query for ${activeConnection.name} with page size ${streamRequest.pageSize}. Next step: hand it to the ${driver.displayName} driver.\n\n${preview}`,
       );
     }),
     commands.registerCommand(COMMANDS.refreshSchema, async () => {
       connectionTreeProvider.refresh();
-      await window.showInformationMessage('Schema refresh scaffolded. Metadata loading lands in the upcoming driver phase.');
+
+      const activeConnection = connectionManager.getActiveConnection();
+      if (!activeConnection) {
+        await window.showInformationMessage(
+          'Schema refresh scaffolded. Connect to a database to route metadata queries through the driver layer in phase 1.6.',
+        );
+        return;
+      }
+
+      const metadataRequest = driverManager.createBoundedQueryRequest(
+        'select 1',
+        {
+          rowLimit: 1,
+          purpose: 'metadata',
+          timeoutSeconds: activeConnection.timeoutSeconds ?? getConfiguration().queryTimeoutSeconds,
+        },
+      );
+      await window.showInformationMessage(
+        `Schema refresh will use ${metadataRequest.kind} metadata queries through the ${driverManager.getDriverDisplayName(activeConnection.driver)} driver once phase 1.6 lands.`,
+      );
     }),
     commands.registerCommand(COMMANDS.focusConnections, async () => {
       await commands.executeCommand(`${VIEW_IDS.connections}.focus`);
