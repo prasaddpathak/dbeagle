@@ -9,6 +9,7 @@ import { ConnectionManager } from './managers/connectionManager';
 import { DriverManager } from './managers/driverManager';
 import { ConnectionTreeProvider } from './providers/connectionTreeProvider';
 import { initializeNativeBinding } from './native/nativeBinding';
+import { QueryExecutionManager } from './query/executionManager';
 import { initializeSqlParser } from './sql/sqlParser';
 import { ConnectionStatusBar } from './status/connectionStatusBar';
 
@@ -22,8 +23,14 @@ export async function activate(context: ExtensionContext): Promise<void> {
   const driverManager = new DriverManager(connectionManager, driverRegistry);
   const connectionTreeProvider = new ConnectionTreeProvider(connectionManager, driverManager);
   const connectionStatusBar = new ConnectionStatusBar(connectionManager);
+  const queryExecutionManager = new QueryExecutionManager(
+    driverManager,
+    nativeBinding,
+    context.workspaceState,
+  );
 
   context.subscriptions.push(connectionStatusBar);
+  context.subscriptions.push(queryExecutionManager);
   context.subscriptions.push(
     connectionManager.onDidChangeConnections(() => {
       connectionStatusBar.update();
@@ -32,7 +39,13 @@ export async function activate(context: ExtensionContext): Promise<void> {
 
   context.subscriptions.push(
     window.registerTreeDataProvider(VIEW_IDS.connections, connectionTreeProvider),
-    ...registerCommands(connectionManager, driverManager, connectionTreeProvider, nativeBinding),
+    ...registerCommands(
+      connectionManager,
+      driverManager,
+      connectionTreeProvider,
+      nativeBinding,
+      queryExecutionManager,
+    ),
   );
 
   if (configuration.blockMutations) {

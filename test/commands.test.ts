@@ -120,6 +120,7 @@ describe('registerCommands', () => {
         refresh,
       } as unknown as import('../src/providers/connectionTreeProvider').ConnectionTreeProvider,
       {} as import('../src/native/nativeBinding').NativeBinding,
+      { executeEditorQuery: vi.fn() } as unknown as import('../src/query/executionManager').QueryExecutionManager,
     );
 
     queueConnectionDraftPrompts({
@@ -189,6 +190,7 @@ describe('registerCommands', () => {
         refresh,
       } as unknown as import('../src/providers/connectionTreeProvider').ConnectionTreeProvider,
       {} as import('../src/native/nativeBinding').NativeBinding,
+      { executeEditorQuery: vi.fn() } as unknown as import('../src/query/executionManager').QueryExecutionManager,
     );
 
     queueConnectionDraftPrompts({
@@ -265,6 +267,7 @@ describe('registerCommands', () => {
         refresh,
       } as unknown as import('../src/providers/connectionTreeProvider').ConnectionTreeProvider,
       {} as import('../src/native/nativeBinding').NativeBinding,
+      { executeEditorQuery: vi.fn() } as unknown as import('../src/query/executionManager').QueryExecutionManager,
     );
 
     queueConnectionDraftPrompts({
@@ -351,6 +354,7 @@ describe('registerCommands', () => {
         refresh: vi.fn(),
       } as unknown as import('../src/providers/connectionTreeProvider').ConnectionTreeProvider,
       {} as import('../src/native/nativeBinding').NativeBinding,
+      { executeEditorQuery: vi.fn() } as unknown as import('../src/query/executionManager').QueryExecutionManager,
     );
 
     await registeredCommands.get(COMMANDS.previewTable)?.({
@@ -400,6 +404,7 @@ describe('registerCommands', () => {
         refresh: vi.fn(),
       } as unknown as import('../src/providers/connectionTreeProvider').ConnectionTreeProvider,
       {} as import('../src/native/nativeBinding').NativeBinding,
+      { executeEditorQuery: vi.fn() } as unknown as import('../src/query/executionManager').QueryExecutionManager,
     );
 
     await registeredCommands.get(COMMANDS.previewTable)?.({
@@ -440,6 +445,7 @@ describe('registerCommands', () => {
         refresh,
       } as unknown as import('../src/providers/connectionTreeProvider').ConnectionTreeProvider,
       {} as import('../src/native/nativeBinding').NativeBinding,
+      { executeEditorQuery: vi.fn() } as unknown as import('../src/query/executionManager').QueryExecutionManager,
     );
 
     await registeredCommands.get(COMMANDS.refreshSchema)?.({

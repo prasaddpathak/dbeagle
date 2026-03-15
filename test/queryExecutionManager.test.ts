@@ -1,0 +1,508 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+
+const vscodeMocks = vi.hoisted(() => {
+  class Position {
+    constructor(
+      readonly line: number,
+      readonly character: number,
+    ) {}
+  }
+
+  class Range {
+    constructor(
+      readonly start: Position,
+      readonly end: Position,
+    ) {}
+  }
+
+  class Diagnostic {
+    constructor(
+      readonly range: Range,
+      readonly message: string,
+      readonly severity: number,
+    ) {}
+  }
+
+  const diagnosticCollection = {
+    set: vi.fn(),
+    delete: vi.fn(),
+    dispose: vi.fn(),
+  };
+
+  const withProgress = vi.fn(async (_options: unknown, task: (...args: unknown[]) => Promise<unknown>) =>
+    task(
+      { report: vi.fn() },
+      {
+        onCancellationRequested: vi.fn(),
+      },
+    ),
+  );
+
+  return {
+    Position,
+    Range,
+    Diagnostic,
+    diagnosticCollection,
+    withProgress,
+  };
+});
+
+vi.mock('vscode', () => ({
+  Diagnostic: vscodeMocks.Diagnostic,
+  DiagnosticSeverity: {
+    Error: 0,
+  },
+  Disposable: class Disposable {
+    constructor(private readonly disposeCallback: () => void) {}
+
+    dispose(): void {
+      this.disposeCallback();
+    }
+  },
+  Position: vscodeMocks.Position,
+  ProgressLocation: {
+    Notification: 15,
+  },
+  Range: vscodeMocks.Range,
+  languages: {
+    createDiagnosticCollection: vi.fn(() => vscodeMocks.diagnosticCollection),
+  },
+  window: {
+    withProgress: vscodeMocks.withProgress,
+  },
+}));
+
+const sqlParserMocks = vi.hoisted(() => ({
+  splitStatements: vi.fn(),
+  parseSql: vi.fn(),
+  checkReadOnly: vi.fn(),
+}));
+
+vi.mock('../src/sql/sqlParser', () => ({
+  getSqlParserBinding: () => sqlParserMocks,
+}));
+
+import { QueryExecutionManager } from '../src/query/executionManager';
+
+function createDocument(text: string) {
+  const lines = text.split('\n');
+
+  const offsetAt = (position: { line: number; character: number }): number => {
+    let offset = 0;
+    for (let index = 0; index < position.line; index += 1) {
+      offset += lines[index]?.length ?? 0;
+      offset += 1;
+    }
+
+    return offset + position.character;
+  };
+
+  const positionAt = (offset: number) => {
+    let remaining = offset;
+
+    for (let index = 0; index < lines.length; index += 1) {
+      const line = lines[index] ?? '';
+      if (remaining <= line.length) {
+        return new vscodeMocks.Position(index, remaining);
+      }
+
+      remaining -= line.length;
+      if (index < lines.length - 1) {
+        if (remaining === 0) {
+          return new vscodeMocks.Position(index, line.length);
+        }
+
+        remaining -= 1;
+      }
+    }
+
+    const lastLineIndex = Math.max(lines.length - 1, 0);
+    return new vscodeMocks.Position(lastLineIndex, (lines[lastLineIndex] ?? '').length);
+  };
+
+  return {
+    languageId: 'sql',
+    uri: {
+      toString: () => 'file:///query.sql',
+    },
+    getText: (range?: { start: { line: number; character: number }; end: { line: number; character: number } }) =>
+      range ? text.slice(offsetAt(range.start), offsetAt(range.end)) : text,
+    lineAt: (line: number) => ({
+      text: lines[line] ?? '',
+    }),
+    offsetAt,
+    positionAt,
+  };
+}
+
+function createEditor(
+  text: string,
+  selection?: { start: { line: number; character: number }; end: { line: number; character: number } },
+) {
+  const document = createDocument(text);
+
+  return {
+    document,
+    selection:
+      selection ??
+      new vscodeMocks.Range(new vscodeMocks.Position(0, 0), new vscodeMocks.Position(0, 0)),
+  };
+}
+
+function createManager(overrides: {
+  stream?: (sql: string) => AsyncIterable<import('../src/drivers/interfaces').QueryResultPage>;
+} = {}) {
+  const streamSqls: string[] = [];
+  const historyState = {
+    get: vi.fn().mockReturnValue([]),
+    update: vi.fn().mockResolvedValue(undefined),
+  };
+  const createStreamQueryRequest = vi.fn((sql: string, options: Record<string, unknown>) => ({
+    kind: 'stream',
+    sql,
+    ...options,
+  }));
+  const driverManager = {
+    getDriver: vi.fn().mockReturnValue({
+      features: {
+        supportsCancellation: true,
+      },
+    }),
+    getDriverDisplayName: vi.fn().mockReturnValue('Trino'),
+    createStreamQueryRequest,
+    stream: vi.fn((_: unknown, request: { sql: string }) => {
+      streamSqls.push(request.sql);
+      if (overrides.stream) {
+        return overrides.stream(request.sql);
+      }
+
+      return (async function* () {
+        yield {
+          columns: [{ name: 'value' }],
+          rows: [[request.sql]],
+          pageNumber: 0,
+          isLast: true,
+          queryId: `${request.sql}-query`,
+          stats: {
+            executionTimeMs: 25,
+          },
+        };
+      })();
+    }),
+  } as unknown as import('../src/managers/driverManager').DriverManager;
+  const nativeBinding = {
+    createResultStore: () => ({
+      appendPage: vi.fn(() => 1),
+      finalize: vi.fn(),
+    }),
+  } as unknown as import('../src/native/nativeBinding').NativeBinding;
+
+  return {
+    manager: new QueryExecutionManager(driverManager, nativeBinding, historyState),
+    driverManager,
+    historyState,
+    createStreamQueryRequest,
+    streamSqls,
+  };
+}
+
+describe('QueryExecutionManager', () => {
+  const connection = {
+    id: 'connection-1',
+    name: 'Warehouse',
+    driver: 'trino' as const,
+    host: 'localhost',
+    port: 8080,
+    ssl: true,
+    timeoutSeconds: 45,
+  };
+
+  beforeEach(() => {
+    sqlParserMocks.splitStatements.mockReset();
+    sqlParserMocks.parseSql.mockReset();
+    sqlParserMocks.checkReadOnly.mockReset();
+    vscodeMocks.diagnosticCollection.set.mockReset();
+    vscodeMocks.diagnosticCollection.delete.mockReset();
+    vscodeMocks.withProgress.mockClear();
+  });
+
+  it('executes the active selection when configured and records metadata', async () => {
+    const selectionText = 'SELECT 2';
+    sqlParserMocks.splitStatements.mockReturnValue([
+      {
+        index: 0,
+        text: selectionText,
+        startOffset: 0,
+        endOffset: selectionText.length,
+        terminated: false,
+      },
+    ]);
+    sqlParserMocks.parseSql.mockReturnValue({
+      statements: [{ statementType: 'query' }],
+    });
+    sqlParserMocks.checkReadOnly.mockReturnValue({
+      readOnly: true,
+      statements: [{ index: 0, readOnly: true }],
+    });
+
+    const { manager, createStreamQueryRequest, historyState } = createManager();
+    const editor = createEditor('SELECT 1;\nSELECT 2', {
+      start: new vscodeMocks.Position(1, 0),
+      end: new vscodeMocks.Position(1, selectionText.length),
+    });
+
+    const result = await manager.executeEditorQuery(editor as never, connection, {
+      executeOnSelection: true,
+      resultGridPageSize: 1000,
+      queryTimeoutSeconds: 300,
+      blockMutations: true,
+      resultGridMaxRows: 100000,
+      resultGridDefaultView: 'grid',
+      resultGridDetachPosition: 'beside',
+      cacheTtlSeconds: 300,
+      completionEnabled: true,
+      keywordCompletionEnabled: true,
+      chartDefaultType: 'bar',
+      chartRespectTheme: true,
+      nativeThreads: 0,
+    });
+
+    expect(result.outcome).toBe('success');
+    expect(createStreamQueryRequest).toHaveBeenCalledWith(
+      selectionText,
+      expect.objectContaining({
+        pageSize: 1000,
+        timeoutSeconds: 45,
+      }),
+    );
+    expect(historyState.update).toHaveBeenCalledWith(
+      'dbeagle.queryHistory',
+      expect.arrayContaining([
+        expect.objectContaining({
+          selectionUsed: true,
+          statementCount: 1,
+          sourceLength: selectionText.length,
+        }),
+      ]),
+    );
+  });
+
+  it('executes split statements sequentially', async () => {
+    sqlParserMocks.splitStatements.mockReturnValue([
+      {
+        index: 0,
+        text: 'SELECT 1',
+        startOffset: 0,
+        endOffset: 8,
+        terminated: true,
+      },
+      {
+        index: 1,
+        text: 'SELECT 2',
+        startOffset: 10,
+        endOffset: 18,
+        terminated: false,
+      },
+    ]);
+    sqlParserMocks.parseSql.mockReturnValue({
+      statements: [{ statementType: 'query' }, { statementType: 'query' }],
+    });
+    sqlParserMocks.checkReadOnly.mockReturnValue({
+      readOnly: true,
+      statements: [
+        { index: 0, readOnly: true },
+        { index: 1, readOnly: true },
+      ],
+    });
+
+    const { manager, streamSqls, historyState } = createManager();
+    const editor = createEditor('SELECT 1; SELECT 2');
+
+    const result = await manager.executeEditorQuery(editor as never, connection, {
+      executeOnSelection: true,
+      resultGridPageSize: 1000,
+      queryTimeoutSeconds: 300,
+      blockMutations: true,
+      resultGridMaxRows: 100000,
+      resultGridDefaultView: 'grid',
+      resultGridDetachPosition: 'beside',
+      cacheTtlSeconds: 300,
+      completionEnabled: true,
+      keywordCompletionEnabled: true,
+      chartDefaultType: 'bar',
+      chartRespectTheme: true,
+      nativeThreads: 0,
+    });
+
+    expect(result.outcome).toBe('success');
+    expect(result.message).toContain('Completed 2 statements.');
+    expect(streamSqls).toEqual(['SELECT 1', 'SELECT 2']);
+    expect(historyState.update).toHaveBeenCalledWith(
+      'dbeagle.queryHistory',
+      expect.arrayContaining([
+        expect.objectContaining({
+          statementCount: 2,
+          totalRowCount: 2,
+        }),
+      ]),
+    );
+  });
+
+  it('blocks mutating SQL and marks the statement range', async () => {
+    sqlParserMocks.splitStatements.mockReturnValue([
+      {
+        index: 0,
+        text: 'DELETE FROM orders',
+        startOffset: 0,
+        endOffset: 18,
+        terminated: false,
+      },
+    ]);
+    sqlParserMocks.parseSql.mockReturnValue({
+      statements: [{ statementType: 'delete' }],
+    });
+    sqlParserMocks.checkReadOnly.mockReturnValue({
+      readOnly: false,
+      statements: [
+        {
+          index: 0,
+          readOnly: false,
+          reason:
+            'Only SELECT, WITH, EXPLAIN, SHOW, DESCRIBE, and USE statements are allowed in read-only mode.',
+        },
+      ],
+    });
+
+    const { manager, driverManager, historyState } = createManager();
+    const editor = createEditor('DELETE FROM orders');
+
+    const result = await manager.executeEditorQuery(editor as never, connection, {
+      executeOnSelection: true,
+      resultGridPageSize: 1000,
+      queryTimeoutSeconds: 300,
+      blockMutations: true,
+      resultGridMaxRows: 100000,
+      resultGridDefaultView: 'grid',
+      resultGridDetachPosition: 'beside',
+      cacheTtlSeconds: 300,
+      completionEnabled: true,
+      keywordCompletionEnabled: true,
+      chartDefaultType: 'bar',
+      chartRespectTheme: true,
+      nativeThreads: 0,
+    });
+
+    expect(result.outcome).toBe('failed');
+    expect(vscodeMocks.diagnosticCollection.set).toHaveBeenCalledTimes(1);
+    expect((driverManager as { stream: ReturnType<typeof vi.fn> }).stream).not.toHaveBeenCalled();
+    expect(historyState.update).toHaveBeenCalledWith(
+      'dbeagle.queryHistory',
+      expect.arrayContaining([
+        expect.objectContaining({
+          outcome: 'failed',
+          statementTypes: ['delete'],
+        }),
+      ]),
+    );
+  });
+
+  it('highlights execution errors with line and column information', async () => {
+    sqlParserMocks.splitStatements.mockReturnValue([
+      {
+        index: 0,
+        text: 'SELECT 1\nFROM missing_table',
+        startOffset: 0,
+        endOffset: 27,
+        terminated: false,
+      },
+    ]);
+    sqlParserMocks.parseSql.mockReturnValue({
+      statements: [{ statementType: 'query' }],
+    });
+    sqlParserMocks.checkReadOnly.mockReturnValue({
+      readOnly: true,
+      statements: [{ index: 0, readOnly: true }],
+    });
+
+    const { manager } = createManager({
+      stream: () =>
+        (async function* () {
+          yield* [];
+          throw new Error('line 2:6: Column missing_table cannot be resolved');
+        })(),
+    });
+    const editor = createEditor('SELECT 1\nFROM missing_table');
+
+    const result = await manager.executeEditorQuery(editor as never, connection, {
+      executeOnSelection: true,
+      resultGridPageSize: 1000,
+      queryTimeoutSeconds: 300,
+      blockMutations: true,
+      resultGridMaxRows: 100000,
+      resultGridDefaultView: 'grid',
+      resultGridDetachPosition: 'beside',
+      cacheTtlSeconds: 300,
+      completionEnabled: true,
+      keywordCompletionEnabled: true,
+      chartDefaultType: 'bar',
+      chartRespectTheme: true,
+      nativeThreads: 0,
+    });
+
+    expect(result.outcome).toBe('failed');
+    const diagnostic = vscodeMocks.diagnosticCollection.set.mock.calls[0][1][0];
+    expect(diagnostic.range.start.line).toBe(1);
+    expect(diagnostic.range.start.character).toBe(5);
+    expect(result.message).toContain('Query failed for Warehouse.');
+  });
+
+  it('clamps diagnostic ranges when the reported column is past the line end', async () => {
+    sqlParserMocks.splitStatements.mockReturnValue([
+      {
+        index: 0,
+        text: 'SELECT 1\nFROM x',
+        startOffset: 0,
+        endOffset: 15,
+        terminated: false,
+      },
+    ]);
+    sqlParserMocks.parseSql.mockReturnValue({
+      statements: [{ statementType: 'query' }],
+    });
+    sqlParserMocks.checkReadOnly.mockReturnValue({
+      readOnly: true,
+      statements: [{ index: 0, readOnly: true }],
+    });
+
+    const { manager } = createManager({
+      stream: () =>
+        (async function* () {
+          yield* [];
+          throw new Error('line 2:100: Column x cannot be resolved');
+        })(),
+    });
+    const editor = createEditor('SELECT 1\nFROM x');
+
+    const result = await manager.executeEditorQuery(editor as never, connection, {
+      executeOnSelection: true,
+      resultGridPageSize: 1000,
+      queryTimeoutSeconds: 300,
+      blockMutations: true,
+      resultGridMaxRows: 100000,
+      resultGridDefaultView: 'grid',
+      resultGridDetachPosition: 'beside',
+      cacheTtlSeconds: 300,
+      completionEnabled: true,
+      keywordCompletionEnabled: true,
+      chartDefaultType: 'bar',
+      chartRespectTheme: true,
+      nativeThreads: 0,
+    });
+
+    expect(result.outcome).toBe('failed');
+    const diagnostic = vscodeMocks.diagnosticCollection.set.mock.calls[0][1][0];
+    expect(diagnostic.range.start.line).toBe(1);
+    expect(diagnostic.range.start.character).toBe(6);
+    expect(diagnostic.range.end.character).toBe(6);
+  });
+});
