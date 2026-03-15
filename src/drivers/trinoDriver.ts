@@ -50,6 +50,11 @@ interface QueryLifecycleState {
   timedOut: boolean;
 }
 
+interface QueryErrorLocation {
+  readonly lineNumber?: number;
+  readonly columnNumber?: number;
+}
+
 function toServerUrl(config: ConnectionConfig): string {
   return `${config.ssl ? 'https' : 'http'}://${config.host}:${config.port}`;
 }
@@ -97,7 +102,18 @@ function throwIfQueryFailed(result: TrinoQueryResult): void {
   }
 
   const details = [result.error.errorName, result.error.message].filter(Boolean).join(': ');
-  throw new Error(details.length > 0 ? details : 'The Trino query failed.');
+  const error = new Error(details.length > 0 ? details : 'The Trino query failed.') as Error & {
+    queryLocation?: { readonly line: number; readonly column: number };
+  };
+  const errorLocation = (result.error as { readonly errorLocation?: QueryErrorLocation }).errorLocation;
+  if (errorLocation?.lineNumber !== undefined && errorLocation.columnNumber !== undefined) {
+    error.queryLocation = {
+      line: errorLocation.lineNumber,
+      column: errorLocation.columnNumber,
+    };
+  }
+
+  throw error;
 }
 
 function toColumns(result: TrinoQueryResult, fallback: QueryResult['columns'] = []) {

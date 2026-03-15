@@ -5,20 +5,18 @@ import {
   InputBoxValidationMessage,
   ProgressLocation,
   TextDocument,
-  TextEditor,
   window,
 } from 'vscode';
 
 import { getConfiguration } from './config';
 import { COMMANDS, VIEW_IDS } from './constants';
-import { DriverResultIngestor } from './drivers/resultIngestor';
 import type { ConnectionConfig } from './drivers/interfaces';
 import { getDriverDisplayName } from './drivers/interfaces';
 import { ConnectionManager } from './managers/connectionManager';
 import { DriverManager } from './managers/driverManager';
 import type { NativeBinding } from './native/nativeBinding';
 import { ConnectionTreeProvider } from './providers/connectionTreeProvider';
-import { getSqlParserBinding } from './sql/sqlParser';
+import type { QueryExecutionManager } from './query/executionManager';
 import {
   ConnectionDraft,
   ConnectionPasswordUpdate,
@@ -77,21 +75,6 @@ function escapeSqlIdentifier(value: string): string {
 
 function buildQualifiedTableName(catalog: string, schema: string, table: string): string {
   return [catalog, schema, table].map(escapeSqlIdentifier).join('.');
-}
-
-function getActiveSqlText(editor: TextEditor | undefined, executeOnSelection: boolean): string | undefined {
-  if (!editor) {
-    return undefined;
-  }
-
-  const { document, selection } = editor;
-  const selectedText = document.getText(selection).trim();
-  if (executeOnSelection && selectedText.length > 0) {
-    return selectedText;
-  }
-
-  const fullText = document.getText().trim();
-  return fullText.length > 0 ? fullText : undefined;
 }
 
 function isLikelySqlDocument(document: TextDocument): boolean {
@@ -499,7 +482,8 @@ export function registerCommands(
   connectionManager: ConnectionManager,
   driverManager: DriverManager,
   connectionTreeProvider: ConnectionTreeProvider,
-  nativeBinding: NativeBinding,
+  _nativeBinding: NativeBinding,
+  queryExecutionManager: QueryExecutionManager,
 ) {
   const registrations = [
     commands.registerCommand(COMMANDS.addConnection, async () => {
@@ -673,8 +657,6 @@ export function registerCommands(
     }),
     commands.registerCommand(COMMANDS.runQuery, async () => {
       const editor = window.activeTextEditor;
-      const configuration = getConfiguration();
-      const sql = getActiveSqlText(editor, configuration.executeOnSelection);
       const activeConnection = connectionManager.getActiveConnection();
 
       if (!editor || !isLikelySqlDocument(editor.document)) {
@@ -687,87 +669,23 @@ export function registerCommands(
         return;
       }
 
-      if (!sql) {
-        await window.showWarningMessage('There is no SQL to run in the active editor.');
-        return;
-      }
-
-      if (configuration.blockMutations) {
-        const readOnlyCheck = getSqlParserBinding().checkReadOnly(sql, 'trino');
-        if (!readOnlyCheck.readOnly) {
-          const blockedStatement = readOnlyCheck.statements.find((statement) => !statement.readOnly);
-          const reason = blockedStatement?.reason ?? 'Mutating SQL is blocked while DBeagle is read-only.';
-          await window.showErrorMessage(reason);
-          return;
-        }
-      }
-
-      const driver = driverManager.getDriver(activeConnection);
-      if (!driver) {
-        await window.showErrorMessage(
-          `No runtime driver is registered for ${driverManager.getDriverDisplayName(activeConnection.driver)}.`,
-        );
-        return;
-      }
-
-      const abortController = new AbortController();
-      const streamRequest = driverManager.createStreamQueryRequest(sql, {
-        pageSize: configuration.resultGridPageSize,
-        timeoutSeconds: activeConnection.timeoutSeconds ?? configuration.queryTimeoutSeconds,
-        abortSignal: abortController.signal,
-      });
-      const ingestor = new DriverResultIngestor(nativeBinding);
-      let lastRowCount = 0;
-      let lastPageCount = 0;
-      let firstPagePreview = 'No rows returned.';
-      let executionTimeMs: number | undefined;
-
-      try {
-        await window.withProgress(
-          {
-            location: ProgressLocation.Notification,
-            title: `Running query on ${activeConnection.name}`,
-            cancellable: driver.features.supportsCancellation,
-          },
-          async (progress, token) => {
-            token.onCancellationRequested(() => {
-              abortController.abort();
-            });
-
-            for await (const page of driverManager.stream(activeConnection, streamRequest)) {
-              ingestor.appendPage(page);
-              lastRowCount += page.rows.length;
-              lastPageCount += 1;
-              executionTimeMs = page.stats?.executionTimeMs ?? executionTimeMs;
-
-              if (lastPageCount === 1) {
-                firstPagePreview = formatPreview(page.rows, page.columns);
-              }
-
-              progress.report({
-                message: `${lastRowCount} rows streamed into Rust across ${lastPageCount} page${lastPageCount === 1 ? '' : 's'}`,
-              });
-            }
-
-            ingestor.finalize();
-          },
-        );
-      } catch (error) {
-        ingestor.finalize();
-        const message = error instanceof Error ? error.message : 'The query execution failed.';
-        if (abortController.signal.aborted || message.includes('cancelled')) {
-          await window.showWarningMessage(`Cancelled the query for ${activeConnection.name}.`);
-          return;
-        }
-
-        await window.showErrorMessage(`Query failed for ${activeConnection.name}. ${message}`);
-        return;
-      }
-
-      const preview = firstPagePreview.length > 400 ? `${firstPagePreview.slice(0, 397)}...` : firstPagePreview;
-      await window.showInformationMessage(
-        `Query complete. Streamed ${lastRowCount} row${lastRowCount === 1 ? '' : 's'} in ${formatDuration(executionTimeMs)}.\n\n${preview}`,
+      const result = await queryExecutionManager.executeEditorQuery(
+        editor,
+        activeConnection,
+        getConfiguration(),
       );
+
+      if (result.outcome === 'success') {
+        await window.showInformationMessage(result.message);
+        return;
+      }
+
+      if (result.outcome === 'cancelled') {
+        await window.showWarningMessage(result.message);
+        return;
+      }
+
+      await window.showErrorMessage(result.message);
     }),
     commands.registerCommand(COMMANDS.previewTable, async (value?: unknown) => {
       if (!isTablePreviewArg(value)) {

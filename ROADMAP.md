@@ -86,22 +86,22 @@ All tasks are intentionally reset to unchecked so this document can serve as a c
 
 ### 1.9 Query Execution
 
-- [ ] Run SQL from the active editor
-- [ ] Run selected text when a selection exists
-- [ ] Support multi-statement execution through WASM splitting
-- [ ] Validate read-only SQL before execution
-- [ ] Show progress during execution
-- [ ] Support query cancellation
-- [ ] Display execution time
-- [ ] Highlight parse and execution errors with line/column information
-- [ ] Record query history metadata
+- [x] Run SQL from the active editor
+- [x] Run selected text when a selection exists
+- [x] Support multi-statement execution through WASM splitting
+- [x] Validate read-only SQL before execution
+- [x] Show progress during execution
+- [x] Support query cancellation
+- [x] Display execution time
+- [x] Highlight parse and execution errors with line/column information
+- [x] Record query history metadata
 - [ ] Use the planned pipeline:
-  1. Validate SQL for read-only safety
-  2. Create a streaming Rust result builder
-  3. Stream pages from the driver directly into Rust
-  4. Render the first page as soon as `pageSize` rows are materialized
-  5. Keep the result view in a visible streaming state with live progress and cancel support
-  6. Finalize the store on completion, then enable full sort/filter/export/charting actions
+  - [x] Validate SQL for read-only safety
+  - [x] Create a streaming Rust result builder
+  - [x] Stream pages from the driver directly into Rust
+  - [ ] Render the first page as soon as `pageSize` rows are materialized
+  - [ ] Keep the result view in a visible streaming state with live progress and cancel support
+  - [ ] Finalize the store on completion, then enable full sort/filter/export/charting actions
 
 ### 1.10 Result View (Editor-Adjacent Grid)
 
