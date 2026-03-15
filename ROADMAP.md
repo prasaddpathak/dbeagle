@@ -77,12 +77,12 @@ All tasks are intentionally reset to unchecked so this document can serve as a c
 
 ### 1.8 Connection Tree View (Sidebar)
 
-- [ ] Implement `TreeDataProvider` with lazy child loading
-- [ ] Support nodes for connection, catalog, schema, table/view, and column
-- [ ] Add context menus by node type
-- [ ] Add distinct icons for node type and connection state
-- [ ] Show inline data types on column nodes
-- [ ] Support click-to-preview for tables with `SELECT * ... LIMIT 100`
+- [x] Implement `TreeDataProvider` with lazy child loading
+- [x] Support nodes for connection, catalog, schema, table/view, and column
+- [x] Add context menus by node type
+- [x] Add distinct icons for node type and connection state
+- [x] Show inline data types on column nodes
+- [x] Support click-to-preview for tables with `SELECT * ... LIMIT 100`
 
 ### 1.9 Query Execution
 

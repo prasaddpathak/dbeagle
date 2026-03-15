@@ -35,6 +35,16 @@ interface ConnectionSelectionArg {
   readonly connectionId: string;
 }
 
+interface ConnectionTreeRefreshArg extends ConnectionSelectionArg {
+  readonly kind?: string;
+}
+
+interface TablePreviewArg extends ConnectionSelectionArg {
+  readonly catalog: string;
+  readonly schema: string;
+  readonly table: string;
+}
+
 function formatDuration(milliseconds: number | undefined): string {
   if (milliseconds === undefined) {
     return 'unknown time';
@@ -59,6 +69,14 @@ function formatPreview(rows: readonly (readonly unknown[])[], columns: readonly 
     .join('\n');
 
   return `${header}\n${body}`;
+}
+
+function escapeSqlIdentifier(value: string): string {
+  return `"${value.replaceAll('"', '""')}"`;
+}
+
+function buildQualifiedTableName(catalog: string, schema: string, table: string): string {
+  return [catalog, schema, table].map(escapeSqlIdentifier).join('.');
 }
 
 function getActiveSqlText(editor: TextEditor | undefined, executeOnSelection: boolean): string | undefined {
@@ -180,6 +198,19 @@ function isConnectionSelectionArg(value: unknown): value is ConnectionSelectionA
     typeof value === 'object' &&
     'connectionId' in value &&
     typeof (value as { connectionId?: unknown }).connectionId === 'string'
+  );
+}
+
+function isConnectionTreeRefreshArg(value: unknown): value is ConnectionTreeRefreshArg {
+  return isConnectionSelectionArg(value);
+}
+
+function isTablePreviewArg(value: unknown): value is TablePreviewArg {
+  return (
+    isConnectionSelectionArg(value) &&
+    typeof (value as { catalog?: unknown }).catalog === 'string' &&
+    typeof (value as { schema?: unknown }).schema === 'string' &&
+    typeof (value as { table?: unknown }).table === 'string'
   );
 }
 
@@ -738,14 +769,81 @@ export function registerCommands(
         `Query complete. Streamed ${lastRowCount} row${lastRowCount === 1 ? '' : 's'} in ${formatDuration(executionTimeMs)}.\n\n${preview}`,
       );
     }),
-    commands.registerCommand(COMMANDS.refreshSchema, async () => {
-      connectionTreeProvider.refresh();
+    commands.registerCommand(COMMANDS.previewTable, async (value?: unknown) => {
+      if (!isTablePreviewArg(value)) {
+        await window.showWarningMessage('Select a table or view from the DBeagle tree to preview it.');
+        return;
+      }
 
-      const activeConnection = connectionManager.getActiveConnection();
+      const connection = connectionManager.getConnection(value.connectionId);
+      if (!connection) {
+        await window.showWarningMessage('The selected DBeagle connection is no longer available.');
+        return;
+      }
+
+      if (!connectionManager.isActiveConnection(connection.id)) {
+        await window.showWarningMessage('Connect to the selected database before previewing a table.');
+        return;
+      }
+
+      const driver = driverManager.getDriver(connection);
+      if (!driver) {
+        await window.showErrorMessage(
+          `No runtime driver is registered for ${driverManager.getDriverDisplayName(connection.driver)}.`,
+        );
+        return;
+      }
+
+      const qualifiedTableName = buildQualifiedTableName(value.catalog, value.schema, value.table);
+      const previewSql = `SELECT * FROM ${qualifiedTableName} LIMIT 100`;
+
+      try {
+        const result = await window.withProgress(
+          {
+            location: ProgressLocation.Notification,
+            title: `Previewing ${value.table}`,
+          },
+          async () =>
+            driverManager.execute(
+              connection,
+              driverManager.createBoundedQueryRequest(previewSql, {
+                rowLimit: 100,
+                purpose: 'preview',
+                timeoutSeconds: connection.timeoutSeconds ?? getConfiguration().queryTimeoutSeconds,
+              }),
+            ),
+        );
+
+        const preview = formatPreview(result.rows, result.columns);
+        const summary = result.truncated
+          ? `Showing the first ${result.rowCount} rows from ${value.catalog}.${value.schema}.${value.table}.`
+          : `Previewed ${result.rowCount} row${result.rowCount === 1 ? '' : 's'} from ${value.catalog}.${value.schema}.${value.table}.`;
+        const detail = preview.length > 400 ? `${preview.slice(0, 397)}...` : preview;
+
+        await window.showInformationMessage(`${summary} Completed in ${formatDuration(result.executionTimeMs)}.\n\n${detail}`);
+      } catch (error) {
+        const message = error instanceof Error ? error.message : 'The preview query failed.';
+        await window.showErrorMessage(`Could not preview ${value.catalog}.${value.schema}.${value.table}. ${message}`);
+      }
+    }),
+    commands.registerCommand(COMMANDS.refreshSchema, async (value?: unknown) => {
+      const targetConnectionId = isConnectionTreeRefreshArg(value) ? value.connectionId : undefined;
+      const activeConnection =
+        targetConnectionId !== undefined
+          ? connectionManager.getConnection(targetConnectionId)
+          : connectionManager.getActiveConnection();
+
       if (!activeConnection) {
         await window.showInformationMessage('Connect to a database before refreshing the schema.');
         return;
       }
+
+      if (!connectionManager.isActiveConnection(activeConnection.id)) {
+        await window.showInformationMessage(`Connect to ${activeConnection.name} before refreshing its schema.`);
+        return;
+      }
+
+      connectionTreeProvider.refresh(targetConnectionId);
 
       const driver = driverManager.getDriver(activeConnection);
       if (!driver) {
