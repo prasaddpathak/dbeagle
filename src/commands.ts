@@ -1,3 +1,5 @@
+import { randomUUID } from 'node:crypto';
+
 import {
   commands,
   InputBoxValidationMessage,
@@ -10,6 +12,7 @@ import {
 import { getConfiguration } from './config';
 import { COMMANDS, VIEW_IDS } from './constants';
 import { DriverResultIngestor } from './drivers/resultIngestor';
+import type { ConnectionConfig } from './drivers/interfaces';
 import { getDriverDisplayName } from './drivers/interfaces';
 import { ConnectionManager } from './managers/connectionManager';
 import { DriverManager } from './managers/driverManager';
@@ -89,6 +92,56 @@ function validatePort(value: string): string | undefined {
   }
 
   return undefined;
+}
+
+function toConnectionConfig(
+  connectionId: string,
+  draft: ConnectionDraft,
+  password: string | undefined,
+): ConnectionConfig {
+  return {
+    id: connectionId,
+    name: draft.name,
+    driver: draft.driver,
+    host: draft.host,
+    port: draft.port,
+    catalog: draft.catalog,
+    schema: draft.schema,
+    user: draft.user,
+    password,
+    ssl: draft.ssl,
+    properties: draft.properties,
+    headers: draft.headers,
+    timeoutSeconds: draft.timeoutSeconds,
+  };
+}
+
+async function verifyConnectionBeforePersistence(
+  driverManager: DriverManager,
+  connection: ConnectionConfig,
+  action: 'saving' | 'updating' | 'duplicating',
+): Promise<boolean> {
+  try {
+    const testResult = await window.withProgress(
+      {
+        location: ProgressLocation.Notification,
+        title: `Testing ${connection.name}`,
+      },
+      async () => driverManager.testConnection(connection),
+    );
+    if (!testResult.ok) {
+      await window.showErrorMessage(
+        `Could not verify ${connection.name} before ${action}. ${testResult.message ?? ''}`.trim(),
+      );
+      return false;
+    }
+
+    return true;
+  } catch (error) {
+    const message = error instanceof Error ? error.message : 'The connection test failed.';
+    await window.showErrorMessage(`Could not verify ${connection.name} before ${action}. ${message}`);
+    return false;
+  }
 }
 
 async function promptForText(
@@ -377,9 +430,19 @@ async function resolveConnection(
 
 async function createConnection(
   connectionManager: ConnectionManager,
+  driverManager: DriverManager,
 ): Promise<StoredConnectionConfig | undefined> {
   const draft = await promptForConnectionDraft({}, { includePassword: true });
   if (!draft) {
+    return undefined;
+  }
+
+  const canSave = await verifyConnectionBeforePersistence(
+    driverManager,
+    toConnectionConfig(randomUUID(), draft, draft.password),
+    'saving',
+  );
+  if (!canSave) {
     return undefined;
   }
 
@@ -409,13 +472,13 @@ export function registerCommands(
 ) {
   const registrations = [
     commands.registerCommand(COMMANDS.addConnection, async () => {
-      const connection = await createConnection(connectionManager);
+      const connection = await createConnection(connectionManager, driverManager);
       if (!connection) {
         return;
       }
 
       connectionTreeProvider.refresh();
-      await window.showInformationMessage(`Saved connection ${connection.name}.`);
+      await window.showInformationMessage(`Tested and saved connection ${connection.name}.`);
     }),
     commands.registerCommand(COMMANDS.connect, async (value?: unknown) => {
       const selected = isConnectionSelectionArg(value)
@@ -426,7 +489,7 @@ export function registerCommands(
       }
 
       const connection =
-        selected === 'create' ? await createConnection(connectionManager) : selected;
+        selected === 'create' ? await createConnection(connectionManager, driverManager) : selected;
 
       if (!connection) {
         return;
@@ -488,10 +551,25 @@ export function registerCommands(
       }
 
       try {
+        const preservedPassword =
+          passwordUpdate.kind === 'preserve'
+            ? await connectionManager.getPassword(connection.id)
+            : passwordUpdate.kind === 'set'
+              ? passwordUpdate.value
+              : undefined;
+        const canUpdate = await verifyConnectionBeforePersistence(
+          driverManager,
+          toConnectionConfig(connection.id, draft, preservedPassword),
+          'updating',
+        );
+        if (!canUpdate) {
+          return;
+        }
+
         const updatedConnection = await connectionManager.updateConnection(connection.id, draft, passwordUpdate);
         await driverManager.disconnect(connection);
         connectionTreeProvider.refresh();
-        await window.showInformationMessage(`Updated connection ${updatedConnection.name}.`);
+        await window.showInformationMessage(`Tested and updated connection ${updatedConnection.name}.`);
       } catch (error) {
         const message = error instanceof Error ? error.message : 'The selected connection is no longer available.';
         await window.showErrorMessage(`Could not update the connection. ${message}`);
@@ -545,12 +623,22 @@ export function registerCommands(
         return;
       }
 
-      const duplicatedConnection = await connectionManager.saveConnection({
+      const duplicateDraft = {
         ...draft,
         password: await connectionManager.getPassword(connection.id),
-      });
+      };
+      const canDuplicate = await verifyConnectionBeforePersistence(
+        driverManager,
+        toConnectionConfig(randomUUID(), duplicateDraft, duplicateDraft.password),
+        'duplicating',
+      );
+      if (!canDuplicate) {
+        return;
+      }
+
+      const duplicatedConnection = await connectionManager.saveConnection(duplicateDraft);
       connectionTreeProvider.refresh();
-      await window.showInformationMessage(`Duplicated connection as ${duplicatedConnection.name}.`);
+      await window.showInformationMessage(`Tested and duplicated connection as ${duplicatedConnection.name}.`);
     }),
     commands.registerCommand(COMMANDS.runQuery, async () => {
       const editor = window.activeTextEditor;
@@ -591,15 +679,6 @@ export function registerCommands(
         return;
       }
 
-      let runtimeConnection;
-      try {
-        runtimeConnection = await driverManager.ensureConnected(activeConnection);
-      } catch (error) {
-        const message = error instanceof Error ? error.message : 'The Trino connection could not be established.';
-        await window.showErrorMessage(`Could not prepare ${activeConnection.name} for query execution. ${message}`);
-        return;
-      }
-
       const abortController = new AbortController();
       const streamRequest = driverManager.createStreamQueryRequest(sql, {
         pageSize: configuration.resultGridPageSize,
@@ -624,7 +703,7 @@ export function registerCommands(
               abortController.abort();
             });
 
-            for await (const page of driver.stream(runtimeConnection, streamRequest)) {
+            for await (const page of driverManager.stream(activeConnection, streamRequest)) {
               ingestor.appendPage(page);
               lastRowCount += page.rows.length;
               lastPageCount += 1;
@@ -683,8 +762,7 @@ export function registerCommands(
             title: `Refreshing schema for ${activeConnection.name}`,
           },
           async (progress) => {
-            const runtimeConnection = await driverManager.ensureConnected(activeConnection);
-            const catalogs = await driver.getCatalogs(runtimeConnection);
+            const catalogs = await driverManager.getCatalogs(activeConnection);
             const selectedCatalog = activeConnection.catalog ?? catalogs[0]?.name;
 
             progress.report({ message: `Loaded ${catalogs.length} catalog${catalogs.length === 1 ? '' : 's'}` });
@@ -693,7 +771,7 @@ export function registerCommands(
               return `Schema refresh completed, but no catalogs were returned by ${driver.displayName}.`;
             }
 
-            const schemas = await driver.getSchemas(runtimeConnection, selectedCatalog);
+            const schemas = await driverManager.getSchemas(activeConnection, selectedCatalog);
             const selectedSchema = activeConnection.schema ?? schemas[0]?.name;
 
             progress.report({
@@ -704,12 +782,12 @@ export function registerCommands(
               return `Schema refresh completed for ${selectedCatalog}. No schemas were returned.`;
             }
 
-            const tables = await driver.getTables(runtimeConnection, selectedCatalog, selectedSchema);
+            const tables = await driverManager.getTables(activeConnection, selectedCatalog, selectedSchema);
             let detail = `${selectedCatalog}.${selectedSchema}: ${tables.length} table${tables.length === 1 ? '' : 's'} or views`;
 
             if (tables[0]) {
-              const columns = await driver.getColumns(
-                runtimeConnection,
+              const columns = await driverManager.getColumns(
+                activeConnection,
                 selectedCatalog,
                 selectedSchema,
                 tables[0].name,

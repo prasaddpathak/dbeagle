@@ -41,11 +41,33 @@ describe('DriverManager', () => {
   const getPassword = vi.fn();
   const connect = vi.fn();
   const disconnect = vi.fn();
+  const testConnection = vi.fn();
+  const execute = vi.fn();
+  const stream = vi.fn();
 
   beforeEach(() => {
     getPassword.mockReset();
     connect.mockReset();
     disconnect.mockReset();
+    testConnection.mockReset();
+    execute.mockReset();
+    stream.mockReset();
+
+    testConnection.mockResolvedValue({ ok: true });
+    execute.mockResolvedValue({
+      columns: [],
+      rows: [],
+      rowCount: 0,
+      truncated: false,
+    });
+    stream.mockImplementation(async function* () {
+      yield {
+        columns: [],
+        rows: [],
+        pageNumber: 0,
+        isLast: true,
+      };
+    });
   });
 
   function createManager(driver: DatabaseDriver): DriverManager {
@@ -70,20 +92,10 @@ describe('DriverManager', () => {
       },
       connect,
       disconnect,
-      testConnection: async () => ({ ok: true }),
-      execute: async () => ({
-        columns: [],
-        rows: [],
-        rowCount: 0,
-        truncated: false,
-      }),
-      stream: async function* () {
-        yield {
-          columns: [],
-          rows: [],
-          pageNumber: 0,
-          isLast: true,
-        };
+      testConnection: async (connection) => testConnection(connection),
+      execute: async (connection, request) => execute(connection, request),
+      stream: async function* (connection, request) {
+        yield* stream(connection, request);
       },
       cancel: async () => undefined,
       getCatalogs: async () => [],
@@ -128,5 +140,116 @@ describe('DriverManager', () => {
     expect(disconnect).toHaveBeenCalledWith(initialRuntimeConnection);
     expect(connect).toHaveBeenCalledTimes(2);
     expect(reconnected).toBe(updatedRuntimeConnection);
+  });
+
+  it('reconnects and retries bounded work after a transient failure', async () => {
+    const storedConnection = createStoredConnection();
+    const resolvedConfig = { ...storedConnection, password: 'secret' };
+    const firstRuntimeConnection = createRuntimeConnection(resolvedConfig, {
+      connectedAt: new Date(0).toISOString(),
+    });
+    const secondRuntimeConnection = createRuntimeConnection(resolvedConfig, {
+      connectedAt: new Date(1).toISOString(),
+    });
+    const retryableError = Object.assign(new Error('socket hang up'), { code: 'ECONNRESET' });
+    const expectedResult = {
+      columns: [{ name: 'value' }],
+      rows: [[1]],
+      rowCount: 1,
+      truncated: false,
+    };
+
+    getPassword.mockResolvedValue('secret');
+    connect.mockResolvedValueOnce(firstRuntimeConnection).mockResolvedValueOnce(secondRuntimeConnection);
+    execute.mockRejectedValueOnce(retryableError).mockResolvedValueOnce(expectedResult);
+    const manager = createManager(createDriver());
+
+    const result = await manager.execute(storedConnection, {
+      kind: 'bounded',
+      sql: 'SELECT 1',
+      rowLimit: 1,
+      purpose: 'preview',
+    });
+
+    expect(result).toEqual(expectedResult);
+    expect(connect).toHaveBeenCalledTimes(2);
+    expect(disconnect).toHaveBeenCalledWith(firstRuntimeConnection);
+  });
+
+  it('retries a stream once when the transient failure happens before the first page', async () => {
+    const storedConnection = createStoredConnection();
+    const resolvedConfig = { ...storedConnection, password: 'secret' };
+    const firstRuntimeConnection = createRuntimeConnection(resolvedConfig, {
+      connectedAt: new Date(0).toISOString(),
+    });
+    const secondRuntimeConnection = createRuntimeConnection(resolvedConfig, {
+      connectedAt: new Date(1).toISOString(),
+    });
+    const retryableError = Object.assign(new Error('socket hang up'), { code: 'ECONNRESET' });
+    const expectedPage = {
+      columns: [{ name: 'value' }],
+      rows: [[1]],
+      pageNumber: 0,
+      isLast: true,
+    };
+
+    getPassword.mockResolvedValue('secret');
+    connect.mockResolvedValueOnce(firstRuntimeConnection).mockResolvedValueOnce(secondRuntimeConnection);
+    stream
+      .mockImplementationOnce(async function* () {
+        yield* [];
+        throw retryableError;
+      })
+      .mockImplementationOnce(async function* () {
+        yield expectedPage;
+      });
+    const manager = createManager(createDriver());
+
+    const pages = [];
+    for await (const page of manager.stream(storedConnection, {
+      kind: 'stream',
+      sql: 'SELECT 1',
+      pageSize: 1,
+    })) {
+      pages.push(page);
+    }
+
+    expect(pages).toEqual([expectedPage]);
+    expect(connect).toHaveBeenCalledTimes(2);
+    expect(disconnect).toHaveBeenCalledWith(firstRuntimeConnection);
+  });
+
+  it('does not restart a stream after it has already yielded rows', async () => {
+    const storedConnection = createStoredConnection();
+    const resolvedConfig = { ...storedConnection, password: 'secret' };
+    const runtimeConnection = createRuntimeConnection(resolvedConfig);
+    const retryableError = Object.assign(new Error('socket hang up'), { code: 'ECONNRESET' });
+    const firstPage = {
+      columns: [{ name: 'value' }],
+      rows: [[1]],
+      pageNumber: 0,
+      isLast: false,
+    };
+
+    getPassword.mockResolvedValue('secret');
+    connect.mockResolvedValue(runtimeConnection);
+    stream.mockImplementationOnce(async function* () {
+      yield firstPage;
+      throw retryableError;
+    });
+    const manager = createManager(createDriver());
+
+    await expect(async () => {
+      const pages = [];
+      for await (const page of manager.stream(storedConnection, {
+        kind: 'stream',
+        sql: 'SELECT 1',
+        pageSize: 1,
+      })) {
+        pages.push(page);
+      }
+    }).rejects.toThrow('socket hang up');
+    expect(connect).toHaveBeenCalledTimes(1);
+    expect(disconnect).not.toHaveBeenCalled();
   });
 });
