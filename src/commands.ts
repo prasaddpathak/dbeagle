@@ -1,6 +1,7 @@
 import {
   commands,
   InputBoxValidationMessage,
+  ProgressLocation,
   TextDocument,
   TextEditor,
   window,
@@ -8,10 +9,13 @@ import {
 
 import { getConfiguration } from './config';
 import { COMMANDS, VIEW_IDS } from './constants';
+import { DriverResultIngestor } from './drivers/resultIngestor';
 import { getDriverDisplayName } from './drivers/interfaces';
 import { ConnectionManager } from './managers/connectionManager';
 import { DriverManager } from './managers/driverManager';
+import type { NativeBinding } from './native/nativeBinding';
 import { ConnectionTreeProvider } from './providers/connectionTreeProvider';
+import { getSqlParserBinding } from './sql/sqlParser';
 import {
   ConnectionDraft,
   ConnectionPasswordUpdate,
@@ -26,6 +30,32 @@ interface PromptForTextOptions {
 
 interface ConnectionSelectionArg {
   readonly connectionId: string;
+}
+
+function formatDuration(milliseconds: number | undefined): string {
+  if (milliseconds === undefined) {
+    return 'unknown time';
+  }
+
+  if (milliseconds < 1000) {
+    return `${milliseconds}ms`;
+  }
+
+  return `${(milliseconds / 1000).toFixed(2)}s`;
+}
+
+function formatPreview(rows: readonly (readonly unknown[])[], columns: readonly { name: string }[]): string {
+  if (rows.length === 0 || columns.length === 0) {
+    return 'No rows returned.';
+  }
+
+  const header = columns.map((column) => column.name).join(' | ');
+  const body = rows
+    .slice(0, 3)
+    .map((row) => row.map((value) => (value === null ? 'NULL' : String(value))).join(' | '))
+    .join('\n');
+
+  return `${header}\n${body}`;
 }
 
 function getActiveSqlText(editor: TextEditor | undefined, executeOnSelection: boolean): string | undefined {
@@ -358,9 +388,11 @@ async function createConnection(
 
 async function connectToConnection(
   connectionManager: ConnectionManager,
+  driverManager: DriverManager,
   connectionTreeProvider: ConnectionTreeProvider,
   connection: StoredConnectionConfig,
 ): Promise<void> {
+  await driverManager.connect(connection);
   await connectionManager.setActiveConnection(connection.id);
   connectionTreeProvider.refresh();
 
@@ -373,6 +405,7 @@ export function registerCommands(
   connectionManager: ConnectionManager,
   driverManager: DriverManager,
   connectionTreeProvider: ConnectionTreeProvider,
+  nativeBinding: NativeBinding,
 ) {
   const registrations = [
     commands.registerCommand(COMMANDS.addConnection, async () => {
@@ -399,7 +432,20 @@ export function registerCommands(
         return;
       }
 
-      await connectToConnection(connectionManager, connectionTreeProvider, connection);
+      try {
+        await window.withProgress(
+          {
+            location: ProgressLocation.Notification,
+            title: `Connecting to ${connection.name}`,
+          },
+          async () => {
+            await connectToConnection(connectionManager, driverManager, connectionTreeProvider, connection);
+          },
+        );
+      } catch (error) {
+        const message = error instanceof Error ? error.message : 'The Trino connection failed.';
+        await window.showErrorMessage(`Could not connect to ${connection.name}. ${message}`);
+      }
     }),
     commands.registerCommand(COMMANDS.disconnect, async () => {
       const activeConnection = connectionManager.getActiveConnection();
@@ -408,6 +454,7 @@ export function registerCommands(
         return;
       }
 
+      await driverManager.disconnect(activeConnection);
       await connectionManager.disconnect();
       connectionTreeProvider.refresh();
       await window.showInformationMessage(`Disconnected from ${activeConnection.name}.`);
@@ -442,6 +489,7 @@ export function registerCommands(
 
       try {
         const updatedConnection = await connectionManager.updateConnection(connection.id, draft, passwordUpdate);
+        await driverManager.disconnect(connection);
         connectionTreeProvider.refresh();
         await window.showInformationMessage(`Updated connection ${updatedConnection.name}.`);
       } catch (error) {
@@ -469,6 +517,7 @@ export function registerCommands(
         return;
       }
 
+      await driverManager.disconnect(connection);
       await connectionManager.removeConnection(connection.id);
       connectionTreeProvider.refresh();
       await window.showInformationMessage(`Removed connection ${connection.name}.`);
@@ -524,21 +573,90 @@ export function registerCommands(
         return;
       }
 
-      const streamRequest = driverManager.createStreamQueryRequest(sql, {
-        pageSize: configuration.resultGridPageSize,
-        timeoutSeconds: activeConnection.timeoutSeconds ?? configuration.queryTimeoutSeconds,
-      });
-      const preview = sql.length > 160 ? `${sql.slice(0, 157)}...` : sql;
+      if (configuration.blockMutations) {
+        const readOnlyCheck = getSqlParserBinding().checkReadOnly(sql, 'trino');
+        if (!readOnlyCheck.readOnly) {
+          const blockedStatement = readOnlyCheck.statements.find((statement) => !statement.readOnly);
+          const reason = blockedStatement?.reason ?? 'Mutating SQL is blocked while DBeagle is read-only.';
+          await window.showErrorMessage(reason);
+          return;
+        }
+      }
+
       const driver = driverManager.getDriver(activeConnection);
       if (!driver) {
-        await window.showInformationMessage(
-          `Driver abstraction ready for ${driverManager.getDriverDisplayName(activeConnection.driver)}, but the runtime driver is not registered yet. Phase 1.6 will wire streaming execution.\n\n${preview}`,
+        await window.showErrorMessage(
+          `No runtime driver is registered for ${driverManager.getDriverDisplayName(activeConnection.driver)}.`,
         );
         return;
       }
 
+      let runtimeConnection;
+      try {
+        runtimeConnection = await driverManager.ensureConnected(activeConnection);
+      } catch (error) {
+        const message = error instanceof Error ? error.message : 'The Trino connection could not be established.';
+        await window.showErrorMessage(`Could not prepare ${activeConnection.name} for query execution. ${message}`);
+        return;
+      }
+
+      const abortController = new AbortController();
+      const streamRequest = driverManager.createStreamQueryRequest(sql, {
+        pageSize: configuration.resultGridPageSize,
+        timeoutSeconds: activeConnection.timeoutSeconds ?? configuration.queryTimeoutSeconds,
+        abortSignal: abortController.signal,
+      });
+      const ingestor = new DriverResultIngestor(nativeBinding);
+      let lastRowCount = 0;
+      let lastPageCount = 0;
+      let firstPagePreview = 'No rows returned.';
+      let executionTimeMs: number | undefined;
+
+      try {
+        await window.withProgress(
+          {
+            location: ProgressLocation.Notification,
+            title: `Running query on ${activeConnection.name}`,
+            cancellable: driver.features.supportsCancellation,
+          },
+          async (progress, token) => {
+            token.onCancellationRequested(() => {
+              abortController.abort();
+            });
+
+            for await (const page of driver.stream(runtimeConnection, streamRequest)) {
+              ingestor.appendPage(page);
+              lastRowCount += page.rows.length;
+              lastPageCount += 1;
+              executionTimeMs = page.stats?.executionTimeMs ?? executionTimeMs;
+
+              if (lastPageCount === 1) {
+                firstPagePreview = formatPreview(page.rows, page.columns);
+              }
+
+              progress.report({
+                message: `${lastRowCount} rows streamed into Rust across ${lastPageCount} page${lastPageCount === 1 ? '' : 's'}`,
+              });
+            }
+
+            ingestor.finalize();
+          },
+        );
+      } catch (error) {
+        ingestor.finalize();
+        const message = error instanceof Error ? error.message : 'The query execution failed.';
+        if (abortController.signal.aborted || message.includes('cancelled')) {
+          await window.showWarningMessage(`Cancelled the query for ${activeConnection.name}.`);
+          return;
+        }
+
+        await window.showErrorMessage(`Query failed for ${activeConnection.name}. ${message}`);
+        return;
+      }
+
+      const preview = firstPagePreview.length > 400 ? `${firstPagePreview.slice(0, 397)}...` : firstPagePreview;
       await window.showInformationMessage(
-        `Prepared a ${streamRequest.kind} query for ${activeConnection.name} with page size ${streamRequest.pageSize}. Next step: hand it to the ${driver.displayName} driver.\n\n${preview}`,
+        `Query complete. Streamed ${lastRowCount} row${lastRowCount === 1 ? '' : 's'} in ${formatDuration(executionTimeMs)}.\n\n${preview}`,
       );
     }),
     commands.registerCommand(COMMANDS.refreshSchema, async () => {
@@ -546,23 +664,68 @@ export function registerCommands(
 
       const activeConnection = connectionManager.getActiveConnection();
       if (!activeConnection) {
-        await window.showInformationMessage(
-          'Schema refresh scaffolded. Connect to a database to route metadata queries through the driver layer in phase 1.6.',
+        await window.showInformationMessage('Connect to a database before refreshing the schema.');
+        return;
+      }
+
+      const driver = driverManager.getDriver(activeConnection);
+      if (!driver) {
+        await window.showErrorMessage(
+          `No runtime driver is registered for ${driverManager.getDriverDisplayName(activeConnection.driver)}.`,
         );
         return;
       }
 
-      const metadataRequest = driverManager.createBoundedQueryRequest(
-        'select 1',
-        {
-          rowLimit: 1,
-          purpose: 'metadata',
-          timeoutSeconds: activeConnection.timeoutSeconds ?? getConfiguration().queryTimeoutSeconds,
-        },
-      );
-      await window.showInformationMessage(
-        `Schema refresh will use ${metadataRequest.kind} metadata queries through the ${driverManager.getDriverDisplayName(activeConnection.driver)} driver once phase 1.6 lands.`,
-      );
+      try {
+        const summary = await window.withProgress(
+          {
+            location: ProgressLocation.Notification,
+            title: `Refreshing schema for ${activeConnection.name}`,
+          },
+          async (progress) => {
+            const runtimeConnection = await driverManager.ensureConnected(activeConnection);
+            const catalogs = await driver.getCatalogs(runtimeConnection);
+            const selectedCatalog = activeConnection.catalog ?? catalogs[0]?.name;
+
+            progress.report({ message: `Loaded ${catalogs.length} catalog${catalogs.length === 1 ? '' : 's'}` });
+
+            if (!selectedCatalog) {
+              return `Schema refresh completed, but no catalogs were returned by ${driver.displayName}.`;
+            }
+
+            const schemas = await driver.getSchemas(runtimeConnection, selectedCatalog);
+            const selectedSchema = activeConnection.schema ?? schemas[0]?.name;
+
+            progress.report({
+              message: `${selectedCatalog}: ${schemas.length} schema${schemas.length === 1 ? '' : 's'}`,
+            });
+
+            if (!selectedSchema) {
+              return `Schema refresh completed for ${selectedCatalog}. No schemas were returned.`;
+            }
+
+            const tables = await driver.getTables(runtimeConnection, selectedCatalog, selectedSchema);
+            let detail = `${selectedCatalog}.${selectedSchema}: ${tables.length} table${tables.length === 1 ? '' : 's'} or views`;
+
+            if (tables[0]) {
+              const columns = await driver.getColumns(
+                runtimeConnection,
+                selectedCatalog,
+                selectedSchema,
+                tables[0].name,
+              );
+              detail += `. Sample: ${tables[0].name} has ${columns.length} column${columns.length === 1 ? '' : 's'}`;
+            }
+
+            return `Schema refresh complete. ${catalogs.length} catalog${catalogs.length === 1 ? '' : 's'} available. ${detail}.`;
+          },
+        );
+
+        await window.showInformationMessage(summary);
+      } catch (error) {
+        const message = error instanceof Error ? error.message : 'The schema refresh failed.';
+        await window.showErrorMessage(`Could not refresh schema for ${activeConnection.name}. ${message}`);
+      }
     }),
     commands.registerCommand(COMMANDS.focusConnections, async () => {
       await commands.executeCommand(`${VIEW_IDS.connections}.focus`);
