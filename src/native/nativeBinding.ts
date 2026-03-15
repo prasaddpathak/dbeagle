@@ -128,6 +128,7 @@ const nativeSearchRoots = [
 ];
 
 let cachedNativeModule: NativeModule | undefined;
+let cachedBinding: NativeBinding | undefined;
 const nativeRequire = createRequire(__filename);
 
 function encodeMessagePack(value: unknown): Buffer {
@@ -245,10 +246,24 @@ export interface NativeBinding {
 }
 
 export function initializeNativeBinding(threadCount: number): NativeBinding {
+  if (cachedBinding) {
+    return cachedBinding;
+  }
+
   const nativeModule = loadNativeModule();
   nativeModule.configure_native_threads(threadCount > 0 ? threadCount : undefined);
 
-  return {
+  cachedBinding = {
     createResultStore: () => new NativeResultStore(nativeModule),
   };
+
+  return cachedBinding;
+}
+
+export function getNativeBinding(): NativeBinding {
+  if (!cachedBinding) {
+    throw new Error('DBeagle: Native binding has not been initialized yet.');
+  }
+
+  return cachedBinding;
 }

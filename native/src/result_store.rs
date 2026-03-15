@@ -687,7 +687,7 @@ fn ends_with_text(value: &Value, needle: &str, case_sensitive: bool) -> bool {
 
 fn values_equal(left: &Value, right: &Value, case_sensitive: bool) -> bool {
   if let (Some(left_number), Some(right_number)) = (value_to_f64(left), value_to_f64(right)) {
-    return (left_number - right_number).abs() < f64::EPSILON;
+    return left_number == right_number;
   }
 
   if let (Some(left_text), Some(right_text)) = (left.as_str(), right.as_str()) {
