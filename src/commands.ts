@@ -240,9 +240,13 @@ async function promptForPasswordUpdate(hasSavedPassword: boolean): Promise<Conne
     return { kind: 'clear' };
   }
 
-  const password = await promptForText('Password (stored in SecretStorage)', '', {
-    password: true,
-  });
+  const password = await promptForText(
+    'Password (stored in SecretStorage)',
+    hasSavedPassword ? 'Leave blank to remove the saved password' : 'Leave blank to keep no password stored',
+    {
+      password: true,
+    },
+  );
   if (password === undefined) {
     return undefined;
   }
@@ -420,9 +424,14 @@ export function registerCommands(
         return;
       }
 
-      const updatedConnection = await connectionManager.updateConnection(connection.id, draft, passwordUpdate);
-      connectionTreeProvider.refresh();
-      await window.showInformationMessage(`Updated connection ${updatedConnection.name}.`);
+      try {
+        const updatedConnection = await connectionManager.updateConnection(connection.id, draft, passwordUpdate);
+        connectionTreeProvider.refresh();
+        await window.showInformationMessage(`Updated connection ${updatedConnection.name}.`);
+      } catch (error) {
+        const message = error instanceof Error ? error.message : 'The selected connection is no longer available.';
+        await window.showErrorMessage(`Could not update the connection. ${message}`);
+      }
     }),
     commands.registerCommand(COMMANDS.removeConnection, async (value?: unknown) => {
       const connection = await resolveConnection(value, connectionManager, 'Select a connection to remove');
