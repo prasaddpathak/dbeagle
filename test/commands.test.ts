@@ -2,7 +2,6 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const vscodeMocks = vi.hoisted(() => ({
   registeredCommands: new Map<string, (...args: unknown[]) => Promise<unknown>>(),
-  showInputBox: vi.fn(),
   showQuickPick: vi.fn(),
   showInformationMessage: vi.fn(),
   showErrorMessage: vi.fn(),
@@ -20,7 +19,6 @@ const vscodeMocks = vi.hoisted(() => ({
 
 const {
   registeredCommands,
-  showInputBox,
   showQuickPick,
   showInformationMessage,
   showErrorMessage,
@@ -44,7 +42,6 @@ vi.mock('vscode', () => ({
   },
   window: {
     activeTextEditor: undefined,
-    showInputBox: vscodeMocks.showInputBox,
     showQuickPick: vscodeMocks.showQuickPick,
     showInformationMessage: vscodeMocks.showInformationMessage,
     showErrorMessage: vscodeMocks.showErrorMessage,
@@ -67,33 +64,20 @@ function createResultViewManager() {
   } as unknown as import('../src/results/resultViewManager').ResultViewManager;
 }
 
-function queueConnectionDraftPrompts(options: {
-  readonly name: string;
-  readonly host: string;
-  readonly port: string;
-  readonly catalog?: string;
-  readonly schema?: string;
-  readonly user?: string;
-  readonly password?: string;
-  readonly includePassword?: boolean;
-}): void {
-  showInputBox
-    .mockResolvedValueOnce(options.name)
-    .mockResolvedValueOnce(options.host)
-    .mockResolvedValueOnce(options.port)
-    .mockResolvedValueOnce(options.catalog ?? '')
-    .mockResolvedValueOnce(options.schema ?? '')
-    .mockResolvedValueOnce(options.user ?? '');
-
-  if (options.includePassword !== false) {
-    showInputBox.mockResolvedValueOnce(options.password ?? '');
-  }
+function createConnectionFormManager(
+  overrides: Partial<import('../src/connectionForm/connectionFormManager').ConnectionFormManager> = {},
+) {
+  return {
+    openCreate: vi.fn(),
+    openEdit: vi.fn(),
+    openDuplicate: vi.fn(),
+    ...overrides,
+  } as unknown as import('../src/connectionForm/connectionFormManager').ConnectionFormManager;
 }
 
 describe('registerCommands', () => {
   beforeEach(() => {
     registeredCommands.clear();
-    showInputBox.mockReset();
     showQuickPick.mockReset();
     showInformationMessage.mockReset();
     showErrorMessage.mockReset();
@@ -102,72 +86,25 @@ describe('registerCommands', () => {
     executeCommand.mockReset();
   });
 
-  it('tests a new connection before saving it', async () => {
-    const savedConnection = {
-      id: 'saved-1',
-      name: 'Warehouse',
-      driver: 'trino' as const,
-      host: 'localhost',
-      port: 8080,
-      ssl: true,
-    };
-    const saveConnection = vi.fn().mockResolvedValue(savedConnection);
-    const testConnection = vi.fn().mockResolvedValue({ ok: true, message: 'Connected.' });
-    const refresh = vi.fn();
+  it('opens the webview form when adding a connection', async () => {
+    const connectionFormManager = createConnectionFormManager();
 
     registerCommands(
-      {
-        saveConnection,
-      } as unknown as import('../src/managers/connectionManager').ConnectionManager,
-      {
-        testConnection,
-      } as unknown as import('../src/managers/driverManager').DriverManager,
-      {
-        refresh,
-      } as unknown as import('../src/providers/connectionTreeProvider').ConnectionTreeProvider,
+      {} as unknown as import('../src/managers/connectionManager').ConnectionManager,
+      {} as unknown as import('../src/managers/driverManager').DriverManager,
+      {} as unknown as import('../src/providers/connectionTreeProvider').ConnectionTreeProvider,
+      connectionFormManager,
       {} as import('../src/native/nativeBinding').NativeBinding,
       { executeEditorQuery: vi.fn() } as unknown as import('../src/query/executionManager').QueryExecutionManager,
       createResultViewManager(),
     );
 
-    queueConnectionDraftPrompts({
-      name: 'Warehouse',
-      host: 'localhost',
-      port: '8080',
-      password: 'secret',
-    });
-    showQuickPick.mockResolvedValueOnce({
-      label: 'Yes',
-      ssl: true,
-    });
-
     await registeredCommands.get(COMMANDS.addConnection)?.();
 
-    expect(testConnection).toHaveBeenCalledWith(
-      expect.objectContaining({
-        id: expect.any(String),
-        name: 'Warehouse',
-        host: 'localhost',
-        port: 8080,
-        password: 'secret',
-        ssl: true,
-      }),
-    );
-    expect(testConnection.mock.invocationCallOrder[0]).toBeLessThan(saveConnection.mock.invocationCallOrder[0]);
-    expect(saveConnection).toHaveBeenCalledWith(
-      expect.objectContaining({
-        name: 'Warehouse',
-        host: 'localhost',
-        port: 8080,
-        password: 'secret',
-        ssl: true,
-      }),
-    );
-    expect(refresh).toHaveBeenCalledTimes(1);
-    expect(showInformationMessage).toHaveBeenCalledWith('Tested and saved connection Warehouse.');
+    expect(connectionFormManager.openCreate).toHaveBeenCalledWith();
   });
 
-  it('does not update an existing connection when verification fails', async () => {
+  it('opens the webview form when editing an existing connection', async () => {
     const existingConnection = {
       id: 'saved-1',
       name: 'Warehouse',
@@ -176,71 +113,30 @@ describe('registerCommands', () => {
       port: 8080,
       ssl: false,
     };
-    const getPassword = vi.fn().mockResolvedValue('secret');
-    const updateConnection = vi.fn();
-    const disconnect = vi.fn();
-    const testConnection = vi.fn().mockResolvedValue({ ok: false, message: 'socket hang up' });
-    const refresh = vi.fn();
+    const connectionFormManager = createConnectionFormManager();
 
     registerCommands(
       {
         getConnection: vi.fn().mockReturnValue(existingConnection),
-        getPassword,
-        updateConnection,
       } as unknown as import('../src/managers/connectionManager').ConnectionManager,
       {
-        disconnect,
         getDriverDisplayName: vi.fn().mockReturnValue('Trino'),
-        testConnection,
       } as unknown as import('../src/managers/driverManager').DriverManager,
-      {
-        refresh,
-      } as unknown as import('../src/providers/connectionTreeProvider').ConnectionTreeProvider,
+      {} as unknown as import('../src/providers/connectionTreeProvider').ConnectionTreeProvider,
+      connectionFormManager,
       {} as import('../src/native/nativeBinding').NativeBinding,
       { executeEditorQuery: vi.fn() } as unknown as import('../src/query/executionManager').QueryExecutionManager,
       createResultViewManager(),
     );
-
-    queueConnectionDraftPrompts({
-      name: 'Warehouse',
-      host: 'remote.example.com',
-      port: '8443',
-      includePassword: false,
-    });
-    showQuickPick
-      .mockResolvedValueOnce({
-        label: 'Yes',
-        ssl: true,
-      })
-      .mockResolvedValueOnce({
-        label: 'Keep saved password',
-        action: 'preserve',
-      });
 
     await registeredCommands.get(COMMANDS.editConnection)?.({
       connectionId: existingConnection.id,
     });
 
-    expect(getPassword).toHaveBeenCalled();
-    expect(testConnection).toHaveBeenCalledWith(
-      expect.objectContaining({
-        id: existingConnection.id,
-        name: 'Warehouse',
-        host: 'remote.example.com',
-        port: 8443,
-        password: 'secret',
-        ssl: true,
-      }),
-    );
-    expect(updateConnection).not.toHaveBeenCalled();
-    expect(disconnect).not.toHaveBeenCalled();
-    expect(refresh).not.toHaveBeenCalled();
-    expect(showErrorMessage).toHaveBeenCalledWith(
-      'Could not verify Warehouse before updating. socket hang up',
-    );
+    expect(connectionFormManager.openEdit).toHaveBeenCalledWith(existingConnection);
   });
 
-  it('tests a duplicated connection before saving it', async () => {
+  it('opens the webview form when duplicating a connection', async () => {
     const existingConnection = {
       id: 'saved-1',
       name: 'Warehouse',
@@ -249,75 +145,27 @@ describe('registerCommands', () => {
       port: 8080,
       ssl: false,
     };
-    const duplicatedConnection = {
-      ...existingConnection,
-      id: 'saved-2',
-      name: 'Warehouse Copy',
-      host: 'replica.example.com',
-      ssl: true,
-    };
-    const getPassword = vi.fn().mockResolvedValue('secret');
-    const saveConnection = vi.fn().mockResolvedValue(duplicatedConnection);
-    const testConnection = vi.fn().mockResolvedValue({ ok: true });
-    const refresh = vi.fn();
+    const connectionFormManager = createConnectionFormManager();
 
     registerCommands(
       {
         getConnection: vi.fn().mockReturnValue(existingConnection),
-        getPassword,
-        saveConnection,
       } as unknown as import('../src/managers/connectionManager').ConnectionManager,
       {
         getDriverDisplayName: vi.fn().mockReturnValue('Trino'),
-        testConnection,
       } as unknown as import('../src/managers/driverManager').DriverManager,
-      {
-        refresh,
-      } as unknown as import('../src/providers/connectionTreeProvider').ConnectionTreeProvider,
+      {} as unknown as import('../src/providers/connectionTreeProvider').ConnectionTreeProvider,
+      connectionFormManager,
       {} as import('../src/native/nativeBinding').NativeBinding,
       { executeEditorQuery: vi.fn() } as unknown as import('../src/query/executionManager').QueryExecutionManager,
       createResultViewManager(),
     );
 
-    queueConnectionDraftPrompts({
-      name: 'Warehouse Copy',
-      host: 'replica.example.com',
-      port: '8443',
-      includePassword: false,
-    });
-    showQuickPick.mockResolvedValueOnce({
-      label: 'Yes',
-      ssl: true,
-    });
-
     await registeredCommands.get(COMMANDS.duplicateConnection)?.({
       connectionId: existingConnection.id,
     });
 
-    expect(testConnection).toHaveBeenCalledWith(
-      expect.objectContaining({
-        id: expect.any(String),
-        name: 'Warehouse Copy',
-        host: 'replica.example.com',
-        port: 8443,
-        password: 'secret',
-        ssl: true,
-      }),
-    );
-    expect(testConnection.mock.invocationCallOrder[0]).toBeLessThan(saveConnection.mock.invocationCallOrder[0]);
-    expect(saveConnection).toHaveBeenCalledWith(
-      expect.objectContaining({
-        name: 'Warehouse Copy',
-        host: 'replica.example.com',
-        port: 8443,
-        password: 'secret',
-        ssl: true,
-      }),
-    );
-    expect(refresh).toHaveBeenCalledTimes(1);
-    expect(showInformationMessage).toHaveBeenCalledWith(
-      'Tested and duplicated connection as Warehouse Copy.',
-    );
+    expect(connectionFormManager.openDuplicate).toHaveBeenCalledWith(existingConnection);
   });
 
   it('connects to a selected saved connection and marks it active', async () => {
@@ -335,6 +183,7 @@ describe('registerCommands', () => {
     const setActiveConnection = vi.fn().mockResolvedValue(undefined);
     const getPassword = vi.fn().mockResolvedValue('secret');
     const refresh = vi.fn();
+    const connectionFormManager = createConnectionFormManager();
 
     registerCommands(
       {
@@ -349,6 +198,7 @@ describe('registerCommands', () => {
       {
         refresh,
       } as unknown as import('../src/providers/connectionTreeProvider').ConnectionTreeProvider,
+      connectionFormManager,
       {} as import('../src/native/nativeBinding').NativeBinding,
       { executeEditorQuery: vi.fn() } as unknown as import('../src/query/executionManager').QueryExecutionManager,
       createResultViewManager(),
@@ -368,6 +218,39 @@ describe('registerCommands', () => {
     expect(showInformationMessage).toHaveBeenCalledWith(
       'Connected to Warehouse. Password available in SecretStorage.',
     );
+  });
+
+  it('uses the webview create flow when connect is asked to create a new connection', async () => {
+    const connectionFormManager = createConnectionFormManager({
+      openCreate: vi.fn().mockResolvedValue(undefined),
+    });
+    const connect = vi.fn();
+    const setActiveConnection = vi.fn();
+
+    registerCommands(
+      {
+        getConnections: vi.fn().mockReturnValue([]),
+        setActiveConnection,
+        getPassword: vi.fn().mockResolvedValue(undefined),
+      } as unknown as import('../src/managers/connectionManager').ConnectionManager,
+      {
+        connect,
+        getDriverDisplayName: vi.fn().mockReturnValue('Trino'),
+      } as unknown as import('../src/managers/driverManager').DriverManager,
+      {
+        refresh: vi.fn(),
+      } as unknown as import('../src/providers/connectionTreeProvider').ConnectionTreeProvider,
+      connectionFormManager,
+      {} as import('../src/native/nativeBinding').NativeBinding,
+      { executeEditorQuery: vi.fn() } as unknown as import('../src/query/executionManager').QueryExecutionManager,
+      createResultViewManager(),
+    );
+
+    await registeredCommands.get(COMMANDS.connect)?.();
+
+    expect(connectionFormManager.openCreate).toHaveBeenCalledWith({ preferSaveAndConnect: true });
+    expect(connect).not.toHaveBeenCalled();
+    expect(setActiveConnection).not.toHaveBeenCalled();
   });
 
   it('previews a table from the connection tree', async () => {
@@ -398,6 +281,8 @@ describe('registerCommands', () => {
       timeoutSeconds: 45,
     });
 
+    const connectionFormManager = createConnectionFormManager();
+
     registerCommands(
       {
         getConnection: vi.fn().mockReturnValue(activeConnection),
@@ -412,6 +297,7 @@ describe('registerCommands', () => {
       {
         refresh: vi.fn(),
       } as unknown as import('../src/providers/connectionTreeProvider').ConnectionTreeProvider,
+      connectionFormManager,
       {} as import('../src/native/nativeBinding').NativeBinding,
       { executeEditorQuery: vi.fn() } as unknown as import('../src/query/executionManager').QueryExecutionManager,
       createResultViewManager(),
@@ -448,6 +334,7 @@ describe('registerCommands', () => {
       ssl: true,
     };
     const execute = vi.fn();
+    const connectionFormManager = createConnectionFormManager();
 
     registerCommands(
       {
@@ -463,6 +350,7 @@ describe('registerCommands', () => {
       {
         refresh: vi.fn(),
       } as unknown as import('../src/providers/connectionTreeProvider').ConnectionTreeProvider,
+      connectionFormManager,
       {} as import('../src/native/nativeBinding').NativeBinding,
       { executeEditorQuery: vi.fn() } as unknown as import('../src/query/executionManager').QueryExecutionManager,
       createResultViewManager(),
@@ -491,6 +379,7 @@ describe('registerCommands', () => {
       ssl: true,
     };
     const refresh = vi.fn();
+    const connectionFormManager = createConnectionFormManager();
 
     registerCommands(
       {
@@ -505,6 +394,7 @@ describe('registerCommands', () => {
       {
         refresh,
       } as unknown as import('../src/providers/connectionTreeProvider').ConnectionTreeProvider,
+      connectionFormManager,
       {} as import('../src/native/nativeBinding').NativeBinding,
       { executeEditorQuery: vi.fn() } as unknown as import('../src/query/executionManager').QueryExecutionManager,
       createResultViewManager(),

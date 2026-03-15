@@ -145,12 +145,12 @@ All tasks are intentionally reset to unchecked so this document can serve as a c
 
 ### 1.13 Connection Form (Webview)
 
-- [ ] Add a clean form for connection configuration
-- [ ] Support name, host, port, catalog, schema, user, password, and SSL fields
-- [ ] Add a test-connection action
-- [ ] Add save and save-and-connect flows
-- [ ] Keep driver selection limited to Trino in Phase 1
-- [ ] Add advanced headers, properties, and timeout configuration
+- [x] Add a clean form for connection configuration
+- [x] Support name, host, port, catalog, schema, user, password, and SSL fields
+- [x] Add a test-connection action
+- [x] Add save and save-and-connect flows
+- [x] Keep driver selection limited to Trino in Phase 1
+- [x] Add advanced headers, properties, and timeout configuration
 
 ## Phase 2: IntelliSense + Polish
 

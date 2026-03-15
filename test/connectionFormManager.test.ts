@@ -1,0 +1,339 @@
+import type { ExtensionContext } from 'vscode';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+
+function createPanelHarness() {
+  const disposeListeners: Array<() => void> = [];
+  let receiveMessage: ((message: unknown) => void) | undefined;
+
+  const panel = {
+    webview: {
+      html: '',
+      cspSource: 'vscode-resource:',
+      asWebviewUri: vi.fn((value: { path?: string }) => `webview:${value.path ?? ''}`),
+      postMessage: vi.fn(async (_message: unknown) => true),
+      onDidReceiveMessage: vi.fn((listener: (message: unknown) => void) => {
+        receiveMessage = listener;
+        return {
+          dispose: vi.fn(),
+        };
+      }),
+    },
+    onDidDispose: vi.fn((listener: () => void) => {
+      disposeListeners.push(listener);
+      return {
+        dispose: vi.fn(),
+      };
+    }),
+    dispose: vi.fn(() => {
+      for (const listener of disposeListeners) {
+        listener();
+      }
+    }),
+  };
+
+  return {
+    panel,
+    async sendMessage(message: unknown) {
+      receiveMessage?.(message);
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    },
+    postedMessages() {
+      return panel.webview.postMessage.mock.calls.map(([message]) => message);
+    },
+  };
+}
+
+const vscodeMocks = vi.hoisted(() => ({
+  createWebviewPanel: vi.fn(),
+  showInformationMessage: vi.fn(),
+  showWarningMessage: vi.fn(),
+  showErrorMessage: vi.fn(),
+  withProgress: vi.fn(async (_options: unknown, task: () => Promise<unknown>) => task()),
+}));
+
+vi.mock('vscode', () => ({
+  ProgressLocation: {
+    Notification: 15,
+  },
+  ViewColumn: {
+    Active: 1,
+  },
+  Uri: {
+    joinPath: (...parts: Array<string | { path?: string }>) => ({
+      path: parts
+        .map((part) => (typeof part === 'string' ? part : part.path ?? ''))
+        .join('/'),
+    }),
+  },
+  window: {
+    createWebviewPanel: vscodeMocks.createWebviewPanel,
+    showInformationMessage: vscodeMocks.showInformationMessage,
+    showWarningMessage: vscodeMocks.showWarningMessage,
+    showErrorMessage: vscodeMocks.showErrorMessage,
+    withProgress: vscodeMocks.withProgress,
+  },
+}));
+
+import { ConnectionFormManager } from '../src/connectionForm/connectionFormManager';
+
+function createContext(): ExtensionContext {
+  return {
+    extensionUri: { path: '/extension-root' },
+  } as unknown as ExtensionContext;
+}
+
+describe('ConnectionFormManager', () => {
+  beforeEach(() => {
+    vscodeMocks.createWebviewPanel.mockReset();
+    vscodeMocks.showInformationMessage.mockReset();
+    vscodeMocks.showWarningMessage.mockReset();
+    vscodeMocks.showErrorMessage.mockReset();
+    vscodeMocks.withProgress.mockClear();
+  });
+
+  it('tests and saves a new connection from the webview form', async () => {
+    const harness = createPanelHarness();
+    vscodeMocks.createWebviewPanel.mockReturnValue(harness.panel);
+
+    const savedConnection = {
+      id: 'saved-1',
+      name: 'Warehouse',
+      driver: 'trino' as const,
+      host: 'trino.example.com',
+      port: 8443,
+      ssl: true,
+    };
+    const connectionManager = {
+      getPassword: vi.fn(),
+      saveConnection: vi.fn().mockResolvedValue(savedConnection),
+    } as unknown as import('../src/managers/connectionManager').ConnectionManager;
+    const driverManager = {
+      testConnection: vi.fn().mockResolvedValue({ ok: true, message: 'Connected.' }),
+    } as unknown as import('../src/managers/driverManager').DriverManager;
+    const treeProvider = {
+      refresh: vi.fn(),
+    } as unknown as import('../src/providers/connectionTreeProvider').ConnectionTreeProvider;
+
+    const manager = new ConnectionFormManager(createContext(), connectionManager, driverManager, treeProvider);
+    const outcomePromise = manager.openCreate();
+
+    await harness.sendMessage({ type: 'ready' });
+    await harness.sendMessage({
+      type: 'runAction',
+      action: 'save',
+      form: {
+        name: 'Warehouse',
+        driver: 'trino',
+        host: 'trino.example.com',
+        port: '8443',
+        catalog: 'sales',
+        schema: 'analytics',
+        user: 'reader',
+        password: 'secret',
+        passwordMode: 'set',
+        ssl: true,
+        headers: 'X-Test=true',
+        properties: 'query_max_run_time=5m',
+        timeoutSeconds: '120',
+      },
+    });
+
+    const outcome = await outcomePromise;
+
+    expect(harness.postedMessages()[0]).toMatchObject({
+      type: 'initialize',
+      mode: 'create',
+      driverLocked: true,
+      form: expect.objectContaining({
+        port: '8080',
+        ssl: true,
+      }),
+    });
+    expect(driverManager.testConnection).toHaveBeenCalledWith(
+      expect.objectContaining({
+        name: 'Warehouse',
+        host: 'trino.example.com',
+        port: 8443,
+        password: 'secret',
+        catalog: 'sales',
+        schema: 'analytics',
+        user: 'reader',
+        ssl: true,
+        headers: { 'X-Test': 'true' },
+        properties: { query_max_run_time: '5m' },
+        timeoutSeconds: 120,
+      }),
+    );
+    expect(connectionManager.saveConnection).toHaveBeenCalledWith(
+      expect.objectContaining({
+        name: 'Warehouse',
+        host: 'trino.example.com',
+        port: 8443,
+        password: 'secret',
+        timeoutSeconds: 120,
+      }),
+    );
+    expect(treeProvider.refresh).toHaveBeenCalledTimes(1);
+    expect(vscodeMocks.showInformationMessage).toHaveBeenCalledWith(
+      'Tested and saved connection Warehouse.',
+    );
+    expect(outcome).toEqual({
+      connection: savedConnection,
+      connected: false,
+    });
+  });
+
+  it('does not update an existing connection when verification fails', async () => {
+    const harness = createPanelHarness();
+    vscodeMocks.createWebviewPanel.mockReturnValue(harness.panel);
+
+    const sourceConnection = {
+      id: 'saved-1',
+      name: 'Warehouse',
+      driver: 'trino' as const,
+      host: 'localhost',
+      port: 8080,
+      ssl: true,
+    };
+    const connectionManager = {
+      getPassword: vi.fn().mockResolvedValue('secret'),
+      updateConnection: vi.fn(),
+    } as unknown as import('../src/managers/connectionManager').ConnectionManager;
+    const driverManager = {
+      testConnection: vi.fn().mockResolvedValue({ ok: false, message: 'socket hang up' }),
+      disconnect: vi.fn(),
+    } as unknown as import('../src/managers/driverManager').DriverManager;
+    const treeProvider = {
+      refresh: vi.fn(),
+    } as unknown as import('../src/providers/connectionTreeProvider').ConnectionTreeProvider;
+
+    const manager = new ConnectionFormManager(createContext(), connectionManager, driverManager, treeProvider);
+    const outcomePromise = manager.openEdit(sourceConnection);
+
+    await harness.sendMessage({ type: 'ready' });
+    await harness.sendMessage({
+      type: 'runAction',
+      action: 'save',
+      form: {
+        name: 'Warehouse',
+        driver: 'trino',
+        host: 'remote.example.com',
+        port: '8443',
+        catalog: '',
+        schema: '',
+        user: '',
+        password: '',
+        passwordMode: 'preserve',
+        ssl: true,
+        headers: '',
+        properties: '',
+        timeoutSeconds: '',
+      },
+    });
+
+    const postedMessages = harness.postedMessages();
+
+    expect(driverManager.testConnection).toHaveBeenCalledWith(
+      expect.objectContaining({
+        id: 'saved-1',
+        host: 'remote.example.com',
+        port: 8443,
+        password: 'secret',
+      }),
+    );
+    expect(connectionManager.updateConnection).not.toHaveBeenCalled();
+    expect(driverManager.disconnect).not.toHaveBeenCalled();
+    expect(treeProvider.refresh).not.toHaveBeenCalled();
+    expect(postedMessages.at(-1)).toMatchObject({
+      type: 'actionState',
+      action: 'save',
+      status: 'error',
+    });
+
+    harness.panel.dispose();
+    await expect(outcomePromise).resolves.toBeUndefined();
+  });
+
+  it('copies the saved password for duplicate save-and-connect flows', async () => {
+    const harness = createPanelHarness();
+    vscodeMocks.createWebviewPanel.mockReturnValue(harness.panel);
+
+    const sourceConnection = {
+      id: 'saved-1',
+      name: 'Warehouse',
+      driver: 'trino' as const,
+      host: 'localhost',
+      port: 8080,
+      ssl: true,
+    };
+    const duplicatedConnection = {
+      id: 'saved-2',
+      name: 'Warehouse Copy',
+      driver: 'trino' as const,
+      host: 'replica.example.com',
+      port: 8443,
+      ssl: true,
+    };
+    const connectionManager = {
+      getPassword: vi.fn().mockResolvedValue('secret'),
+      saveConnection: vi.fn().mockResolvedValue(duplicatedConnection),
+      setActiveConnection: vi.fn().mockResolvedValue(undefined),
+    } as unknown as import('../src/managers/connectionManager').ConnectionManager;
+    const driverManager = {
+      testConnection: vi.fn().mockResolvedValue({ ok: true }),
+      connect: vi.fn().mockResolvedValue(undefined),
+    } as unknown as import('../src/managers/driverManager').DriverManager;
+    const treeProvider = {
+      refresh: vi.fn(),
+    } as unknown as import('../src/providers/connectionTreeProvider').ConnectionTreeProvider;
+
+    const manager = new ConnectionFormManager(createContext(), connectionManager, driverManager, treeProvider);
+    const outcomePromise = manager.openDuplicate(sourceConnection, { preferSaveAndConnect: true });
+
+    await harness.sendMessage({ type: 'ready' });
+    await harness.sendMessage({
+      type: 'runAction',
+      action: 'saveAndConnect',
+      form: {
+        name: 'Warehouse Copy',
+        driver: 'trino',
+        host: 'replica.example.com',
+        port: '8443',
+        catalog: '',
+        schema: '',
+        user: '',
+        password: '',
+        passwordMode: 'preserve',
+        ssl: true,
+        headers: '',
+        properties: '',
+        timeoutSeconds: '',
+      },
+    });
+
+    const outcome = await outcomePromise;
+
+    expect(driverManager.testConnection).toHaveBeenCalledWith(
+      expect.objectContaining({
+        password: 'secret',
+      }),
+    );
+    expect(connectionManager.saveConnection).toHaveBeenCalledWith(
+      expect.objectContaining({
+        name: 'Warehouse Copy',
+        host: 'replica.example.com',
+        password: 'secret',
+      }),
+    );
+    expect(driverManager.connect).toHaveBeenCalledWith(duplicatedConnection);
+    expect(connectionManager.setActiveConnection).toHaveBeenCalledWith(duplicatedConnection.id);
+    expect(treeProvider.refresh).toHaveBeenCalledTimes(1);
+    expect(vscodeMocks.showInformationMessage).toHaveBeenCalledWith(
+      'Tested, saved, and connected Warehouse Copy.',
+    );
+    expect(outcome).toEqual({
+      connection: duplicatedConnection,
+      connected: true,
+    });
+  });
+});

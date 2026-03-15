@@ -1,34 +1,20 @@
-import { randomUUID } from 'node:crypto';
-
 import {
   commands,
-  InputBoxValidationMessage,
   ProgressLocation,
   TextDocument,
   window,
 } from 'vscode';
 
+import { ConnectionFormManager } from './connectionForm/connectionFormManager';
 import { getConfiguration } from './config';
 import { COMMANDS, VIEW_IDS } from './constants';
-import type { ConnectionConfig } from './drivers/interfaces';
-import { getDriverDisplayName } from './drivers/interfaces';
 import { ConnectionManager } from './managers/connectionManager';
 import { DriverManager } from './managers/driverManager';
 import type { NativeBinding } from './native/nativeBinding';
 import { ConnectionTreeProvider } from './providers/connectionTreeProvider';
 import type { QueryExecutionManager } from './query/executionManager';
 import type { ResultViewManager } from './results/resultViewManager';
-import {
-  ConnectionDraft,
-  ConnectionPasswordUpdate,
-  StoredConnectionConfig,
-} from './types/connections';
-
-interface PromptForTextOptions {
-  readonly value?: string;
-  readonly password?: boolean;
-  readonly validateInput?: (value: string) => string | InputBoxValidationMessage | undefined;
-}
+import type { StoredConnectionConfig } from './types/connections';
 
 interface ConnectionSelectionArg {
   readonly connectionId: string;
@@ -82,100 +68,6 @@ function isLikelySqlDocument(document: TextDocument): boolean {
   return ['sql', 'trino', 'postgres'].includes(document.languageId);
 }
 
-function validatePort(value: string): string | undefined {
-  const trimmed = value.trim();
-  if (!/^\d+$/.test(trimmed)) {
-    return 'Enter a numeric port.';
-  }
-
-  const port = Number(trimmed);
-  if (port < 1 || port > 65535) {
-    return 'Enter a port between 1 and 65535.';
-  }
-
-  return undefined;
-}
-
-function toConnectionConfig(
-  connectionId: string,
-  draft: ConnectionDraft,
-  password: string | undefined,
-): ConnectionConfig {
-  return {
-    id: connectionId,
-    name: draft.name,
-    driver: draft.driver,
-    host: draft.host,
-    port: draft.port,
-    catalog: draft.catalog,
-    schema: draft.schema,
-    user: draft.user,
-    password,
-    ssl: draft.ssl,
-    properties: draft.properties,
-    headers: draft.headers,
-    timeoutSeconds: draft.timeoutSeconds,
-  };
-}
-
-async function verifyConnectionBeforePersistence(
-  driverManager: DriverManager,
-  connection: ConnectionConfig,
-  action: 'saving' | 'updating' | 'duplicating',
-): Promise<boolean> {
-  try {
-    const testResult = await window.withProgress(
-      {
-        location: ProgressLocation.Notification,
-        title: `Testing ${connection.name}`,
-      },
-      async () => driverManager.testConnection(connection),
-    );
-    if (!testResult.ok) {
-      await window.showErrorMessage(
-        `Could not verify ${connection.name} before ${action}. ${testResult.message ?? ''}`.trim(),
-      );
-      return false;
-    }
-
-    return true;
-  } catch (error) {
-    const message = error instanceof Error ? error.message : 'The connection test failed.';
-    await window.showErrorMessage(`Could not verify ${connection.name} before ${action}. ${message}`);
-    return false;
-  }
-}
-
-async function promptForText(
-  prompt: string,
-  placeHolder: string,
-  options: PromptForTextOptions = {},
-): Promise<string | undefined> {
-  return window.showInputBox({
-    prompt,
-    placeHolder,
-    value: options.value,
-    password: options.password,
-    ignoreFocusOut: true,
-    validateInput: options.validateInput,
-  });
-}
-
-async function promptForOptionalText(
-  prompt: string,
-  placeHolder: string,
-  initialValue?: string,
-): Promise<string | undefined> {
-  const value = await window.showInputBox({
-    prompt,
-    placeHolder,
-    value: initialValue,
-    ignoreFocusOut: true,
-  });
-
-  return value?.trim().length ? value.trim() : undefined;
-}
-
 function isConnectionSelectionArg(value: unknown): value is ConnectionSelectionArg {
   return (
     !!value &&
@@ -196,168 +88,6 @@ function isTablePreviewArg(value: unknown): value is TablePreviewArg {
     typeof (value as { schema?: unknown }).schema === 'string' &&
     typeof (value as { table?: unknown }).table === 'string'
   );
-}
-
-async function promptForConnectionDraft(
-  seed: Partial<ConnectionDraft> = {},
-  options: {
-    readonly includePassword?: boolean;
-  } = {},
-): Promise<ConnectionDraft | undefined> {
-  const driverLabel = seed.driver ? getDriverDisplayName(seed.driver) : 'Trino';
-  const name = await promptForText(
-    'Connection name',
-    `Local ${driverLabel}`,
-    {
-      value: seed.name,
-      validateInput: (value) => (value.trim().length === 0 ? 'A connection name is required.' : undefined),
-    },
-  );
-  if (!name) {
-    return undefined;
-  }
-
-  const host = await promptForText(
-    `${driverLabel} host`,
-    'trino.example.com',
-    {
-      value: seed.host,
-      validateInput: (value) => (value.trim().length === 0 ? 'A host is required.' : undefined),
-    },
-  );
-  if (!host) {
-    return undefined;
-  }
-
-  const portRaw = await promptForText(
-    `${driverLabel} port`,
-    '8080',
-    {
-      value: typeof seed.port === 'number' ? String(seed.port) : undefined,
-      validateInput: validatePort,
-    },
-  );
-  if (!portRaw) {
-    return undefined;
-  }
-
-  const catalog = await promptForOptionalText('Default catalog (optional)', 'system', seed.catalog);
-  const schema = await promptForOptionalText('Default schema (optional)', 'information_schema', seed.schema);
-  const user = await promptForOptionalText('User (optional)', 'analytics', seed.user);
-  const password =
-    options.includePassword === false
-      ? undefined
-      : await promptForText('Password (stored in SecretStorage, optional)', '', {
-          password: true,
-        });
-  const sslChoice = await window.showQuickPick(
-    [
-      {
-        label: 'Yes',
-        description: 'Connect using HTTPS / SSL',
-        ssl: true,
-        picked: seed.ssl === true,
-      },
-      {
-        label: 'No',
-        description: 'Connect over plain HTTP',
-        ssl: false,
-        picked: seed.ssl !== true,
-      },
-    ],
-    {
-      title: 'Use SSL?',
-      ignoreFocusOut: true,
-    },
-  );
-
-  if (!sslChoice) {
-    return undefined;
-  }
-
-  return {
-    name: name.trim(),
-    driver: 'trino',
-    host: host.trim(),
-    port: Number(portRaw),
-    catalog,
-    schema,
-    user,
-    password: password?.trim() || undefined,
-    ssl: sslChoice.ssl,
-    properties: seed.properties,
-    headers: seed.headers,
-    timeoutSeconds: seed.timeoutSeconds,
-  };
-}
-
-async function promptForPasswordUpdate(hasSavedPassword: boolean): Promise<ConnectionPasswordUpdate | undefined> {
-  const choice = await window.showQuickPick(
-    hasSavedPassword
-      ? [
-          {
-            label: 'Keep saved password',
-            description: 'Retain the existing SecretStorage password',
-            action: 'preserve' as const,
-          },
-          {
-            label: 'Replace saved password',
-            description: 'Store a new password in SecretStorage',
-            action: 'set' as const,
-          },
-          {
-            label: 'Remove saved password',
-            description: 'Delete the stored password',
-            action: 'clear' as const,
-          },
-        ]
-      : [
-          {
-            label: 'Leave password blank',
-            description: 'Do not store a password for this connection',
-            action: 'preserve' as const,
-          },
-          {
-            label: 'Add password',
-            description: 'Store a password in SecretStorage',
-            action: 'set' as const,
-          },
-        ],
-    {
-      title: 'Password handling',
-      ignoreFocusOut: true,
-    },
-  );
-
-  if (!choice) {
-    return undefined;
-  }
-
-  if (choice.action === 'preserve') {
-    return { kind: 'preserve' };
-  }
-
-  if (choice.action === 'clear') {
-    return { kind: 'clear' };
-  }
-
-  const password = await promptForText(
-    'Password (stored in SecretStorage)',
-    hasSavedPassword ? 'Leave blank to remove the saved password' : 'Leave blank to keep no password stored',
-    {
-      password: true,
-    },
-  );
-  if (password === undefined) {
-    return undefined;
-  }
-
-  const trimmedPassword = password.trim();
-  if (trimmedPassword.length === 0) {
-    return hasSavedPassword ? { kind: 'clear' } : { kind: 'preserve' };
-  }
-
-  return { kind: 'set', value: trimmedPassword };
 }
 
 async function chooseConnection(
@@ -443,27 +173,6 @@ async function resolveConnection(
   return chooseSavedConnection(connectionManager, driverManager, title);
 }
 
-async function createConnection(
-  connectionManager: ConnectionManager,
-  driverManager: DriverManager,
-): Promise<StoredConnectionConfig | undefined> {
-  const draft = await promptForConnectionDraft({}, { includePassword: true });
-  if (!draft) {
-    return undefined;
-  }
-
-  const canSave = await verifyConnectionBeforePersistence(
-    driverManager,
-    toConnectionConfig(randomUUID(), draft, draft.password),
-    'saving',
-  );
-  if (!canSave) {
-    return undefined;
-  }
-
-  return connectionManager.saveConnection(draft);
-}
-
 async function connectToConnection(
   connectionManager: ConnectionManager,
   driverManager: DriverManager,
@@ -483,19 +192,14 @@ export function registerCommands(
   connectionManager: ConnectionManager,
   driverManager: DriverManager,
   connectionTreeProvider: ConnectionTreeProvider,
+  connectionFormManager: ConnectionFormManager,
   _nativeBinding: NativeBinding,
   queryExecutionManager: QueryExecutionManager,
   resultViewManager: ResultViewManager,
 ) {
   const registrations = [
     commands.registerCommand(COMMANDS.addConnection, async () => {
-      const connection = await createConnection(connectionManager, driverManager);
-      if (!connection) {
-        return;
-      }
-
-      connectionTreeProvider.refresh();
-      await window.showInformationMessage(`Tested and saved connection ${connection.name}.`);
+      await connectionFormManager.openCreate();
     }),
     commands.registerCommand(COMMANDS.connect, async (value?: unknown) => {
       const selected = isConnectionSelectionArg(value)
@@ -505,12 +209,12 @@ export function registerCommands(
         return;
       }
 
-      const connection =
-        selected === 'create' ? await createConnection(connectionManager, driverManager) : selected;
-
-      if (!connection) {
+      if (selected === 'create') {
+        await connectionFormManager.openCreate({ preferSaveAndConnect: true });
         return;
       }
+
+      const connection = selected;
 
       try {
         await window.withProgress(
@@ -550,47 +254,7 @@ export function registerCommands(
         return;
       }
 
-      const draft = await promptForConnectionDraft(
-        {
-          ...connection,
-          password: undefined,
-        },
-        { includePassword: false },
-      );
-      if (!draft) {
-        return;
-      }
-
-      const hasSavedPassword = Boolean(await connectionManager.getPassword(connection.id));
-      const passwordUpdate = await promptForPasswordUpdate(hasSavedPassword);
-      if (!passwordUpdate) {
-        return;
-      }
-
-      try {
-        const preservedPassword =
-          passwordUpdate.kind === 'preserve'
-            ? await connectionManager.getPassword(connection.id)
-            : passwordUpdate.kind === 'set'
-              ? passwordUpdate.value
-              : undefined;
-        const canUpdate = await verifyConnectionBeforePersistence(
-          driverManager,
-          toConnectionConfig(connection.id, draft, preservedPassword),
-          'updating',
-        );
-        if (!canUpdate) {
-          return;
-        }
-
-        const updatedConnection = await connectionManager.updateConnection(connection.id, draft, passwordUpdate);
-        await driverManager.disconnect(connection);
-        connectionTreeProvider.refresh();
-        await window.showInformationMessage(`Tested and updated connection ${updatedConnection.name}.`);
-      } catch (error) {
-        const message = error instanceof Error ? error.message : 'The selected connection is no longer available.';
-        await window.showErrorMessage(`Could not update the connection. ${message}`);
-      }
+      await connectionFormManager.openEdit(connection);
     }),
     commands.registerCommand(COMMANDS.removeConnection, async (value?: unknown) => {
       const connection = await resolveConnection(
@@ -628,34 +292,7 @@ export function registerCommands(
         return;
       }
 
-      const draft = await promptForConnectionDraft(
-        {
-          ...connection,
-          name: `${connection.name} Copy`,
-          password: undefined,
-        },
-        { includePassword: false },
-      );
-      if (!draft) {
-        return;
-      }
-
-      const duplicateDraft = {
-        ...draft,
-        password: await connectionManager.getPassword(connection.id),
-      };
-      const canDuplicate = await verifyConnectionBeforePersistence(
-        driverManager,
-        toConnectionConfig(randomUUID(), duplicateDraft, duplicateDraft.password),
-        'duplicating',
-      );
-      if (!canDuplicate) {
-        return;
-      }
-
-      const duplicatedConnection = await connectionManager.saveConnection(duplicateDraft);
-      connectionTreeProvider.refresh();
-      await window.showInformationMessage(`Tested and duplicated connection as ${duplicatedConnection.name}.`);
+      await connectionFormManager.openDuplicate(connection);
     }),
     commands.registerCommand(COMMANDS.runQuery, async () => {
       const editor = window.activeTextEditor;
