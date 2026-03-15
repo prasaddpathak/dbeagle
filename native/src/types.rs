@@ -181,3 +181,63 @@ pub struct AggregateResponse {
   pub visible_rows: usize,
   pub values: Vec<AggregateValue>,
 }
+
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ChartType {
+  Bar,
+  Line,
+  Pie,
+  Scatter,
+}
+
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ChartDataSource {
+  Aggregated,
+  Sampled,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ChartRequest {
+  pub chart_type: ChartType,
+  pub x_column: ColumnSelector,
+  #[serde(default)]
+  pub y_column: Option<ColumnSelector>,
+  #[serde(default)]
+  pub options: ViewOptions,
+  #[serde(default)]
+  pub limit: Option<usize>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ChartCategoryDatum {
+  pub label: String,
+  pub value: f64,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ChartScatterDatum {
+  pub x: f64,
+  pub y: f64,
+  pub label: String,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ChartResponse {
+  pub chart_type: ChartType,
+  pub total_rows: usize,
+  pub visible_rows: usize,
+  pub x_column_index: usize,
+  pub y_column_index: Option<usize>,
+  pub source: ChartDataSource,
+  pub truncated: bool,
+  #[serde(default)]
+  pub categories: Vec<ChartCategoryDatum>,
+  #[serde(default)]
+  pub points: Vec<ChartScatterDatum>,
+}

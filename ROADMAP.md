@@ -125,16 +125,16 @@ All tasks are intentionally reset to unchecked so this document can serve as a c
 
 ### 1.11 Basic Charting
 
-- [ ] Add a chart/grid toggle
-- [ ] Auto-detect chart-friendly columns
-- [ ] Support bar, line, pie, and scatter charts
-- [ ] Use `Chart.js` for MVP chart rendering
-- [ ] Feed charts with aggregated or otherwise bounded data from Rust
-- [ ] Let users map X and Y columns
-- [ ] Export charts as PNG
-- [ ] Respect VS Code themes
-- [ ] Use Rust aggregations as the chart data source
-- [ ] Enable full chart interactions only after the query result has finalized
+- [x] Add a chart/grid toggle
+- [x] Auto-detect chart-friendly columns
+- [x] Support bar, line, pie, and scatter charts
+- [x] Use `Chart.js` for MVP chart rendering
+- [x] Feed charts with aggregated or otherwise bounded data from Rust
+- [x] Let users map X and Y columns
+- [x] Export charts as PNG
+- [x] Respect VS Code themes
+- [x] Use Rust aggregations as the chart data source
+- [x] Enable full chart interactions only after the query result has finalized
 
 ### 1.12 Status Bar
 
