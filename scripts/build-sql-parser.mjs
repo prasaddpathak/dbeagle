@@ -1,0 +1,41 @@
+/* global console, process */
+
+import { spawnSync } from 'node:child_process';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const scriptDirectory = path.dirname(fileURLToPath(import.meta.url));
+const workspaceRoot = path.resolve(scriptDirectory, '..');
+const crateDirectory = path.join(workspaceRoot, 'crates', 'sql-parser');
+const outDirectory = path.join(workspaceRoot, 'dist', 'sql-parser');
+const releaseBuild = process.argv.includes('--release');
+
+const args = [
+  'build',
+  crateDirectory,
+  '--target',
+  'nodejs',
+  '--out-dir',
+  outDirectory,
+  '--out-name',
+  'sql_parser',
+  releaseBuild ? '--release' : '--dev',
+];
+
+const result = spawnSync('wasm-pack', args, {
+  cwd: workspaceRoot,
+  stdio: 'inherit',
+});
+
+if (result.error) {
+  if (result.error.code === 'ENOENT') {
+    console.error(
+      'DBeagle: wasm-pack is required to build the SQL parser. Install it from https://rustwasm.github.io/wasm-pack/installer/ and rerun the build.',
+    );
+  } else {
+    console.error(`DBeagle: failed to start wasm-pack. ${result.error.message}`);
+  }
+  process.exit(1);
+}
+
+process.exit(result.status ?? 1);
