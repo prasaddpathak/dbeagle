@@ -20,7 +20,15 @@ if (targetFlagIndex === -1 || outputFlagIndex === -1) {
 }
 
 const target = process.argv[targetFlagIndex + 1];
-const outputPath = path.resolve(workspaceRoot, process.argv[outputFlagIndex + 1]);
+const outputArgument = process.argv[outputFlagIndex + 1];
+
+if (!target || !outputArgument || outputArgument.startsWith('--')) {
+  console.error('Error: --target and --output both require values.');
+  console.error('Usage: node ./scripts/package-vsix.mjs --target <vsce-target> --output <path/to/file.vsix>');
+  process.exit(1);
+}
+
+const outputPath = path.resolve(workspaceRoot, outputArgument);
 
 const nativeBinaryByTarget = {
   'darwin-arm64': 'index.darwin-arm64.node',

@@ -79,9 +79,21 @@ function runCommand(command, args) {
 
 function readEstimate(pathSegments) {
   const filePath = path.join(criterionDirectory, ...pathSegments);
-  const raw = readFileSync(filePath, 'utf8');
-  const parsed = JSON.parse(raw);
-  return parsed.mean.point_estimate / 1_000_000;
+
+  try {
+    const raw = readFileSync(filePath, 'utf8');
+    const parsed = JSON.parse(raw);
+    const pointEstimate = parsed?.mean?.point_estimate;
+
+    if (typeof pointEstimate !== 'number') {
+      throw new Error('Criterion output did not include mean.point_estimate.');
+    }
+
+    return pointEstimate / 1_000_000;
+  } catch (error) {
+    const reason = error instanceof Error ? error.message : String(error);
+    throw new Error(`Failed to read benchmark estimate at ${filePath}: ${reason}`);
+  }
 }
 
 rmSync(criterionDirectory, { force: true, recursive: true });

@@ -1,3 +1,4 @@
+import type { ExtensionContext } from 'vscode';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const storedConnections = { value: [] as unknown[] };
@@ -25,6 +26,18 @@ class MockEventEmitter<T> {
       listener(event);
     }
   }
+}
+
+function createTestContext(): ExtensionContext {
+  // ConnectionManager only touches `secrets` and `subscriptions` in these tests.
+  return {
+    secrets: {
+      store: storeSecret,
+      delete: deleteSecret,
+      get: getSecret,
+    },
+    subscriptions: [],
+  } as unknown as ExtensionContext;
 }
 
 vi.mock('vscode', () => ({
@@ -81,14 +94,7 @@ describe('ConnectionManager', () => {
     ];
 
     const { ConnectionManager } = await import('../src/managers/connectionManager');
-    const manager = new ConnectionManager({
-      secrets: {
-        store: storeSecret,
-        delete: deleteSecret,
-        get: getSecret,
-      },
-      subscriptions: [],
-    } as never);
+    const manager = new ConnectionManager(createTestContext());
 
     expect(manager.getConnections().map((connection) => connection.name)).toEqual(['Alpha', 'Zulu']);
 
