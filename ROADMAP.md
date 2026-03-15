@@ -16,16 +16,16 @@ All tasks are intentionally reset to unchecked so this document can serve as a c
 
 ### 1.2 Rust Native Core (napi-rs)
 
-- [ ] Initialize the Cargo workspace with the `native/` crate
-- [ ] Configure napi-rs with `@napi-rs/cli`
-- [ ] Implement `ResultStore` as columnar in-memory storage
-- [ ] Add a streaming builder or append/finalize path so results can materialize incrementally
-- [ ] Add page retrieval, counting, export, aggregate, and search APIs
-- [ ] Use MessagePack between JS and Rust
-- [ ] Use Rayon for parallel sort/filter
-- [ ] Add release and debug native build scripts
-- [ ] Add the TypeScript native binding wrapper
-- [ ] Fail loudly if the native module cannot load
+- [x] Initialize the Cargo workspace with the `native/` crate
+- [x] Configure napi-rs with `@napi-rs/cli`
+- [x] Implement `ResultStore` as columnar in-memory storage
+- [x] Add a streaming builder or append/finalize path so results can materialize incrementally
+- [x] Add page retrieval, counting, export, aggregate, and search APIs
+- [x] Use MessagePack between JS and Rust
+- [x] Use Rayon for parallel sort/filter
+- [x] Add release and debug native build scripts
+- [x] Add the TypeScript native binding wrapper
+- [x] Fail loudly if the native module cannot load
 
 ### 1.3 SQL Parser (WASM - sqlparser-rs)
 
