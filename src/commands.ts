@@ -31,6 +31,20 @@ function isLikelySqlDocument(document: TextDocument): boolean {
   return ['sql', 'trino', 'postgres'].includes(document.languageId);
 }
 
+function validatePort(value: string): string | undefined {
+  const trimmed = value.trim();
+  if (!/^\d+$/.test(trimmed)) {
+    return 'Enter a numeric port.';
+  }
+
+  const port = Number(trimmed);
+  if (port < 1 || port > 65535) {
+    return 'Enter a port between 1 and 65535.';
+  }
+
+  return undefined;
+}
+
 async function promptForText(
   prompt: string,
   placeHolder: string,
@@ -76,7 +90,7 @@ async function createConnectionDraft(): Promise<ConnectionDraft | undefined> {
   const portRaw = await promptForText(
     'Trino port',
     '8080',
-    (value) => (/^\d+$/.test(value.trim()) ? undefined : 'Enter a numeric port.'),
+    validatePort,
   );
   if (!portRaw) {
     return undefined;
