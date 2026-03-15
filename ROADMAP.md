@@ -6,13 +6,13 @@ All tasks are intentionally reset to unchecked so this document can serve as a c
 
 ### 1.1 Extension Scaffold + Build System
 
-- [ ] Initialize the VS Code extension with TypeScript
-- [ ] Configure esbuild bundling for the extension host and webview entry points
-- [ ] Set up `package.json` contribution points
-- [ ] Add commands for connect, disconnect, run query, and refresh schema
-- [ ] Add keybindings, including Ctrl/Cmd+Enter for query execution
-- [ ] Add configuration settings
-- [ ] Set up lazy activation events
+- [x] Initialize the VS Code extension with TypeScript
+- [x] Configure esbuild bundling for the extension host and webview entry points
+- [x] Set up `package.json` contribution points
+- [x] Add commands for connect, disconnect, run query, and refresh schema
+- [x] Add keybindings, including Ctrl/Cmd+Enter for query execution
+- [x] Add configuration settings
+- [x] Set up lazy activation events
 
 ### 1.2 Rust Native Core (napi-rs)
 
@@ -67,13 +67,13 @@ All tasks are intentionally reset to unchecked so this document can serve as a c
 
 ### 1.7 Connection Manager
 
-- [ ] Store connection configs in VS Code settings
-- [ ] Store passwords in `ExtensionContext.secrets`
-- [ ] Support add, edit, remove, and duplicate connection flows
+- [x] Store connection configs in VS Code settings
+- [x] Store passwords in `ExtensionContext.secrets`
+- [x] Support add, edit, remove, and duplicate connection flows
 - [ ] Test connections before saving
-- [ ] Track active connection state
+- [x] Track active connection state
 - [ ] Auto-reconnect on transient failures
-- [ ] Emit connection status events for UI updates
+- [x] Emit connection status events for UI updates
 
 ### 1.8 Connection Tree View (Sidebar)
 
@@ -138,9 +138,9 @@ All tasks are intentionally reset to unchecked so this document can serve as a c
 
 ### 1.12 Status Bar
 
-- [ ] Show the active connection
-- [ ] Show the current catalog and schema context
-- [ ] Support click-to-switch active connection
+- [x] Show the active connection
+- [x] Show the current catalog and schema context
+- [x] Support click-to-switch active connection
 - [ ] Show query execution state
 
 ### 1.13 Connection Form (Webview)

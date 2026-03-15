@@ -23,5 +23,12 @@ export interface ConnectionDraft {
   readonly user?: string;
   readonly password?: string;
   readonly ssl: boolean;
+  readonly properties?: Record<string, string>;
+  readonly headers?: Record<string, string>;
   readonly timeoutSeconds?: number;
 }
+
+export type ConnectionPasswordUpdate =
+  | { readonly kind: 'preserve' }
+  | { readonly kind: 'clear' }
+  | { readonly kind: 'set'; readonly value: string };
