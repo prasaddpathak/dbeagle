@@ -48,6 +48,10 @@ export class DriverResultIngestor {
     return this.pageCount;
   }
 
+  getColumns(): readonly ColumnMetadata[] | undefined {
+    return this.columns;
+  }
+
   getStore(): NativeResultStore {
     return this.store;
   }

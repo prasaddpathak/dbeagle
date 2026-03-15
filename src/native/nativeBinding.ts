@@ -103,6 +103,39 @@ export interface NativeAggregateResponse {
   readonly values: readonly NativeAggregateValue[];
 }
 
+export type NativeChartType = 'bar' | 'line' | 'pie' | 'scatter';
+
+export interface NativeChartRequest {
+  readonly chartType: NativeChartType;
+  readonly xColumn: number | string;
+  readonly yColumn?: number | string;
+  readonly options?: NativeViewOptions;
+  readonly limit?: number;
+}
+
+export interface NativeChartCategoryDatum {
+  readonly label: string;
+  readonly value: number;
+}
+
+export interface NativeChartScatterDatum {
+  readonly x: number;
+  readonly y: number;
+  readonly label: string;
+}
+
+export interface NativeChartResponse {
+  readonly chartType: NativeChartType;
+  readonly totalRows: number;
+  readonly visibleRows: number;
+  readonly xColumnIndex: number;
+  readonly yColumnIndex?: number;
+  readonly source: 'aggregated' | 'sampled';
+  readonly truncated: boolean;
+  readonly categories: readonly NativeChartCategoryDatum[];
+  readonly points: readonly NativeChartScatterDatum[];
+}
+
 interface NativeResultStoreBinding {
   append_page(payload: Buffer): number;
   finalize_store(): void;
@@ -112,6 +145,7 @@ interface NativeResultStoreBinding {
   get_page(offset: number, limit: number, options?: Buffer): Buffer;
   search(payload: Buffer): Buffer;
   aggregate(payload: Buffer): Buffer;
+  chart(payload: Buffer): Buffer;
   export_csv(path: string, options?: Buffer): number;
   export_json(path: string, options?: Buffer): number;
 }
@@ -230,6 +264,10 @@ export class NativeResultStore {
 
   public aggregate(request: NativeAggregateRequest): NativeAggregateResponse {
     return decodeMessagePack<NativeAggregateResponse>(this.binding.aggregate(encodeMessagePack(request)));
+  }
+
+  public chart(request: NativeChartRequest): NativeChartResponse {
+    return decodeMessagePack<NativeChartResponse>(this.binding.chart(encodeMessagePack(request)));
   }
 
   public exportCsv(filePath: string, options?: NativeViewOptions): number {

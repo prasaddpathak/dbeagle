@@ -21,12 +21,16 @@ import type { DBeagleConfiguration } from '../config';
 import type { ColumnMetadata, QueryResultPage } from '../drivers/interfaces';
 import { DriverResultIngestor } from '../drivers/resultIngestor';
 import type {
+  NativeChartResponse,
+  NativeChartType,
   NativeFilterCriterion,
   NativeResultStore,
   NativeSortCriterion,
   NativeViewOptions,
   NativeBinding,
 } from '../native/nativeBinding';
+import type { ChartCapability, ChartColumnOption, ResultChartType, ResultViewMode } from './charting';
+import { detectChartCapability } from './charting';
 
 export interface ResultSessionDescriptor {
   readonly editor: TextEditor;
@@ -67,6 +71,24 @@ interface ResultCellSelection {
   readonly columnIndex: number;
 }
 
+interface ResultChartViewModel {
+  readonly available: boolean;
+  readonly viewMode: ResultViewMode;
+  readonly canInteract: boolean;
+  readonly selectedType: ResultChartType;
+  readonly supportedTypes: readonly ResultChartType[];
+  readonly xOptions: readonly ChartColumnOption[];
+  readonly yOptions: readonly ChartColumnOption[];
+  readonly xColumnIndex?: number;
+  readonly yColumnIndex?: number;
+  readonly source?: 'aggregated' | 'sampled';
+  readonly truncated: boolean;
+  readonly categories: NativeChartResponse['categories'];
+  readonly points: NativeChartResponse['points'];
+  readonly reason?: string;
+  readonly respectTheme: boolean;
+}
+
 interface ResultSessionViewModel {
   readonly id: string;
   readonly documentLabel: string;
@@ -99,17 +121,26 @@ interface ResultSessionViewModel {
   readonly selectedCell?: ResultCellSelection;
   readonly columns: readonly ColumnMetadata[];
   readonly rows: readonly unknown[][];
+  readonly chart: ResultChartViewModel;
 }
 
 type WebviewInboundMessage =
   | { readonly type: 'ready' }
   | { readonly type: 'requestPage'; readonly pageIndex: number }
+  | { readonly type: 'setViewMode'; readonly viewMode: ResultViewMode }
   | { readonly type: 'toggleSort'; readonly columnIndex: number }
   | { readonly type: 'setFilter'; readonly columnIndex: number; readonly value: string }
   | { readonly type: 'setSearch'; readonly query: string }
+  | { readonly type: 'setChartType'; readonly chartType: ResultChartType }
+  | {
+      readonly type: 'setChartMapping';
+      readonly xColumnIndex?: number;
+      readonly yColumnIndex?: number;
+    }
   | { readonly type: 'selectCell'; readonly rowIndex: number; readonly columnIndex: number }
   | { readonly type: 'copySelection' }
   | { readonly type: 'export'; readonly format: 'csv' | 'json' }
+  | { readonly type: 'exportChart'; readonly dataUrl: string }
   | { readonly type: 'cancel' }
   | { readonly type: 'detach' };
 
@@ -145,9 +176,9 @@ function createEditorKey(editor: TextEditor): string {
   return `${editor.document.uri.toString()}::${editor.viewColumn ?? 'active'}::${randomUUID()}`;
 }
 
-function buildDefaultExportUri(session: QueryResultSession, format: 'csv' | 'json'): Uri | undefined {
+function buildDefaultExportUri(session: QueryResultSession, format: 'csv' | 'json' | 'png'): Uri | undefined {
   const baseName = session.getDocumentLabel().replace(/\.[^.]+$/, '') || 'query-results';
-  const suffix = format === 'csv' ? 'csv' : 'json';
+  const suffix = format;
   const documentUri = session.getDocumentUri();
   const parentDirectory =
     documentUri.scheme === 'file'
@@ -173,6 +204,9 @@ class QueryResultSession {
   private readonly ingestor: DriverResultIngestor;
   private readonly filters = new Map<number, string>();
   private readonly startedAt = new Date().toISOString();
+  private readonly chartRespectTheme: boolean;
+  private readonly preferredViewMode: ResultViewMode;
+  private readonly preferredChartType: ResultChartType;
   private activePageIndex = 0;
   private status: ResultSessionViewModel['status'] = 'streaming';
   private statusMessage = 'Waiting for rows...';
@@ -188,14 +222,34 @@ class QueryResultSession {
   private pageCountMaterialized = 0;
   private finalized = false;
   private detached = false;
+  private viewMode: ResultViewMode;
+  private chartType: ResultChartType;
+  private hasExplicitViewMode = false;
+  private chartCapability: ChartCapability = {
+    available: false,
+    supportedTypes: [],
+    xOptions: [],
+    yOptions: [],
+    reason: 'Waiting for result columns before charting can be configured.',
+  };
+  private chartXColumnIndex: number | undefined;
+  private chartYColumnIndex: number | undefined;
+  private chartCacheKey: string | undefined;
+  private chartCache: NativeChartResponse | undefined;
 
   constructor(
     readonly id: string,
     private readonly descriptor: ResultSessionDescriptor,
     private readonly onChange: (session: QueryResultSession) => void,
     nativeBinding: NativeBinding,
+    configuration: DBeagleConfiguration,
   ) {
     this.ingestor = new DriverResultIngestor(nativeBinding);
+    this.chartRespectTheme = configuration.chartRespectTheme;
+    this.preferredViewMode = configuration.resultGridDefaultView;
+    this.preferredChartType = configuration.chartDefaultType;
+    this.viewMode = configuration.resultGridDefaultView;
+    this.chartType = configuration.chartDefaultType;
   }
 
   appendPage(page: QueryResultPage): void {
@@ -204,6 +258,7 @@ class QueryResultSession {
     this.pageCountMaterialized = this.ingestor.getPageCount();
     this.queryId = page.queryId ?? this.queryId;
     this.executionTimeMs = page.stats?.executionTimeMs ?? this.executionTimeMs;
+    this.syncChartState();
     this.statusMessage =
       this.materializedRows > 0
         ? `Streaming ${this.materializedRows} row${this.materializedRows === 1 ? '' : 's'} across ${this.pageCountMaterialized} page${this.pageCountMaterialized === 1 ? '' : 's'}`
@@ -224,6 +279,8 @@ class QueryResultSession {
     this.queryId = result.queryId ?? this.queryId;
     this.completedAt = new Date().toISOString();
     this.pageAvailable = true;
+    this.clearChartCache();
+    this.syncChartState();
     this.statusMessage =
       this.materializedRows === 0
         ? `Query complete in ${formatDuration(this.executionTimeMs)}.`
@@ -239,6 +296,7 @@ class QueryResultSession {
     if (this.materializedRows > 0) {
       this.pageAvailable = true;
     }
+    this.syncChartState();
     this.onChange(this);
   }
 
@@ -251,6 +309,7 @@ class QueryResultSession {
     if (this.materializedRows > 0) {
       this.pageAvailable = true;
     }
+    this.syncChartState();
     this.onChange(this);
   }
 
@@ -297,6 +356,16 @@ class QueryResultSession {
     this.onChange(this);
   }
 
+  setViewMode(viewMode: ResultViewMode): void {
+    if (viewMode === 'chart' && !this.chartCapability.available) {
+      return;
+    }
+
+    this.hasExplicitViewMode = true;
+    this.viewMode = viewMode;
+    this.onChange(this);
+  }
+
   toggleSort(columnIndex: number): void {
     if (!this.finalized) {
       return;
@@ -311,6 +380,7 @@ class QueryResultSession {
     }
 
     this.activePageIndex = 0;
+    this.clearChartCache();
     this.onChange(this);
   }
 
@@ -327,6 +397,7 @@ class QueryResultSession {
     }
 
     this.activePageIndex = 0;
+    this.clearChartCache();
     this.onChange(this);
   }
 
@@ -337,6 +408,29 @@ class QueryResultSession {
 
     this.searchQuery = query.trim();
     this.activePageIndex = 0;
+    this.clearChartCache();
+    this.onChange(this);
+  }
+
+  setChartType(chartType: ResultChartType): void {
+    if (!this.finalized || !this.chartCapability.supportedTypes.includes(chartType)) {
+      return;
+    }
+
+    this.chartType = chartType;
+    this.syncChartState();
+    this.clearChartCache();
+    this.onChange(this);
+  }
+
+  setChartMapping(xColumnIndex: number | undefined, yColumnIndex: number | undefined): void {
+    if (!this.finalized || !this.chartCapability.available) {
+      return;
+    }
+
+    this.chartXColumnIndex = xColumnIndex;
+    this.chartYColumnIndex = yColumnIndex;
+    this.clearChartCache();
     this.onChange(this);
   }
 
@@ -412,7 +506,107 @@ class QueryResultSession {
       selectedCell: this.selectedCell,
       columns: page.columns,
       rows: page.rows,
+      chart: this.buildChartViewModel(options),
     };
+  }
+
+  private buildChartViewModel(options: NativeViewOptions | undefined): ResultChartViewModel {
+    const xOptions = this.getChartXOptions();
+    const yOptions = this.getChartYOptions();
+
+    if (!this.chartCapability.available) {
+      return {
+        available: false,
+        viewMode: 'grid',
+        canInteract: false,
+        selectedType: this.chartType,
+        supportedTypes: [],
+        xOptions,
+        yOptions,
+        xColumnIndex: this.chartXColumnIndex,
+        yColumnIndex: this.chartYColumnIndex,
+        truncated: false,
+        categories: [],
+        points: [],
+        reason: this.chartCapability.reason,
+        respectTheme: this.chartRespectTheme,
+      };
+    }
+
+    if (!this.finalized) {
+      return {
+        available: true,
+        viewMode: this.viewMode,
+        canInteract: false,
+        selectedType: this.chartType,
+        supportedTypes: this.chartCapability.supportedTypes,
+        xOptions,
+        yOptions,
+        xColumnIndex: this.chartXColumnIndex,
+        yColumnIndex: this.chartYColumnIndex,
+        truncated: false,
+        categories: [],
+        points: [],
+        reason: 'Charts unlock after the result stream has finalized.',
+        respectTheme: this.chartRespectTheme,
+      };
+    }
+
+    if (this.chartXColumnIndex === undefined || this.chartYColumnIndex === undefined) {
+      return {
+        available: true,
+        viewMode: this.viewMode,
+        canInteract: true,
+        selectedType: this.chartType,
+        supportedTypes: this.chartCapability.supportedTypes,
+        xOptions,
+        yOptions,
+        xColumnIndex: this.chartXColumnIndex,
+        yColumnIndex: this.chartYColumnIndex,
+        truncated: false,
+        categories: [],
+        points: [],
+        reason: 'Choose both X and Y columns to render a chart.',
+        respectTheme: this.chartRespectTheme,
+      };
+    }
+
+    try {
+      const chart = this.getChartData(options);
+      return {
+        available: true,
+        viewMode: this.viewMode,
+        canInteract: true,
+        selectedType: this.chartType,
+        supportedTypes: this.chartCapability.supportedTypes,
+        xOptions,
+        yOptions,
+        xColumnIndex: this.chartXColumnIndex,
+        yColumnIndex: this.chartYColumnIndex,
+        source: chart.source,
+        truncated: chart.truncated,
+        categories: chart.categories,
+        points: chart.points,
+        respectTheme: this.chartRespectTheme,
+      };
+    } catch (error) {
+      return {
+        available: true,
+        viewMode: this.viewMode,
+        canInteract: true,
+        selectedType: this.chartType,
+        supportedTypes: this.chartCapability.supportedTypes,
+        xOptions,
+        yOptions,
+        xColumnIndex: this.chartXColumnIndex,
+        yColumnIndex: this.chartYColumnIndex,
+        truncated: false,
+        categories: [],
+        points: [],
+        reason: error instanceof Error ? error.message : 'Failed to prepare chart data.',
+        respectTheme: this.chartRespectTheme,
+      };
+    }
   }
 
   private getViewOptions(): NativeViewOptions | undefined {
@@ -457,6 +651,89 @@ class QueryResultSession {
       filters,
       search,
     };
+  }
+
+  private getChartData(options: NativeViewOptions | undefined): NativeChartResponse {
+    const chartKey = JSON.stringify({
+      chartType: this.chartType,
+      xColumnIndex: this.chartXColumnIndex,
+      yColumnIndex: this.chartYColumnIndex,
+      options,
+    });
+
+    if (chartKey === this.chartCacheKey && this.chartCache) {
+      return this.chartCache;
+    }
+
+    if (this.chartXColumnIndex === undefined || this.chartYColumnIndex === undefined) {
+      throw new Error('Choose both X and Y columns to render a chart.');
+    }
+
+    const response = this.getStore().chart({
+      chartType: this.chartType as NativeChartType,
+      xColumn: this.chartXColumnIndex,
+      yColumn: this.chartYColumnIndex,
+      options,
+      limit: 48,
+    });
+
+    this.chartCacheKey = chartKey;
+    this.chartCache = response;
+    return response;
+  }
+
+  private clearChartCache(): void {
+    this.chartCacheKey = undefined;
+    this.chartCache = undefined;
+  }
+
+  private syncChartState(): void {
+    this.chartCapability = detectChartCapability(this.ingestor.getColumns() ?? [], this.preferredChartType);
+
+    if (!this.chartCapability.available) {
+      this.viewMode = 'grid';
+      this.chartXColumnIndex = undefined;
+      this.chartYColumnIndex = undefined;
+      this.clearChartCache();
+      return;
+    }
+
+    if (!this.chartCapability.supportedTypes.includes(this.chartType)) {
+      this.chartType = this.chartCapability.recommendedType ?? this.chartCapability.supportedTypes[0];
+    }
+
+    if (this.chartXColumnIndex === undefined) {
+      this.chartXColumnIndex = this.chartCapability.recommendedXColumnIndex;
+    }
+    if (this.chartYColumnIndex === undefined) {
+      this.chartYColumnIndex = this.chartCapability.recommendedYColumnIndex;
+    }
+
+    const xStillValid = this.getChartXOptions().some((option) => option.index === this.chartXColumnIndex);
+    if (!xStillValid) {
+      this.chartXColumnIndex = this.getChartXOptions()[0]?.index ?? this.chartCapability.recommendedXColumnIndex;
+    }
+
+    const yStillValid = this.getChartYOptions().some((option) => option.index === this.chartYColumnIndex);
+    if (!yStillValid) {
+      this.chartYColumnIndex = this.getChartYOptions()[0]?.index ?? this.chartCapability.recommendedYColumnIndex;
+    }
+
+    if (!this.hasExplicitViewMode && this.preferredViewMode === 'chart' && this.chartCapability.available) {
+      this.viewMode = 'chart';
+    }
+  }
+
+  private getChartXOptions(): readonly ChartColumnOption[] {
+    if (this.chartType === 'scatter') {
+      return this.chartCapability.xOptions.filter((option) => option.role === 'numeric');
+    }
+
+    return this.chartCapability.xOptions;
+  }
+
+  private getChartYOptions(): readonly ChartColumnOption[] {
+    return this.chartCapability.yOptions;
   }
 
   private getCurrentPage(pageIndex: number, options = this.getViewOptions()) {
@@ -543,7 +820,7 @@ export class ResultViewManager implements WebviewViewProvider {
 
     const session = new QueryResultSession(randomUUID(), descriptor, () => {
       this.publishSession(session.id);
-    }, this.nativeBinding);
+    }, this.nativeBinding, this.getConfiguration());
 
     this.sessions.set(session.id, session);
     this.editorSessions.set(editorKey, session.id);
@@ -650,6 +927,9 @@ export class ResultViewManager implements WebviewViewProvider {
       case 'requestPage':
         session.requestPage(rawMessage.pageIndex);
         break;
+      case 'setViewMode':
+        session.setViewMode(rawMessage.viewMode);
+        break;
       case 'toggleSort':
         session.toggleSort(rawMessage.columnIndex);
         break;
@@ -658,6 +938,12 @@ export class ResultViewManager implements WebviewViewProvider {
         break;
       case 'setSearch':
         session.setSearchQuery(rawMessage.query);
+        break;
+      case 'setChartType':
+        session.setChartType(rawMessage.chartType);
+        break;
+      case 'setChartMapping':
+        session.setChartMapping(rawMessage.xColumnIndex, rawMessage.yColumnIndex);
         break;
       case 'selectCell':
         session.selectCell(rawMessage.rowIndex, rawMessage.columnIndex);
@@ -672,6 +958,9 @@ export class ResultViewManager implements WebviewViewProvider {
       }
       case 'export':
         await this.exportSession(session, rawMessage.format);
+        break;
+      case 'exportChart':
+        await this.exportChart(session, rawMessage.dataUrl);
         break;
       case 'cancel':
         session.cancelQuery();
@@ -704,6 +993,26 @@ export class ResultViewManager implements WebviewViewProvider {
 
     const rowsExported = session.export(format, target.fsPath);
     await window.showInformationMessage(`Exported ${rowsExported} row${rowsExported === 1 ? '' : 's'} to ${target.fsPath}.`);
+  }
+
+  private async exportChart(session: QueryResultSession, dataUrl: string): Promise<void> {
+    const [, base64Payload] = dataUrl.match(/^data:image\/png;base64,(.+)$/) ?? [];
+    if (!base64Payload) {
+      await window.showErrorMessage('Could not export the chart because the PNG payload was invalid.');
+      return;
+    }
+
+    const target = await window.showSaveDialog({
+      defaultUri: buildDefaultExportUri(session, 'png'),
+      filters: { PNG: ['png'] },
+      saveLabel: 'Export PNG',
+    });
+    if (!target) {
+      return;
+    }
+
+    await workspace.fs.writeFile(target, Uint8Array.from(Buffer.from(base64Payload, 'base64')));
+    await window.showInformationMessage(`Exported chart PNG to ${target.fsPath}.`);
   }
 
   private publishSession(sessionId: string): void {

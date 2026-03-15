@@ -1,4 +1,5 @@
 use std::cmp::Ordering;
+use std::collections::HashMap;
 use std::fs::File;
 use std::io::BufWriter;
 use std::sync::{Arc, RwLock, RwLockReadGuard, RwLockWriteGuard};
@@ -14,6 +15,7 @@ use serde_json::{Map, Number, Value};
 
 use crate::types::{
   AggregateDefinition, AggregateFunction, AggregateRequest, AggregateResponse, AggregateValue,
+  ChartCategoryDatum, ChartDataSource, ChartRequest, ChartResponse, ChartScatterDatum, ChartType,
   ColumnDefinition, ColumnSelector, FilterCriterion, FilterOperator, IngestPage, NullsPosition,
   PageResponse, SearchMatch, SearchMatchCell, SearchQuery, SearchResponse, SortCriterion,
   SortDirection, ViewOptions,
@@ -117,6 +119,13 @@ impl ResultStore {
     encode_payload(&response)
   }
 
+  fn chart_impl(&self, payload: Buffer) -> Result<Buffer> {
+    let request: ChartRequest = decode_payload(payload, "chart payload")?;
+    let store = self.read_store()?;
+    let response = store.chart_rows(request)?;
+    encode_payload(&response)
+  }
+
   fn export_csv_impl(&self, path: String, options: Option<Buffer>) -> Result<u32> {
     let view_options = self.decode_view_options(options)?;
     let store = self.read_store()?;
@@ -178,6 +187,11 @@ impl ResultStore {
   #[napi]
   pub fn aggregate(&self, payload: Buffer) -> Result<Buffer> {
     self.aggregate_impl(payload)
+  }
+
+  #[napi]
+  pub fn chart(&self, payload: Buffer) -> Result<Buffer> {
+    self.chart_impl(payload)
   }
 
   #[napi]
@@ -412,6 +426,104 @@ impl ResultStoreCore {
       visible_rows: indices.len(),
       values,
     })
+  }
+
+  fn chart_rows(&self, request: ChartRequest) -> Result<ChartResponse> {
+    let indices = self.build_view_indices(&request.options)?;
+    let x_column_index = self.resolve_column(&request.x_column)?;
+    let chart_limit = request.limit.unwrap_or(48).max(1);
+
+    match request.chart_type {
+      ChartType::Scatter => {
+        let y_column_index = request
+          .y_column
+          .as_ref()
+          .ok_or_else(|| Error::from_reason("scatter charts require a Y column."))?;
+        let y_column_index = self.resolve_column(y_column_index)?;
+        let points = indices
+          .iter()
+          .filter_map(|row_index| {
+            let x = value_to_f64(self.get_cell_value(x_column_index, *row_index))?;
+            let y = value_to_f64(self.get_cell_value(y_column_index, *row_index))?;
+            Some(ChartScatterDatum {
+              x,
+              y,
+              label: format!("{x}, {y}"),
+            })
+          })
+          .collect::<Vec<_>>();
+        let truncated = points.len() > chart_limit;
+
+        Ok(ChartResponse {
+          chart_type: request.chart_type,
+          total_rows: self.row_count,
+          visible_rows: indices.len(),
+          x_column_index,
+          y_column_index: Some(y_column_index),
+          source: ChartDataSource::Sampled,
+          truncated,
+          categories: Vec::new(),
+          points: sample_evenly(points, chart_limit),
+        })
+      }
+      ChartType::Bar | ChartType::Line | ChartType::Pie => {
+        let y_column_index = request
+          .y_column
+          .as_ref()
+          .ok_or_else(|| Error::from_reason("bar, line, and pie charts require a Y column."))?;
+        let y_column_index = self.resolve_column(y_column_index)?;
+        let mut group_order: Vec<ChartCategoryDatum> = Vec::new();
+        let mut group_index_by_label: HashMap<String, usize> = HashMap::new();
+
+        for row_index in &indices {
+          let Some(y_value) = value_to_f64(self.get_cell_value(y_column_index, *row_index)) else {
+            continue;
+          };
+
+          let label = value_to_chart_label(self.get_cell_value(x_column_index, *row_index));
+          if let Some(existing_index) = group_index_by_label.get(&label) {
+            group_order[*existing_index].value += y_value;
+            continue;
+          }
+
+          group_index_by_label.insert(label.clone(), group_order.len());
+          group_order.push(ChartCategoryDatum {
+            label,
+            value: y_value,
+          });
+        }
+
+        let truncated = group_order.len() > chart_limit;
+        let categories = match request.chart_type {
+          ChartType::Line => sample_evenly(group_order, chart_limit),
+          ChartType::Bar | ChartType::Pie => {
+            let mut by_value = group_order;
+            by_value.sort_by(|left, right| {
+              right
+                .value
+                .partial_cmp(&left.value)
+                .unwrap_or(Ordering::Equal)
+                .then_with(|| left.label.cmp(&right.label))
+            });
+            by_value.truncate(chart_limit);
+            by_value
+          }
+          ChartType::Scatter => unreachable!(),
+        };
+
+        Ok(ChartResponse {
+          chart_type: request.chart_type,
+          total_rows: self.row_count,
+          visible_rows: indices.len(),
+          x_column_index,
+          y_column_index: Some(y_column_index),
+          source: ChartDataSource::Aggregated,
+          truncated,
+          categories,
+          points: Vec::new(),
+        })
+      }
+    }
   }
 
   fn compute_aggregate(
@@ -860,8 +972,49 @@ fn value_to_string(value: &Value) -> String {
   }
 }
 
+fn value_to_chart_label(value: &Value) -> String {
+  match value {
+    Value::Null => "NULL".to_string(),
+    _ => value_to_string(value),
+  }
+}
+
 fn number_or_null(value: f64) -> Value {
   Number::from_f64(value).map(Value::Number).unwrap_or(Value::Null)
+}
+
+fn sample_evenly<T>(values: Vec<T>, limit: usize) -> Vec<T> {
+  if values.len() <= limit {
+    return values;
+  }
+
+  if limit <= 1 {
+    return values.into_iter().take(1).collect();
+  }
+
+  let last_index = values.len() - 1;
+  let step = last_index as f64 / (limit - 1) as f64;
+  let mut selected_indices = (0..limit)
+    .map(|index| ((index as f64 * step).round() as usize).min(last_index))
+    .collect::<Vec<_>>();
+  selected_indices.dedup();
+
+  let values = values.into_iter().enumerate();
+  let mut next_selected = selected_indices.into_iter();
+  let mut target = next_selected.next();
+  let mut sampled = Vec::with_capacity(limit);
+
+  for (index, value) in values {
+    if Some(index) == target {
+      sampled.push(value);
+      target = next_selected.next();
+      if target.is_none() {
+        break;
+      }
+    }
+  }
+
+  sampled
 }
 
 fn default_aggregate_alias(aggregate: &AggregateDefinition) -> String {
@@ -884,8 +1037,9 @@ fn default_aggregate_alias(aggregate: &AggregateDefinition) -> String {
 mod tests {
   use super::*;
   use crate::types::{
-    AggregateDefinition, AggregateFunction, AggregateRequest, ColumnDefinition, FilterCriterion,
-    FilterOperator, IngestPage, SearchQuery, SortCriterion, SortDirection, ViewOptions,
+    AggregateDefinition, AggregateFunction, AggregateRequest, ChartRequest, ChartType,
+    ColumnDefinition, FilterCriterion, FilterOperator, IngestPage, SearchQuery, SortCriterion,
+    SortDirection, ViewOptions,
   };
   use serde_json::json;
 
@@ -998,5 +1152,60 @@ mod tests {
     assert_eq!(response.values[0].value, json!(3));
     let average = response.values[1].value.as_f64().expect("numeric average");
     assert!((average - 8.3).abs() < f64::EPSILON);
+  }
+
+  #[test]
+  fn builds_aggregated_chart_categories() {
+    let store = build_store();
+    let response = store
+      .chart_rows(ChartRequest {
+        chart_type: ChartType::Bar,
+        x_column: ColumnSelector::Name("name".to_string()),
+        y_column: Some(ColumnSelector::Name("score".to_string())),
+        options: ViewOptions::default(),
+        limit: Some(10),
+      })
+      .expect("chart response");
+
+    assert_eq!(response.categories.len(), 2);
+    assert_eq!(response.categories[0].label, "Alice");
+    assert!((response.categories[0].value - 9.4).abs() < f64::EPSILON);
+  }
+
+  #[test]
+  fn samples_scatter_chart_points() {
+    let mut store = ResultStoreCore::default();
+    store
+      .append_page(IngestPage {
+        columns: vec![
+          ColumnDefinition {
+            name: "x".to_string(),
+            column_type: Some("double".to_string()),
+          },
+          ColumnDefinition {
+            name: "y".to_string(),
+            column_type: Some("double".to_string()),
+          },
+        ],
+        rows: (0..8)
+          .map(|value| vec![json!(value), json!(value * 2)])
+          .collect(),
+      })
+      .expect("seed page should append");
+
+    let response = store
+      .chart_rows(ChartRequest {
+        chart_type: ChartType::Scatter,
+        x_column: ColumnSelector::Name("x".to_string()),
+        y_column: Some(ColumnSelector::Name("y".to_string())),
+        options: ViewOptions::default(),
+        limit: Some(4),
+      })
+      .expect("chart response");
+
+    assert_eq!(response.points.len(), 4);
+    assert!(response.truncated);
+    assert_eq!(response.points[0].x, 0.0);
+    assert_eq!(response.points[3].y, 14.0);
   }
 }

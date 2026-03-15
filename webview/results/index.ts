@@ -1,3 +1,5 @@
+import type { ChartColumnOption, ResultChartType, ResultViewMode } from '../../src/results/charting';
+
 declare global {
   interface Window {
     acquireVsCodeApi?: () => { postMessage: (message: unknown) => void };
@@ -22,6 +24,35 @@ interface ResultFilterState {
 interface ResultCellSelection {
   readonly rowIndex: number;
   readonly columnIndex: number;
+}
+
+interface ResultChartCategoryDatum {
+  readonly label: string;
+  readonly value: number;
+}
+
+interface ResultChartScatterDatum {
+  readonly x: number;
+  readonly y: number;
+  readonly label: string;
+}
+
+interface ResultChartViewModel {
+  readonly available: boolean;
+  readonly viewMode: ResultViewMode;
+  readonly canInteract: boolean;
+  readonly selectedType: ResultChartType;
+  readonly supportedTypes: readonly ResultChartType[];
+  readonly xOptions: readonly ChartColumnOption[];
+  readonly yOptions: readonly ChartColumnOption[];
+  readonly xColumnIndex?: number;
+  readonly yColumnIndex?: number;
+  readonly source?: 'aggregated' | 'sampled';
+  readonly truncated: boolean;
+  readonly categories: readonly ResultChartCategoryDatum[];
+  readonly points: readonly ResultChartScatterDatum[];
+  readonly reason?: string;
+  readonly respectTheme: boolean;
 }
 
 interface ResultSessionViewModel {
@@ -56,6 +87,7 @@ interface ResultSessionViewModel {
   readonly selectedCell?: ResultCellSelection;
   readonly columns: readonly ColumnMetadata[];
   readonly rows: readonly unknown[][];
+  readonly chart: ResultChartViewModel;
 }
 
 interface ExtensionStateMessage {
@@ -69,6 +101,15 @@ const root = document.getElementById('app');
 
 const filterTimers = new Map<number, number>();
 const columnWidths = new Map<number, number>();
+type ChartInstance = {
+  destroy(): void;
+  toBase64Image(type?: string, quality?: number): string;
+};
+
+type ChartConstructor = new (canvas: HTMLCanvasElement, config: unknown) => ChartInstance;
+
+let chartJsModulePromise: Promise<{ default: ChartConstructor }> | undefined;
+let chartInstance: ChartInstance | undefined;
 
 let currentState: ExtensionStateMessage = {
   type: 'state',
@@ -180,7 +221,7 @@ function renderStyles(): string {
         font: 12px/1.45 "Avenir Next", "Segoe UI", sans-serif;
       }
 
-      button, input {
+      button, input, select {
         font: inherit;
       }
 
@@ -203,7 +244,8 @@ function renderStyles(): string {
         cursor: default;
       }
 
-      input {
+      input,
+      select {
         width: 100%;
         border: 1px solid var(--border);
         border-radius: 10px;
@@ -265,6 +307,27 @@ function renderStyles(): string {
         padding: 10px 12px;
       }
 
+      .segmented {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        padding: 4px;
+        border: 1px solid var(--border);
+        border-radius: 999px;
+        background: color-mix(in srgb, var(--panel) 88%, transparent);
+      }
+
+      .segmented button {
+        border: 0;
+        background: transparent;
+        padding: 6px 10px;
+      }
+
+      .segmented button.active {
+        background: color-mix(in srgb, var(--accent) 22%, transparent);
+        color: var(--vscode-foreground);
+      }
+
       .toolbar .grow,
       .footer .grow {
         flex: 1 1 auto;
@@ -296,6 +359,51 @@ function renderStyles(): string {
 
       .grid-scroll {
         overflow: auto;
+      }
+
+      .chart-shell {
+        display: grid;
+        grid-template-rows: auto minmax(0, 1fr);
+        min-height: 0;
+      }
+
+      .chart-controls {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+        gap: 10px;
+        align-items: end;
+      }
+
+      .chart-field {
+        display: grid;
+        gap: 4px;
+      }
+
+      .chart-field label {
+        color: var(--muted);
+        font-size: 11px;
+        letter-spacing: 0.02em;
+        text-transform: uppercase;
+      }
+
+      .chart-stage {
+        position: relative;
+        min-height: 360px;
+        padding: 12px;
+      }
+
+      .chart-canvas {
+        width: 100%;
+        height: 100%;
+      }
+
+      .chart-empty {
+        display: grid;
+        place-items: center;
+        min-height: 280px;
+        padding: 24px;
+        text-align: center;
+        color: var(--muted);
       }
 
       table {
@@ -442,13 +550,108 @@ function renderEmpty(mainView: boolean): string {
   `;
 }
 
-function renderSession(session: ResultSessionViewModel, mainView: boolean): string {
-  const statusClass = escapeHtml(session.status);
-  const searchSummary =
-    session.searchQuery.length > 0
-      ? `${session.visibleRows} matching row${session.visibleRows === 1 ? '' : 's'}`
-      : `${session.visibleRows} visible row${session.visibleRows === 1 ? '' : 's'}`;
+function renderViewToggle(session: ResultSessionViewModel): string {
+  return `
+    <div class="segmented" role="tablist" aria-label="Result surface">
+      <button class="${session.chart.viewMode === 'grid' ? 'active' : ''}" data-view-mode="grid">Grid</button>
+      <button
+        class="${session.chart.viewMode === 'chart' ? 'active' : ''}"
+        data-view-mode="chart"
+        ${session.chart.available ? '' : 'disabled'}
+      >
+        Chart
+      </button>
+    </div>
+  `;
+}
 
+function renderChartTypeToggle(session: ResultSessionViewModel): string {
+  const types: readonly ResultChartType[] = ['bar', 'line', 'pie', 'scatter'];
+
+  return `
+    <div class="segmented" role="tablist" aria-label="Chart type">
+      ${types
+        .map(
+          (chartType) => `
+            <button
+              class="${session.chart.selectedType === chartType ? 'active' : ''}"
+              data-chart-type="${chartType}"
+              ${session.chart.supportedTypes.includes(chartType) && session.chart.canInteract ? '' : 'disabled'}
+            >
+              ${chartType}
+            </button>
+          `,
+        )
+        .join('')}
+    </div>
+  `;
+}
+
+function renderChartOption(option: ChartColumnOption, selectedIndex: number | undefined): string {
+  return `
+    <option value="${option.index}" ${selectedIndex === option.index ? 'selected' : ''}>
+      ${escapeHtml(option.name)}${option.type ? ` (${escapeHtml(option.type)})` : ''}
+    </option>
+  `;
+}
+
+function renderChartCard(session: ResultSessionViewModel): string {
+  const chart = session.chart;
+  const chartSummary =
+    chart.source === 'aggregated'
+      ? `${chart.categories.length} aggregated group${chart.categories.length === 1 ? '' : 's'}`
+      : `${chart.points.length} sampled point${chart.points.length === 1 ? '' : 's'}`;
+
+  return `
+    <section class="grid-card">
+      <div class="toolbar">
+        <div class="grow hero-meta">
+          ${renderChartTypeToggle(session)}
+          <span class="dim">${chart.truncated ? `${chartSummary} (bounded for readability)` : chartSummary}</span>
+        </div>
+        <button id="export-chart" ${chart.canInteract && !chart.reason ? '' : 'disabled'}>PNG</button>
+      </div>
+      <div class="chart-shell">
+        <div class="toolbar chart-controls">
+          <div class="chart-field">
+            <label for="chart-x-column">X Axis</label>
+            <select id="chart-x-column" ${chart.canInteract ? '' : 'disabled'}>
+              ${chart.xOptions.map((option) => renderChartOption(option, chart.xColumnIndex)).join('')}
+            </select>
+          </div>
+          <div class="chart-field">
+            <label for="chart-y-column">Y Axis</label>
+            <select id="chart-y-column" ${chart.canInteract ? '' : 'disabled'}>
+              ${chart.yOptions.map((option) => renderChartOption(option, chart.yColumnIndex)).join('')}
+            </select>
+          </div>
+          <div class="chart-field">
+            <label>Source</label>
+            <span class="dim">${chart.source ?? 'Waiting for final result set'}</span>
+          </div>
+        </div>
+        ${
+          chart.reason
+            ? `
+              <div class="chart-empty">
+                <div>
+                  <h1>Chart unavailable</h1>
+                  <p>${escapeHtml(chart.reason)}</p>
+                </div>
+              </div>
+            `
+            : `
+              <div class="chart-stage">
+                <canvas id="result-chart" class="chart-canvas" aria-label="Result chart"></canvas>
+              </div>
+            `
+        }
+      </div>
+    </section>
+  `;
+}
+
+function renderGridCard(session: ResultSessionViewModel, statusClass: string): string {
   const columns = session.columns
     .map(
       (_column, index) => `
@@ -540,6 +743,44 @@ function renderSession(session: ResultSessionViewModel, mainView: boolean): stri
           .join('');
 
   return `
+    <section class="grid-card">
+      <div class="toolbar">
+        <span class="dim">${session.finalized ? 'Finalized result set' : 'Partial results until the stream finishes'}</span>
+        ${session.errorMessage ? `<span class="pill ${statusClass}">${escapeHtml(session.errorMessage)}</span>` : ''}
+      </div>
+      <div class="grid-scroll" id="grid-scroll" tabindex="0">
+        <table>
+          <colgroup>
+            <col style="width: 56px" />
+            ${columns}
+          </colgroup>
+          <thead>
+            <tr>
+              <th class="row-num mono">#</th>
+              ${headerCells}
+            </tr>
+            <tr class="filter-row">
+              <td class="row-num"></td>
+              ${filterCells}
+            </tr>
+          </thead>
+          <tbody>
+            ${rowCells}
+          </tbody>
+        </table>
+      </div>
+    </section>
+  `;
+}
+
+function renderSession(session: ResultSessionViewModel, mainView: boolean): string {
+  const statusClass = escapeHtml(session.status);
+  const searchSummary =
+    session.searchQuery.length > 0
+      ? `${session.visibleRows} matching row${session.visibleRows === 1 ? '' : 's'}`
+      : `${session.visibleRows} visible row${session.visibleRows === 1 ? '' : 's'}`;
+
+  return `
     ${renderStyles()}
     <section class="shell">
       <section class="hero">
@@ -562,49 +803,34 @@ function renderSession(session: ResultSessionViewModel, mainView: boolean): stri
           <span><strong>${formatDuration(session.executionTimeMs)}</strong></span>
           ${session.queryId ? `<span class="dim mono">Query ${escapeHtml(session.queryId)}</span>` : ''}
         </div>
+        ${renderViewToggle(session)}
         <input id="search-input" type="search" value="${escapeHtml(searchDraft || session.searchQuery)}" placeholder="Search current result" ${session.canInteract ? '' : 'disabled'} />
-        <button id="copy-selection" ${session.selectedCell ? '' : 'disabled'}>Copy</button>
+        <button id="copy-selection" ${session.chart.viewMode === 'grid' && session.selectedCell ? '' : 'disabled'}>Copy</button>
         <button id="export-csv" ${session.canInteract ? '' : 'disabled'}>CSV</button>
         <button id="export-json" ${session.canInteract ? '' : 'disabled'}>JSON</button>
         <button id="cancel-query" ${session.canCancel ? '' : 'disabled'}>Cancel</button>
         <button id="detach-results" ${mainView ? '' : 'disabled'}>${mainView ? 'Detach' : 'Pinned'}</button>
       </section>
 
-      <section class="grid-card">
-        <div class="toolbar">
-          <span class="dim">${session.finalized ? 'Finalized result set' : 'Partial results until the stream finishes'}</span>
-          ${session.errorMessage ? `<span class="pill ${statusClass}">${escapeHtml(session.errorMessage)}</span>` : ''}
-        </div>
-        <div class="grid-scroll" id="grid-scroll" tabindex="0">
-          <table>
-            <colgroup>
-              <col style="width: 56px" />
-              ${columns}
-            </colgroup>
-            <thead>
-              <tr>
-                <th class="row-num mono">#</th>
-                ${headerCells}
-              </tr>
-              <tr class="filter-row">
-                <td class="row-num"></td>
-                ${filterCells}
-              </tr>
-            </thead>
-            <tbody>
-              ${rowCells}
-            </tbody>
-          </table>
-        </div>
-      </section>
+      ${session.chart.viewMode === 'chart' ? renderChartCard(session) : renderGridCard(session, statusClass)}
 
       <section class="footer">
         <div class="grow hero-meta">
-          <button id="prev-page" ${session.pageIndex === 0 ? 'disabled' : ''}>Previous</button>
-          <span>Page</span>
-          <input id="page-input" class="page-input" type="number" min="1" max="${session.pageCount}" value="${pageDraft}" />
-          <span>of ${session.pageCount}</span>
-          <button id="next-page" ${session.pageIndex >= session.pageCount - 1 ? 'disabled' : ''}>Next</button>
+          ${
+            session.chart.viewMode === 'grid'
+              ? `
+                <button id="prev-page" ${session.pageIndex === 0 ? 'disabled' : ''}>Previous</button>
+                <span>Page</span>
+                <input id="page-input" class="page-input" type="number" min="1" max="${session.pageCount}" value="${pageDraft}" />
+                <span>of ${session.pageCount}</span>
+                <button id="next-page" ${session.pageIndex >= session.pageCount - 1 ? 'disabled' : ''}>Next</button>
+              `
+              : `
+                <span class="dim">
+                  ${session.chart.reason ?? (session.chart.truncated ? 'Chart data is bounded in Rust for readability and performance.' : 'Chart data is computed from the finalized Rust result store.')}
+                </span>
+              `
+          }
         </div>
         <span class="dim">${mainView ? 'Bottom-panel result surface' : 'Detached editor-adjacent panel'}</span>
       </section>
@@ -619,11 +845,167 @@ function render(): void {
 
   root.innerHTML = currentState.session ? renderSession(currentState.session, currentState.mainView) : renderEmpty(currentState.mainView);
   bindEvents();
+  void renderChartCanvas();
+}
+
+function destroyChart(): void {
+  chartInstance?.destroy();
+  chartInstance = undefined;
+}
+
+function loadChartJs(): Promise<{ default: ChartConstructor }> {
+  chartJsModulePromise ??= import('chart.js/auto') as Promise<{ default: ChartConstructor }>;
+  return chartJsModulePromise;
+}
+
+function resolveChartPalette(respectTheme: boolean): {
+  readonly accent: string;
+  readonly foreground: string;
+  readonly grid: string;
+  readonly fills: readonly string[];
+} {
+  const styles = getComputedStyle(document.body);
+  const accent = respectTheme
+    ? styles.getPropertyValue('--vscode-textLink-foreground').trim() || '#d97706'
+    : '#c2410c';
+  const foreground = respectTheme
+    ? styles.getPropertyValue('--vscode-foreground').trim() || '#f8fafc'
+    : '#f5f5f4';
+  const grid = respectTheme
+    ? styles.getPropertyValue('--vscode-panel-border').trim() || 'rgba(148, 163, 184, 0.25)'
+    : 'rgba(250, 204, 21, 0.22)';
+
+  return {
+    accent,
+    foreground,
+    grid,
+    fills: respectTheme
+      ? [
+          accent,
+          '#0f766e',
+          '#2563eb',
+          '#dc2626',
+          '#7c3aed',
+          '#ea580c',
+          '#0891b2',
+          '#65a30d',
+        ]
+      : ['#c2410c', '#0f766e', '#0369a1', '#b91c1c', '#4338ca', '#9a3412', '#15803d', '#be123c'],
+  };
+}
+
+async function renderChartCanvas(): Promise<void> {
+  const session = currentState.session;
+  if (!root || !session || session.chart.viewMode !== 'chart' || session.chart.reason) {
+    destroyChart();
+    return;
+  }
+
+  const canvas = root.querySelector<HTMLCanvasElement>('#result-chart');
+  if (!canvas) {
+    destroyChart();
+    return;
+  }
+
+  destroyChart();
+  const { default: ChartConstructor } = await loadChartJs();
+
+  const palette = resolveChartPalette(session.chart.respectTheme);
+  const xLabel =
+    session.chart.xOptions.find((option) => option.index === session.chart.xColumnIndex)?.name ?? 'X Axis';
+  const yLabel =
+    session.chart.yOptions.find((option) => option.index === session.chart.yColumnIndex)?.name ?? 'Y Axis';
+
+  if (session.chart.selectedType === 'scatter') {
+    chartInstance = new ChartConstructor(canvas, {
+      type: 'scatter',
+      data: {
+        datasets: [
+          {
+            label: `${xLabel} vs ${yLabel}`,
+            data: session.chart.points.map((point) => ({ x: point.x, y: point.y })),
+            pointRadius: 4,
+            backgroundColor: palette.accent,
+            borderColor: palette.accent,
+          },
+        ],
+      },
+      options: {
+        responsive: true,
+        maintainAspectRatio: false,
+        plugins: {
+          legend: {
+            labels: { color: palette.foreground },
+          },
+        },
+        scales: {
+          x: {
+            ticks: { color: palette.foreground },
+            grid: { color: palette.grid },
+            title: { display: true, text: xLabel, color: palette.foreground },
+          },
+          y: {
+            ticks: { color: palette.foreground },
+            grid: { color: palette.grid },
+            title: { display: true, text: yLabel, color: palette.foreground },
+          },
+        },
+      },
+    });
+    return;
+  }
+
+  const commonData = {
+    labels: session.chart.categories.map((datum) => datum.label),
+    datasets: [
+      {
+        label: yLabel,
+        data: session.chart.categories.map((datum) => datum.value),
+        borderColor: palette.accent,
+        backgroundColor:
+          session.chart.selectedType === 'pie'
+            ? palette.fills
+            : palette.accent,
+        pointBackgroundColor: palette.accent,
+        tension: 0.24,
+      },
+    ],
+  };
+
+  chartInstance = new ChartConstructor(canvas, {
+    type: session.chart.selectedType,
+    data: commonData,
+    options: {
+      responsive: true,
+      maintainAspectRatio: false,
+      plugins: {
+        legend: {
+          labels: { color: palette.foreground },
+        },
+      },
+      scales:
+        session.chart.selectedType === 'pie'
+          ? undefined
+          : {
+              x: {
+                ticks: { color: palette.foreground },
+                grid: { color: palette.grid },
+                title: { display: true, text: xLabel, color: palette.foreground },
+              },
+              y: {
+                ticks: { color: palette.foreground },
+                grid: { color: palette.grid },
+                title: { display: true, text: yLabel, color: palette.foreground },
+              },
+            },
+    },
+  });
 }
 
 function bindEvents(): void {
   const session = currentState.session;
   if (!root || !session) {
+    destroyChart();
     return;
   }
 
@@ -654,6 +1036,13 @@ function bindEvents(): void {
   root.querySelector<HTMLButtonElement>('#detach-results')?.addEventListener('click', () => {
     postMessage({ type: 'detach' });
   });
+  root.querySelector<HTMLButtonElement>('#export-chart')?.addEventListener('click', () => {
+    if (!chartInstance) {
+      return;
+    }
+
+    postMessage({ type: 'exportChart', dataUrl: chartInstance.toBase64Image('image/png', 1) });
+  });
   root.querySelector<HTMLButtonElement>('#prev-page')?.addEventListener('click', () => {
     postMessage({ type: 'requestPage', pageIndex: Math.max(session.pageIndex - 1, 0) });
   });
@@ -666,6 +1055,36 @@ function bindEvents(): void {
     const nextPage = Math.min(Math.max(Number(pageInput.value || '1'), 1), session.pageCount);
     pageDraft = String(nextPage);
     postMessage({ type: 'requestPage', pageIndex: nextPage - 1 });
+  });
+
+  root.querySelectorAll<HTMLButtonElement>('[data-view-mode]').forEach((button) => {
+    button.addEventListener('click', () => {
+      postMessage({ type: 'setViewMode', viewMode: button.dataset.viewMode });
+    });
+  });
+
+  root.querySelectorAll<HTMLButtonElement>('[data-chart-type]').forEach((button) => {
+    button.addEventListener('click', () => {
+      postMessage({ type: 'setChartType', chartType: button.dataset.chartType });
+    });
+  });
+
+  root.querySelector<HTMLSelectElement>('#chart-x-column')?.addEventListener('change', (event) => {
+    const target = event.currentTarget as HTMLSelectElement;
+    postMessage({
+      type: 'setChartMapping',
+      xColumnIndex: Number(target.value),
+      yColumnIndex: session.chart.yColumnIndex,
+    });
+  });
+
+  root.querySelector<HTMLSelectElement>('#chart-y-column')?.addEventListener('change', (event) => {
+    const target = event.currentTarget as HTMLSelectElement;
+    postMessage({
+      type: 'setChartMapping',
+      xColumnIndex: session.chart.xColumnIndex,
+      yColumnIndex: Number(target.value),
+    });
   });
 
   root.querySelectorAll<HTMLElement>('[data-action="sort"]').forEach((element) => {
