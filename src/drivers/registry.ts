@@ -21,15 +21,6 @@ export class DriverRegistry {
     return this.drivers.get(driverId);
   }
 
-  require(driverId: DriverId): DatabaseDriver {
-    const driver = this.get(driverId);
-    if (!driver) {
-      throw new Error(`Driver ${driverId} is not registered.`);
-    }
-
-    return driver;
-  }
-
   has(driverId: DriverId): boolean {
     return this.drivers.has(driverId);
   }

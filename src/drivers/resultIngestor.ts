@@ -7,9 +7,10 @@ function columnsMatch(left: readonly ColumnMetadata[], right: readonly ColumnMet
     return false;
   }
 
-  return left.every(
-    (column, index) => column.name === right[index]?.name && column.type === right[index]?.type,
-  );
+  return left.every((column, index) => {
+    const rightColumn = right[index];
+    return rightColumn != null && column.name === rightColumn.name && column.type === rightColumn.type;
+  });
 }
 
 function toNativePage(page: QueryResultPage): NativeResultPageInput {
