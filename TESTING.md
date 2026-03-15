@@ -37,6 +37,21 @@ CI currently enforces type safety and correctness. Performance benchmarks are ke
 - IntelliSense provider responses
 - Settings integration
 
+## Local Database Environments (`test/local/`)
+
+Use `test/local/` for reproducible local database targets that support manual extension testing. This keeps the existing unit test suite in `test/` intact while leaving room for future databases such as `test/local/postgres/` or `test/local/mysql/`.
+
+Current setup:
+
+- `test/local/trino/`: pinned Docker image and compose file for a writable local Trino instance
+- `test/local/seed_trino_dummy_data.py`: creates a demo schema/table and materializes a wide synthetic dataset through Trino's HTTP API
+
+Helpful commands:
+
+- `npm run test:local:trino:up`
+- `npm run test:local:trino:seed`
+- `npm run test:local:trino:down`
+
 ## Performance Benchmarks (`test/bench/`)
 
 Benchmarks should run via `cargo bench` and a Vitest harness that calls the native module. For now, they are intended for manual local runs such as `npm run bench:rust`.

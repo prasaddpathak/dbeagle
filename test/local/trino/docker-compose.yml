@@ -1,0 +1,9 @@
+services:
+  trino:
+    container_name: dbeagle-local-trino
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: dbeagle-local-trino:479
+    ports:
+      - "8080:8080"

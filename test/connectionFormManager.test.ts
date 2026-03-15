@@ -183,6 +183,63 @@ describe('ConnectionFormManager', () => {
     });
   });
 
+  it('closes the form after save even if the success notification remains open', async () => {
+    const harness = createPanelHarness();
+    vscodeMocks.createWebviewPanel.mockReturnValue(harness.panel);
+    vscodeMocks.showInformationMessage.mockImplementation(
+      () => new Promise(() => undefined) as ReturnType<typeof vscodeMocks.showInformationMessage>,
+    );
+
+    const savedConnection = {
+      id: 'saved-1',
+      name: 'Warehouse',
+      driver: 'trino' as const,
+      host: 'trino.example.com',
+      port: 8443,
+      ssl: true,
+    };
+    const connectionManager = {
+      getPassword: vi.fn(),
+      saveConnection: vi.fn().mockResolvedValue(savedConnection),
+    } as unknown as import('../src/managers/connectionManager').ConnectionManager;
+    const driverManager = {
+      testConnection: vi.fn().mockResolvedValue({ ok: true, message: 'Connected.' }),
+    } as unknown as import('../src/managers/driverManager').DriverManager;
+    const treeProvider = {
+      refresh: vi.fn(),
+    } as unknown as import('../src/providers/connectionTreeProvider').ConnectionTreeProvider;
+
+    const manager = new ConnectionFormManager(createContext(), connectionManager, driverManager, treeProvider);
+    const outcomePromise = manager.openCreate();
+
+    await harness.sendMessage({ type: 'ready' });
+    await harness.sendMessage({
+      type: 'runAction',
+      action: 'save',
+      form: {
+        name: 'Warehouse',
+        driver: 'trino',
+        host: 'trino.example.com',
+        port: '8443',
+        catalog: 'sales',
+        schema: 'analytics',
+        user: 'reader',
+        password: '',
+        passwordMode: 'clear',
+        ssl: true,
+        headers: '',
+        properties: '',
+        timeoutSeconds: '',
+      },
+    });
+
+    await expect(outcomePromise).resolves.toEqual({
+      connection: savedConnection,
+      connected: false,
+    });
+    expect(harness.panel.dispose).toHaveBeenCalledTimes(1);
+  });
+
   it('does not update an existing connection when verification fails', async () => {
     const harness = createPanelHarness();
     vscodeMocks.createWebviewPanel.mockReturnValue(harness.panel);

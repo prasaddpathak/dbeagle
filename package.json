@@ -39,62 +39,84 @@
     "commands": [
       {
         "command": "dbeagle.addConnection",
-        "title": "DBeagle: Add Connection",
-        "category": "DBeagle"
+        "title": "Add Connection",
+        "shortTitle": "Add",
+        "category": "DBeagle",
+        "icon": "$(add)"
       },
       {
         "command": "dbeagle.connect",
-        "title": "DBeagle: Connect",
-        "category": "DBeagle"
+        "title": "Connect",
+        "shortTitle": "Connect",
+        "category": "DBeagle",
+        "icon": "$(vm-connect)"
       },
       {
         "command": "dbeagle.disconnect",
-        "title": "DBeagle: Disconnect",
-        "category": "DBeagle"
+        "title": "Disconnect",
+        "shortTitle": "Disconnect",
+        "category": "DBeagle",
+        "icon": "$(debug-disconnect)"
       },
       {
         "command": "dbeagle.editConnection",
-        "title": "DBeagle: Edit Connection",
-        "category": "DBeagle"
+        "title": "Edit Connection",
+        "shortTitle": "Edit",
+        "category": "DBeagle",
+        "icon": "$(edit)"
       },
       {
         "command": "dbeagle.removeConnection",
-        "title": "DBeagle: Remove Connection",
-        "category": "DBeagle"
+        "title": "Remove Connection",
+        "shortTitle": "Remove",
+        "category": "DBeagle",
+        "icon": "$(trash)"
       },
       {
         "command": "dbeagle.duplicateConnection",
-        "title": "DBeagle: Duplicate Connection",
-        "category": "DBeagle"
+        "title": "Duplicate Connection",
+        "shortTitle": "Duplicate",
+        "category": "DBeagle",
+        "icon": "$(copy)"
       },
       {
         "command": "dbeagle.detachResults",
-        "title": "DBeagle: Detach Results",
-        "category": "DBeagle"
+        "title": "Open Results in Editor",
+        "shortTitle": "Detach",
+        "category": "DBeagle",
+        "icon": "$(open-preview)"
       },
       {
         "command": "dbeagle.previewTable",
-        "title": "DBeagle: Preview Table",
-        "category": "DBeagle"
+        "title": "Preview Table",
+        "shortTitle": "Preview",
+        "category": "DBeagle",
+        "icon": "$(eye)"
       },
       {
         "command": "dbeagle.runQuery",
-        "title": "DBeagle: Run Query",
-        "category": "DBeagle"
+        "title": "Run Query",
+        "shortTitle": "Run",
+        "category": "DBeagle",
+        "icon": "$(debug-start)"
       },
       {
         "command": "dbeagle.refreshSchema",
-        "title": "DBeagle: Refresh Schema",
-        "category": "DBeagle"
+        "title": "Refresh Schema",
+        "shortTitle": "Refresh",
+        "category": "DBeagle",
+        "icon": "$(refresh)"
       },
       {
         "command": "dbeagle.focusConnections",
-        "title": "DBeagle: Focus Connections",
+        "title": "Focus Connections",
+        "shortTitle": "Connections",
         "category": "DBeagle"
       },
       {
         "command": "dbeagle.focusResults",
-        "title": "DBeagle: Focus Results",
+        "title": "Focus Results",
+        "shortTitle": "Results",
         "category": "DBeagle"
       }
     ],
@@ -124,7 +146,8 @@
       "dbeagleResults": [
         {
           "id": "dbeagle.results",
-          "name": "Results"
+          "name": "Results",
+          "type": "webview"
         }
       ]
     },
@@ -133,9 +156,16 @@
       "properties": {
         "dbeagle.resultGrid.pageSize": {
           "type": "number",
-          "default": 1000,
+          "default": 100,
+          "enum": [
+            50,
+            100,
+            250,
+            500,
+            1000
+          ],
           "minimum": 1,
-          "markdownDescription": "Number of rows to request per result page."
+          "markdownDescription": "Default number of rows to request per streamed query batch and display per result page."
         },
         "dbeagle.resultGrid.maxRows": {
           "type": "number",
@@ -246,6 +276,18 @@
       }
     ],
     "menus": {
+      "editor/title": [
+        {
+          "command": "dbeagle.runQuery",
+          "when": "resourceLangId == sql || resourceLangId == trino || resourceLangId == postgres || resourceExtname == .sql",
+          "group": "navigation@1"
+        },
+        {
+          "command": "dbeagle.connect",
+          "when": "resourceLangId == sql || resourceLangId == trino || resourceLangId == postgres || resourceExtname == .sql",
+          "group": "navigation@2"
+        }
+      ],
       "view/title": [
         {
           "command": "dbeagle.addConnection",
@@ -354,6 +396,9 @@
     "native:test": "cargo test --manifest-path native/Cargo.toml",
     "parser:test": "cargo test -p dbeagle_sql_parser",
     "test:unit": "vitest run",
+    "test:local:trino:up": "docker compose -f ./test/local/trino/docker-compose.yml up -d --build",
+    "test:local:trino:down": "docker compose -f ./test/local/trino/docker-compose.yml down -v",
+    "test:local:trino:seed": "python3 ./test/local/seed_trino_dummy_data.py",
     "bench:rust": "node ./scripts/check-rust-benchmarks.mjs",
     "package:vsix": "node ./scripts/package-vsix.mjs",
     "package": "vsce package",

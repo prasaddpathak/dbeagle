@@ -31,7 +31,10 @@ function createRuntimeConnection(
   return {
     id: config.id,
     driver: config.driver,
-    config,
+    config: {
+      ...config,
+      timeoutSeconds: config.timeoutSeconds ?? 300,
+    },
     connectedAt: new Date(0).toISOString(),
     ...overrides,
   };
@@ -120,6 +123,24 @@ describe('DriverManager', () => {
     expect(second).toBe(runtimeConnection);
     expect(connect).toHaveBeenCalledTimes(1);
     expect(disconnect).not.toHaveBeenCalled();
+  });
+
+  it('applies the configured default timeout when testing a connection without one', async () => {
+    const storedConnection = createStoredConnection();
+    const manager = createManager(createDriver());
+
+    await manager.testConnection({
+      ...storedConnection,
+      password: 'secret',
+      timeoutSeconds: undefined,
+    });
+
+    expect(testConnection).toHaveBeenCalledWith(
+      expect.objectContaining({
+        id: 'stored-1',
+        timeoutSeconds: 300,
+      }),
+    );
   });
 
   it('disconnects and reconnects when the resolved config changes', async () => {

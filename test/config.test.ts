@@ -20,7 +20,7 @@ describe('getConfiguration', () => {
     const { getConfiguration } = await import('../src/config');
 
     expect(getConfiguration()).toEqual({
-      resultGridPageSize: 1000,
+      resultGridPageSize: 100,
       resultGridMaxRows: 100000,
       resultGridDefaultView: 'grid',
       resultGridDetachPosition: 'beside',

@@ -121,6 +121,7 @@ describe('TrinoDriver', () => {
     queryPlans.length = 0;
     queryMock.mockClear();
     cancelMock.mockClear();
+    vi.useRealTimers();
   });
 
   it('creates keep-alive clients and infers basic auth from a saved password', async () => {
@@ -145,6 +146,25 @@ describe('TrinoDriver', () => {
     expect(
       (createdClients[0]?.client.client.clientConfig.httpsAgent as { options: { keepAlive: boolean } }).options.keepAlive,
     ).toBe(true);
+  });
+
+  it('reports useful connection details after a successful health check', async () => {
+    queueHealthCheck();
+    const { TrinoDriver } = await import('../src/drivers/trinoDriver');
+    const driver = new TrinoDriver();
+
+    await expect(
+      driver.testConnection(
+        createConnectionConfig({
+          catalog: 'dbeagle',
+          schema: 'demo',
+          user: 'dbeagle',
+        }),
+      ),
+    ).resolves.toEqual({
+      ok: true,
+      message: 'Connection verified. Trino is reachable at http://trino.example.com:8080 as dbeagle with default context dbeagle.demo.',
+    });
   });
 
   it('truncates bounded queries and cancels the upstream Trino query once the limit is reached', async () => {
@@ -214,6 +234,60 @@ describe('TrinoDriver', () => {
     expect(pages[1]?.isLast).toBe(true);
   });
 
+  it('keeps terminal execution stats on the last streamed page when the final Trino payload has no rows', async () => {
+    queueHealthCheck();
+    queryPlans.push({
+      expectedSql: 'SELECT value FROM sample_terminal_stats',
+      steps: [
+        {
+          done: false,
+          value: createResult('query-3', [[1], [2]], {
+            stats: {
+              processedRows: 2,
+              processedBytes: 16,
+              physicalInputBytes: 16,
+              elapsedTimeMillis: 15,
+              wallTimeMillis: 15,
+            },
+          }),
+        },
+        {
+          done: true,
+          value: createResult('query-3', [], {
+            stats: {
+              processedRows: 2,
+              processedBytes: 16,
+              physicalInputBytes: 16,
+              elapsedTimeMillis: 42,
+              wallTimeMillis: 42,
+            },
+          }),
+        },
+      ],
+    });
+
+    const { TrinoDriver } = await import('../src/drivers/trinoDriver');
+    const driver = new TrinoDriver();
+    const connection = await driver.connect(createConnectionConfig());
+    const pages = [];
+
+    for await (const page of driver.stream(connection, {
+      kind: 'stream',
+      sql: 'SELECT value FROM sample_terminal_stats',
+      pageSize: 2,
+    })) {
+      pages.push(page);
+    }
+
+    expect(pages).toHaveLength(1);
+    expect(pages[0]?.isLast).toBe(true);
+    expect(pages[0]?.stats).toEqual({
+      rowCount: 2,
+      executionTimeMs: 42,
+      bytesRead: 16,
+    });
+  });
+
   it('maps schema metadata through information_schema queries', async () => {
     queueHealthCheck();
     queryPlans.push({
@@ -256,5 +330,21 @@ describe('TrinoDriver', () => {
         nullable: true,
       },
     ]);
+  });
+
+  it('fails health checks with a timeout when the Trino client never resolves', async () => {
+    vi.useFakeTimers();
+    queryMock.mockImplementationOnce(() => new Promise(() => undefined));
+
+    const { TrinoDriver } = await import('../src/drivers/trinoDriver');
+    const driver = new TrinoDriver();
+    const resultPromise = driver.testConnection(createConnectionConfig({ timeoutSeconds: 1 }));
+
+    await vi.advanceTimersByTimeAsync(1000);
+
+    await expect(resultPromise).resolves.toEqual({
+      ok: false,
+      message: 'The Trino query exceeded the configured timeout of 1 seconds.',
+    });
   });
 });

@@ -137,21 +137,30 @@ export interface NativeChartResponse {
 }
 
 interface NativeResultStoreBinding {
-  append_page(payload: Buffer): number;
-  finalize_store(): void;
-  is_finalized(): boolean;
-  row_count(): number;
-  count_rows(options?: Buffer): number;
-  get_page(offset: number, limit: number, options?: Buffer): Buffer;
-  search(payload: Buffer): Buffer;
-  aggregate(payload: Buffer): Buffer;
-  chart(payload: Buffer): Buffer;
-  export_csv(path: string, options?: Buffer): number;
-  export_json(path: string, options?: Buffer): number;
+  appendPage?(payload: Buffer): number;
+  append_page?(payload: Buffer): number;
+  finalizeStore?(): void;
+  finalize_store?(): void;
+  isFinalized?(): boolean;
+  is_finalized?(): boolean;
+  rowCount?(): number;
+  row_count?(): number;
+  countRows?(options?: Buffer): number;
+  count_rows?(options?: Buffer): number;
+  getPage?(offset: number, limit: number, options?: Buffer): Buffer;
+  get_page?(offset: number, limit: number, options?: Buffer): Buffer;
+  search?(payload: Buffer): Buffer;
+  aggregate?(payload: Buffer): Buffer;
+  chart?(payload: Buffer): Buffer;
+  exportCsv?(path: string, options?: Buffer): number;
+  export_csv?(path: string, options?: Buffer): number;
+  exportJson?(path: string, options?: Buffer): number;
+  export_json?(path: string, options?: Buffer): number;
 }
 
 interface NativeModule {
-  configure_native_threads(threadCount?: number): void;
+  configureNativeThreads?(threadCount?: number): void;
+  configure_native_threads?(threadCount?: number): void;
   ResultStore: new () => NativeResultStoreBinding;
 }
 
@@ -171,6 +180,21 @@ function encodeMessagePack(value: unknown): Buffer {
 
 function decodeMessagePack<T>(value: Buffer): T {
   return decode(value) as T;
+}
+
+function invokeNativeFunction<TResult>(
+  container: Record<string, unknown>,
+  methodNames: readonly string[],
+  args: readonly unknown[],
+): TResult {
+  for (const methodName of methodNames) {
+    const candidate = container[methodName];
+    if (typeof candidate === 'function') {
+      return (candidate as (...callArgs: unknown[]) => TResult).apply(container, args as unknown[]);
+    }
+  }
+
+  throw new Error(`DBeagle: Native binding is missing method ${methodNames.join(' / ')}`);
 }
 
 function describeDirectoryContents(directory: string): string {
@@ -232,50 +256,59 @@ export class NativeResultStore {
     this.binding = new module.ResultStore();
   }
 
+  private invoke<TResult>(methodNames: readonly string[], ...args: readonly unknown[]): TResult {
+    // napi-rs currently exposes camelCase methods, but older builds used snake_case.
+    return invokeNativeFunction<TResult>(this.binding as Record<string, unknown>, methodNames, args);
+  }
+
   public appendPage(page: NativeResultPageInput): number {
-    return this.binding.append_page(encodeMessagePack(page));
+    return this.invoke<number>(['appendPage', 'append_page'], encodeMessagePack(page));
   }
 
   public finalize(): void {
-    this.binding.finalize_store();
+    this.invoke<void>(['finalizeStore', 'finalize_store']);
   }
 
   public isFinalized(): boolean {
-    return this.binding.is_finalized();
+    return this.invoke<boolean>(['isFinalized', 'is_finalized']);
   }
 
   public rowCount(): number {
-    return this.binding.row_count();
+    return this.invoke<number>(['rowCount', 'row_count']);
   }
 
   public countRows(options?: NativeViewOptions): number {
-    return this.binding.count_rows(options ? encodeMessagePack(options) : undefined);
+    return this.invoke<number>(['countRows', 'count_rows'], options ? encodeMessagePack(options) : undefined);
   }
 
   public getPage(offset: number, limit: number, options?: NativeViewOptions): NativePageResponse {
     return decodeMessagePack<NativePageResponse>(
-      this.binding.get_page(offset, limit, options ? encodeMessagePack(options) : undefined),
+      this.invoke<Buffer>(['getPage', 'get_page'], offset, limit, options ? encodeMessagePack(options) : undefined),
     );
   }
 
   public search(query: NativeSearchQuery): NativeSearchResponse {
-    return decodeMessagePack<NativeSearchResponse>(this.binding.search(encodeMessagePack(query)));
+    return decodeMessagePack<NativeSearchResponse>(this.invoke<Buffer>(['search'], encodeMessagePack(query)));
   }
 
   public aggregate(request: NativeAggregateRequest): NativeAggregateResponse {
-    return decodeMessagePack<NativeAggregateResponse>(this.binding.aggregate(encodeMessagePack(request)));
+    return decodeMessagePack<NativeAggregateResponse>(this.invoke<Buffer>(['aggregate'], encodeMessagePack(request)));
   }
 
   public chart(request: NativeChartRequest): NativeChartResponse {
-    return decodeMessagePack<NativeChartResponse>(this.binding.chart(encodeMessagePack(request)));
+    return decodeMessagePack<NativeChartResponse>(this.invoke<Buffer>(['chart'], encodeMessagePack(request)));
   }
 
   public exportCsv(filePath: string, options?: NativeViewOptions): number {
-    return this.binding.export_csv(filePath, options ? encodeMessagePack(options) : undefined);
+    return this.invoke<number>(['exportCsv', 'export_csv'], filePath, options ? encodeMessagePack(options) : undefined);
   }
 
   public exportJson(filePath: string, options?: NativeViewOptions): number {
-    return this.binding.export_json(filePath, options ? encodeMessagePack(options) : undefined);
+    return this.invoke<number>(
+      ['exportJson', 'export_json'],
+      filePath,
+      options ? encodeMessagePack(options) : undefined,
+    );
   }
 }
 
@@ -289,7 +322,11 @@ export function initializeNativeBinding(threadCount: number): NativeBinding {
   }
 
   const nativeModule = loadNativeModule();
-  nativeModule.configure_native_threads(threadCount > 0 ? threadCount : undefined);
+  invokeNativeFunction<void>(
+    nativeModule as unknown as Record<string, unknown>,
+    ['configureNativeThreads', 'configure_native_threads'],
+    [threadCount > 0 ? threadCount : undefined],
+  );
 
   cachedBinding = {
     createResultStore: () => new NativeResultStore(nativeModule),

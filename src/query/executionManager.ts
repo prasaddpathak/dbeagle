@@ -43,6 +43,7 @@ interface QueryExecutionStatementResult {
   readonly executionTimeMs?: number;
   readonly queryId?: string;
   readonly preview: string;
+  readonly range?: Range;
 }
 
 interface ActiveSqlInput {
@@ -54,6 +55,13 @@ interface ActiveSqlInput {
 interface ActiveExecutionDescriptor {
   readonly connectionName: string;
   readonly statementCount: number;
+}
+
+export interface QueryExecutionAnnotation {
+  readonly kind: 'success' | 'failed' | 'cancelled';
+  readonly range: Range;
+  readonly title: string;
+  readonly tooltip: string;
 }
 
 export interface QueryExecutionResult {
@@ -234,6 +242,10 @@ function toStatementRange(document: TextDocument, baseOffset: number, statement:
   );
 }
 
+function toStatementStartRange(range: Range): Range {
+  return new Range(range.start, range.start);
+}
+
 function toQueryHistoryStatement(result: QueryExecutionStatementResult): QueryHistoryStatementEntry {
   return {
     statementIndex: result.statementIndex,
@@ -249,9 +261,12 @@ export class QueryExecutionManager extends Disposable {
   private readonly diagnostics: DiagnosticCollection;
   private readonly history: QueryHistoryStore;
   private readonly onDidChangeExecutionStateEmitter = new EventEmitter<QueryExecutionState>();
+  private readonly onDidChangeAnnotationsEmitter = new EventEmitter<void>();
   private readonly activeExecutions = new Map<string, ActiveExecutionDescriptor>();
+  private readonly executionAnnotations = new Map<string, readonly QueryExecutionAnnotation[]>();
 
   readonly onDidChangeExecutionState: Event<QueryExecutionState> = this.onDidChangeExecutionStateEmitter.event;
+  readonly onDidChangeAnnotations: Event<void> = this.onDidChangeAnnotationsEmitter.event;
 
   constructor(
     private readonly driverManager: DriverManager,
@@ -259,7 +274,9 @@ export class QueryExecutionManager extends Disposable {
     private readonly resultViewManager: ResultViewManager,
   ) {
     const diagnostics = languages.createDiagnosticCollection('dbeagle.query');
-    super(() => diagnostics.dispose());
+    super(() => {
+      diagnostics.dispose();
+    });
     this.diagnostics = diagnostics;
     this.history = new QueryHistoryStore(historyState);
   }
@@ -285,6 +302,10 @@ export class QueryExecutionManager extends Disposable {
     };
   }
 
+  getExecutionAnnotations(document: TextDocument): readonly QueryExecutionAnnotation[] {
+    return this.executionAnnotations.get(document.uri.toString()) ?? [];
+  }
+
   async executeEditorQuery(
     editor: TextEditor,
     connection: StoredConnectionConfig,
@@ -299,6 +320,7 @@ export class QueryExecutionManager extends Disposable {
     }
 
     this.clearDiagnostics(editor.document.uri);
+    this.clearExecutionAnnotations(editor.document.uri);
 
     const startedAt = new Date().toISOString();
     const parser = getSqlParserBinding();
@@ -494,6 +516,7 @@ export class QueryExecutionManager extends Disposable {
                 executionTimeMs,
                 queryId,
                 preview,
+                range: toStatementRange(editor.document, input.baseOffset, statement.fragment),
               });
             }
           },
@@ -521,6 +544,25 @@ export class QueryExecutionManager extends Disposable {
             message,
           );
         }
+        this.setExecutionAnnotations(
+          editor.document.uri,
+          lastStatement
+            ? [
+                this.createAnnotation(
+                  abortController.signal.aborted || message.toLowerCase().includes('cancelled')
+                    ? 'cancelled'
+                    : 'failed',
+                  toStatementStartRange(toStatementRange(editor.document, input.baseOffset, lastStatement.fragment)),
+                  abortController.signal.aborted || message.toLowerCase().includes('cancelled')
+                    ? 'Cancelled'
+                    : '✕ Failed',
+                  abortController.signal.aborted || message.toLowerCase().includes('cancelled')
+                    ? `Cancelled on ${connection.name}.`
+                    : `Failed on ${connection.name}. ${message}`,
+                ),
+              ]
+            : [],
+        );
         await this.history.record({
           id: randomUUID(),
           connectionId: connection.id,
@@ -563,6 +605,27 @@ export class QueryExecutionManager extends Disposable {
           ? 'Query complete.'
           : `Completed ${statementResults.length} statements.`;
 
+      this.setExecutionAnnotations(
+        editor.document.uri,
+        statementResults
+          .filter((result): result is QueryExecutionStatementResult & { readonly range: Range } => result.range !== undefined)
+          .map((result) =>
+            this.createAnnotation(
+              'success',
+              toStatementStartRange(result.range),
+              `✓ ${formatDuration(result.executionTimeMs)}`,
+              [
+                connection.name,
+                result.queryId ? `Query ${result.queryId}` : undefined,
+                `${result.rowCount} row${result.rowCount === 1 ? '' : 's'}`,
+                formatDuration(result.executionTimeMs),
+              ]
+                .filter((value): value is string => value !== undefined)
+                .join(' • '),
+            ),
+          ),
+      );
+
       await this.history.record({
         id: randomUUID(),
         connectionId: connection.id,
@@ -595,6 +658,39 @@ export class QueryExecutionManager extends Disposable {
     this.diagnostics.delete(uri);
   }
 
+  private clearExecutionAnnotations(uri: Uri): void {
+    if (!this.executionAnnotations.delete(uri.toString())) {
+      return;
+    }
+
+    this.onDidChangeAnnotationsEmitter.fire();
+  }
+
+  private setExecutionAnnotations(uri: Uri, annotations: readonly QueryExecutionAnnotation[]): void {
+    const key = uri.toString();
+    if (annotations.length === 0) {
+      this.executionAnnotations.delete(key);
+    } else {
+      this.executionAnnotations.set(key, annotations);
+    }
+
+    this.onDidChangeAnnotationsEmitter.fire();
+  }
+
+  private createAnnotation(
+    kind: QueryExecutionAnnotation['kind'],
+    range: Range,
+    title: string,
+    tooltip: string,
+  ): QueryExecutionAnnotation {
+    return {
+      kind,
+      range,
+      title,
+      tooltip,
+    };
+  }
+
   private setDiagnostic(document: TextDocument, range: Range, message: string): void {
     this.diagnostics.set(document.uri, [
       new Diagnostic(range, message, DiagnosticSeverity.Error),
@@ -620,6 +716,7 @@ export class QueryExecutionManager extends Disposable {
   }
 
   override dispose(): void {
+    this.onDidChangeAnnotationsEmitter.dispose();
     this.onDidChangeExecutionStateEmitter.dispose();
     super.dispose();
   }

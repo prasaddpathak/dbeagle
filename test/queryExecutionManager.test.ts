@@ -60,7 +60,6 @@ const vscodeMocks = vi.hoisted(() => {
       },
     ),
   );
-
   return {
     Position,
     Range,
@@ -168,6 +167,7 @@ function createEditor(
 
   return {
     document,
+    setDecorations: vi.fn(),
     selection:
       selection ??
       new vscodeMocks.Range(new vscodeMocks.Position(0, 0), new vscodeMocks.Position(0, 0)),
@@ -342,6 +342,12 @@ describe('QueryExecutionManager', () => {
         }),
       ]),
     );
+    expect(manager.getExecutionAnnotations(editor.document as never)).toEqual([
+      expect.objectContaining({
+        title: '✓ 25ms',
+        tooltip: expect.stringContaining('Warehouse'),
+      }),
+    ]);
   });
 
   it('executes split statements sequentially', async () => {
@@ -669,5 +675,51 @@ describe('QueryExecutionManager', () => {
     });
 
     disposable.dispose();
+  });
+
+  it('stores success annotations at the start of the statement range', async () => {
+    const sql = 'SELECT 1';
+    sqlParserMocks.splitStatements.mockReturnValue([
+      {
+        index: 0,
+        text: sql,
+        startOffset: 0,
+        endOffset: sql.length,
+        terminated: false,
+      },
+    ]);
+    sqlParserMocks.parseSql.mockReturnValue({
+      statements: [{ statementType: 'query' }],
+    });
+    sqlParserMocks.checkReadOnly.mockReturnValue({
+      readOnly: true,
+      statements: [{ index: 0, readOnly: true }],
+    });
+
+    const { manager } = createManager();
+    const editor = createEditor(sql);
+
+    await manager.executeEditorQuery(editor as never, connection, {
+      executeOnSelection: true,
+      resultGridPageSize: 1000,
+      queryTimeoutSeconds: 300,
+      blockMutations: true,
+      resultGridMaxRows: 100000,
+      resultGridDefaultView: 'grid',
+      resultGridDetachPosition: 'beside',
+      cacheTtlSeconds: 300,
+      completionEnabled: true,
+      keywordCompletionEnabled: true,
+      chartDefaultType: 'bar',
+      chartRespectTheme: true,
+      nativeThreads: 0,
+    });
+
+    const [annotation] = manager.getExecutionAnnotations(editor.document as never);
+
+    expect(annotation).toBeDefined();
+    expect(annotation?.title).toBe('✓ 25ms');
+    expect(annotation?.range.start).toEqual(new vscodeMocks.Position(0, 0));
+    expect(annotation?.range.end).toEqual(new vscodeMocks.Position(0, 0));
   });
 });

@@ -95,6 +95,7 @@ async function chooseConnection(
   driverManager: DriverManager,
 ): Promise<StoredConnectionConfig | 'create' | undefined> {
   const connections = connectionManager.getConnections();
+  const activeConnection = connectionManager.getActiveConnection();
 
   if (connections.length === 0) {
     return 'create';
@@ -103,8 +104,11 @@ async function chooseConnection(
   const selection = await window.showQuickPick(
     [
       ...connections.map((connection) => ({
-        label: connection.name,
-        description: `${connection.host}:${connection.port}`,
+        label: connection.id === activeConnection?.id ? `$(check) ${connection.name}` : connection.name,
+        description:
+          connection.id === activeConnection?.id
+            ? `Active • ${connection.host}:${connection.port}`
+            : `${connection.host}:${connection.port}`,
         detail: connection.catalog
           ? `${driverManager.getDriverDisplayName(connection.driver)} • Catalog: ${connection.catalog}`
           : `Saved ${driverManager.getDriverDisplayName(connection.driver)} connection`,
@@ -134,6 +138,7 @@ async function chooseSavedConnection(
   title: string,
 ): Promise<StoredConnectionConfig | undefined> {
   const connections = connectionManager.getConnections();
+  const activeConnection = connectionManager.getActiveConnection();
 
   if (connections.length === 0) {
     await window.showInformationMessage('No saved DBeagle connections yet.');
@@ -142,8 +147,11 @@ async function chooseSavedConnection(
 
   const selection = await window.showQuickPick(
     connections.map((connection) => ({
-      label: connection.name,
-      description: `${connection.host}:${connection.port}`,
+      label: connection.id === activeConnection?.id ? `$(check) ${connection.name}` : connection.name,
+      description:
+        connection.id === activeConnection?.id
+          ? `Active • ${connection.host}:${connection.port}`
+          : `${connection.host}:${connection.port}`,
       detail: connection.catalog
         ? `${driverManager.getDriverDisplayName(connection.driver)} • Catalog: ${connection.catalog}`
         : `Saved ${driverManager.getDriverDisplayName(connection.driver)} connection`,
@@ -185,7 +193,7 @@ async function connectToConnection(
 
   const passwordState = await connectionManager.getPassword(connection.id);
   const securityHint = passwordState ? 'Password available in SecretStorage.' : 'No password stored.';
-  await window.showInformationMessage(`Connected to ${connection.name}. ${securityHint}`);
+  void window.showInformationMessage(`Connected to ${connection.name}. ${securityHint}`);
 }
 
 export function registerCommands(

@@ -55,8 +55,20 @@ function normalizeRecord(value: Record<string, string> | undefined): Record<stri
 }
 
 function getConnectionSignature(connection: ConnectionConfig): string {
+  // Keep this list explicit so unrelated config growth does not churn connection reuse;
+  // add new connection-shaping fields here when ConnectionConfig changes.
   return JSON.stringify({
-    ...connection,
+    id: connection.id,
+    name: connection.name,
+    driver: connection.driver,
+    host: connection.host,
+    port: connection.port,
+    catalog: connection.catalog,
+    schema: connection.schema,
+    user: connection.user,
+    password: connection.password,
+    ssl: connection.ssl,
+    timeoutSeconds: connection.timeoutSeconds,
     headers: normalizeRecord(connection.headers),
     properties: normalizeRecord(connection.properties),
   });
@@ -151,15 +163,26 @@ export class DriverManager {
     return getDriverDisplayName(driverId);
   }
 
-  async resolveConnectionConfig(connection: StoredConnectionConfig): Promise<ConnectionConfig> {
+  private withResolvedTimeout<T extends { readonly timeoutSeconds?: number }>(
+    connection: T,
+  ): T & { readonly timeoutSeconds: number } {
+    const configuration = getConfiguration();
+
     return {
       ...connection,
+      timeoutSeconds: connection.timeoutSeconds ?? configuration.queryTimeoutSeconds,
+    };
+  }
+
+  async resolveConnectionConfig(connection: StoredConnectionConfig): Promise<ConnectionConfig> {
+    return {
+      ...this.withResolvedTimeout(connection),
       password: await this.connectionManager.getPassword(connection.id),
     };
   }
 
   async testConnection(connection: ConnectionConfig): Promise<DriverHealthStatus> {
-    return this.requireDriver(connection).testConnection(connection);
+    return this.requireDriver(connection).testConnection(this.withResolvedTimeout(connection));
   }
 
   async connect(connection: StoredConnectionConfig): Promise<DatabaseConnection> {
