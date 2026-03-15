@@ -23,6 +23,29 @@ const vscodeMocks = vi.hoisted(() => {
     ) {}
   }
 
+  class MockEventEmitter<T> {
+    private readonly listeners = new Set<(event: T) => void>();
+
+    readonly event = (listener: (event: T) => void) => {
+      this.listeners.add(listener);
+      return {
+        dispose: () => {
+          this.listeners.delete(listener);
+        },
+      };
+    };
+
+    fire(event: T): void {
+      for (const listener of this.listeners) {
+        listener(event);
+      }
+    }
+
+    dispose(): void {
+      this.listeners.clear();
+    }
+  }
+
   const diagnosticCollection = {
     set: vi.fn(),
     delete: vi.fn(),
@@ -42,6 +65,7 @@ const vscodeMocks = vi.hoisted(() => {
     Position,
     Range,
     Diagnostic,
+    EventEmitter: MockEventEmitter,
     diagnosticCollection,
     withProgress,
   };
@@ -59,6 +83,7 @@ vi.mock('vscode', () => ({
       this.disposeCallback();
     }
   },
+  EventEmitter: vscodeMocks.EventEmitter,
   Position: vscodeMocks.Position,
   ProgressLocation: {
     Notification: 15,
@@ -537,5 +562,112 @@ describe('QueryExecutionManager', () => {
     expect(diagnostic.range.start.line).toBe(1);
     expect(diagnostic.range.start.character).toBe(6);
     expect(diagnostic.range.end.character).toBe(6);
+  });
+
+  it('emits execution state changes while a query is running', async () => {
+    let releaseStream = () => undefined;
+    const streamGate = new Promise<void>((resolve) => {
+      releaseStream = resolve;
+    });
+
+    sqlParserMocks.splitStatements.mockReturnValue([
+      {
+        index: 0,
+        text: 'SELECT 1',
+        startOffset: 0,
+        endOffset: 8,
+        terminated: true,
+      },
+      {
+        index: 1,
+        text: 'SELECT 2',
+        startOffset: 10,
+        endOffset: 18,
+        terminated: false,
+      },
+    ]);
+    sqlParserMocks.parseSql.mockReturnValue({
+      statements: [{ statementType: 'query' }, { statementType: 'query' }],
+    });
+    sqlParserMocks.checkReadOnly.mockReturnValue({
+      readOnly: true,
+      statements: [
+        { index: 0, readOnly: true },
+        { index: 1, readOnly: true },
+      ],
+    });
+
+    const { manager } = createManager({
+      stream: (sql) =>
+        (async function* () {
+          await streamGate;
+          yield {
+            columns: [{ name: 'value' }],
+            rows: [[sql]],
+            pageNumber: 0,
+            isLast: true,
+            queryId: `${sql}-query`,
+            stats: {
+              executionTimeMs: 25,
+            },
+          };
+        })(),
+    });
+    const editor = createEditor('SELECT 1; SELECT 2');
+    const states: Array<{
+      activeExecutionCount: number;
+      activeStatementCount: number;
+      connectionNames: string[];
+    }> = [];
+    const disposable = manager.onDidChangeExecutionState((state) => {
+      states.push({
+        activeExecutionCount: state.activeExecutionCount,
+        activeStatementCount: state.activeStatementCount,
+        connectionNames: [...state.connectionNames],
+      });
+    });
+
+    const pendingExecution = manager.executeEditorQuery(editor as never, connection, {
+      executeOnSelection: true,
+      resultGridPageSize: 1000,
+      queryTimeoutSeconds: 300,
+      blockMutations: true,
+      resultGridMaxRows: 100000,
+      resultGridDefaultView: 'grid',
+      resultGridDetachPosition: 'beside',
+      cacheTtlSeconds: 300,
+      completionEnabled: true,
+      keywordCompletionEnabled: true,
+      chartDefaultType: 'bar',
+      chartRespectTheme: true,
+      nativeThreads: 0,
+    });
+
+    expect(manager.getExecutionState()).toEqual({
+      activeExecutionCount: 1,
+      activeStatementCount: 2,
+      connectionNames: ['Warehouse'],
+    });
+    expect(states[0]).toEqual({
+      activeExecutionCount: 1,
+      activeStatementCount: 2,
+      connectionNames: ['Warehouse'],
+    });
+
+    releaseStream();
+    await pendingExecution;
+
+    expect(manager.getExecutionState()).toEqual({
+      activeExecutionCount: 0,
+      activeStatementCount: 0,
+      connectionNames: [],
+    });
+    expect(states.at(-1)).toEqual({
+      activeExecutionCount: 0,
+      activeStatementCount: 0,
+      connectionNames: [],
+    });
+
+    disposable.dispose();
   });
 });

@@ -320,6 +320,56 @@ describe('registerCommands', () => {
     );
   });
 
+  it('connects to a selected saved connection and marks it active', async () => {
+    const selectedConnection = {
+      id: 'saved-1',
+      name: 'Warehouse',
+      driver: 'trino' as const,
+      host: 'localhost',
+      port: 8080,
+      catalog: 'sales',
+      schema: 'analytics',
+      ssl: true,
+    };
+    const connect = vi.fn().mockResolvedValue(undefined);
+    const setActiveConnection = vi.fn().mockResolvedValue(undefined);
+    const getPassword = vi.fn().mockResolvedValue('secret');
+    const refresh = vi.fn();
+
+    registerCommands(
+      {
+        getConnections: vi.fn().mockReturnValue([selectedConnection]),
+        setActiveConnection,
+        getPassword,
+      } as unknown as import('../src/managers/connectionManager').ConnectionManager,
+      {
+        connect,
+        getDriverDisplayName: vi.fn().mockReturnValue('Trino'),
+      } as unknown as import('../src/managers/driverManager').DriverManager,
+      {
+        refresh,
+      } as unknown as import('../src/providers/connectionTreeProvider').ConnectionTreeProvider,
+      {} as import('../src/native/nativeBinding').NativeBinding,
+      { executeEditorQuery: vi.fn() } as unknown as import('../src/query/executionManager').QueryExecutionManager,
+      createResultViewManager(),
+    );
+
+    showQuickPick.mockResolvedValueOnce({
+      label: 'Warehouse',
+      description: 'localhost:8080',
+      connection: selectedConnection,
+    });
+
+    await registeredCommands.get(COMMANDS.connect)?.();
+
+    expect(connect).toHaveBeenCalledWith(selectedConnection);
+    expect(setActiveConnection).toHaveBeenCalledWith(selectedConnection.id);
+    expect(refresh).toHaveBeenCalledTimes(1);
+    expect(showInformationMessage).toHaveBeenCalledWith(
+      'Connected to Warehouse. Password available in SecretStorage.',
+    );
+  });
+
   it('previews a table from the connection tree', async () => {
     const activeConnection = {
       id: 'saved-1',

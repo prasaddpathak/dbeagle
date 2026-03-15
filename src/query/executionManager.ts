@@ -5,6 +5,8 @@ import {
   DiagnosticCollection,
   DiagnosticSeverity,
   Disposable,
+  Event,
+  EventEmitter,
   Memento,
   languages,
   Position,
@@ -49,9 +51,20 @@ interface ActiveSqlInput {
   readonly baseOffset: number;
 }
 
+interface ActiveExecutionDescriptor {
+  readonly connectionName: string;
+  readonly statementCount: number;
+}
+
 export interface QueryExecutionResult {
   readonly outcome: 'success' | 'cancelled' | 'failed';
   readonly message: string;
+}
+
+export interface QueryExecutionState {
+  readonly activeExecutionCount: number;
+  readonly activeStatementCount: number;
+  readonly connectionNames: readonly string[];
 }
 
 function formatDuration(milliseconds: number | undefined): string {
@@ -235,6 +248,10 @@ function toQueryHistoryStatement(result: QueryExecutionStatementResult): QueryHi
 export class QueryExecutionManager extends Disposable {
   private readonly diagnostics: DiagnosticCollection;
   private readonly history: QueryHistoryStore;
+  private readonly onDidChangeExecutionStateEmitter = new EventEmitter<QueryExecutionState>();
+  private readonly activeExecutions = new Map<string, ActiveExecutionDescriptor>();
+
+  readonly onDidChangeExecutionState: Event<QueryExecutionState> = this.onDidChangeExecutionStateEmitter.event;
 
   constructor(
     private readonly driverManager: DriverManager,
@@ -245,6 +262,27 @@ export class QueryExecutionManager extends Disposable {
     super(() => diagnostics.dispose());
     this.diagnostics = diagnostics;
     this.history = new QueryHistoryStore(historyState);
+  }
+
+  getExecutionState(): QueryExecutionState {
+    const connectionNames: string[] = [];
+    const seenConnectionNames = new Set<string>();
+    let activeStatementCount = 0;
+
+    for (const execution of this.activeExecutions.values()) {
+      activeStatementCount += execution.statementCount;
+
+      if (!seenConnectionNames.has(execution.connectionName)) {
+        seenConnectionNames.add(execution.connectionName);
+        connectionNames.push(execution.connectionName);
+      }
+    }
+
+    return {
+      activeExecutionCount: this.activeExecutions.size,
+      activeStatementCount,
+      connectionNames,
+    };
   }
 
   async executeEditorQuery(
@@ -367,120 +405,164 @@ export class QueryExecutionManager extends Disposable {
     }
 
     const abortController = new AbortController();
+    const executionId = this.startExecution(connection.name, statements.length);
     const statementResults: QueryExecutionStatementResult[] = [];
 
     try {
-      await window.withProgress(
-        {
-          location: ProgressLocation.Notification,
-          title:
-            statements.length === 1
-              ? `Running query on ${connection.name}`
-              : `Running ${statements.length} statements on ${connection.name}`,
-          cancellable: driver.features.supportsCancellation,
-        },
-        async (progress, token) => {
-          token.onCancellationRequested(() => {
-            abortController.abort();
-          });
-
-          for (const statement of statements) {
-            const resultSession = this.resultViewManager.createSession({
-              editor,
-              connectionName: connection.name,
-              sql: statement.fragment.text,
-              pageSize: configuration.resultGridPageSize,
-              statementIndex: statement.fragment.index,
-              totalStatements: statements.length,
-              statementType: statement.statementType,
-              selectionUsed: input.selectionUsed,
-              cancel: () => {
-                abortController.abort();
-              },
+      try {
+        await window.withProgress(
+          {
+            location: ProgressLocation.Notification,
+            title:
+              statements.length === 1
+                ? `Running query on ${connection.name}`
+                : `Running ${statements.length} statements on ${connection.name}`,
+            cancellable: driver.features.supportsCancellation,
+          },
+          async (progress, token) => {
+            token.onCancellationRequested(() => {
+              abortController.abort();
             });
-            let rowCount = 0;
-            let pageCount = 0;
-            let executionTimeMs: number | undefined;
-            let queryId: string | undefined;
-            let preview = 'No rows returned.';
 
-            try {
-              progress.report({
-                message: `Preparing ${statementLabel(statement.fragment.index, statements.length)}`,
-              });
-
-              const request = this.driverManager.createStreamQueryRequest(statement.fragment.text, {
+            for (const statement of statements) {
+              const resultSession = this.resultViewManager.createSession({
+                editor,
+                connectionName: connection.name,
+                sql: statement.fragment.text,
                 pageSize: configuration.resultGridPageSize,
-                timeoutSeconds: connection.timeoutSeconds ?? configuration.queryTimeoutSeconds,
-                abortSignal: abortController.signal,
+                statementIndex: statement.fragment.index,
+                totalStatements: statements.length,
+                statementType: statement.statementType,
+                selectionUsed: input.selectionUsed,
+                cancel: () => {
+                  abortController.abort();
+                },
               });
+              let rowCount = 0;
+              let pageCount = 0;
+              let executionTimeMs: number | undefined;
+              let queryId: string | undefined;
+              let preview = 'No rows returned.';
 
-              for await (const page of this.driverManager.stream(connection, request)) {
-                resultSession.appendPage(page);
-                rowCount += page.rows.length;
-                pageCount += 1;
-                queryId = page.queryId ?? queryId;
-                executionTimeMs = page.stats?.executionTimeMs ?? executionTimeMs;
-
-                if (pageCount === 1) {
-                  preview = formatPreview(page.rows, page.columns);
-                }
-
+              try {
                 progress.report({
-                  message:
-                    `${statementLabel(statement.fragment.index, statements.length)}: ` +
-                    `${rowCount} rows streamed across ${pageCount} page${pageCount === 1 ? '' : 's'}`,
+                  message: `Preparing ${statementLabel(statement.fragment.index, statements.length)}`,
                 });
+
+                const request = this.driverManager.createStreamQueryRequest(statement.fragment.text, {
+                  pageSize: configuration.resultGridPageSize,
+                  timeoutSeconds: connection.timeoutSeconds ?? configuration.queryTimeoutSeconds,
+                  abortSignal: abortController.signal,
+                });
+
+                for await (const page of this.driverManager.stream(connection, request)) {
+                  resultSession.appendPage(page);
+                  rowCount += page.rows.length;
+                  pageCount += 1;
+                  queryId = page.queryId ?? queryId;
+                  executionTimeMs = page.stats?.executionTimeMs ?? executionTimeMs;
+
+                  if (pageCount === 1) {
+                    preview = formatPreview(page.rows, page.columns);
+                  }
+
+                  progress.report({
+                    message:
+                      `${statementLabel(statement.fragment.index, statements.length)}: ` +
+                      `${rowCount} rows streamed across ${pageCount} page${pageCount === 1 ? '' : 's'}`,
+                  });
+                }
+                resultSession.complete({
+                  executionTimeMs,
+                  queryId,
+                });
+              } catch (error) {
+                if (abortController.signal.aborted) {
+                  resultSession.cancel('Query cancelled.');
+                } else {
+                  const message = error instanceof Error ? error.message : 'The query execution failed.';
+                  resultSession.fail(message);
+                }
+                throw error;
               }
-              resultSession.complete({
+
+              statementResults.push({
+                statementIndex: statement.fragment.index,
+                statementType: statement.statementType,
+                rowCount,
+                pageCount,
                 executionTimeMs,
                 queryId,
+                preview,
               });
-            } catch (error) {
-              if (abortController.signal.aborted) {
-                resultSession.cancel('Query cancelled.');
-              } else {
-                const message = error instanceof Error ? error.message : 'The query execution failed.';
-                resultSession.fail(message);
-              }
-              throw error;
             }
-
-            statementResults.push({
-              statementIndex: statement.fragment.index,
-              statementType: statement.statementType,
-              rowCount,
-              pageCount,
-              executionTimeMs,
-              queryId,
-              preview,
-            });
-          }
-        },
-      );
-    } catch (error) {
-      const message = error instanceof Error ? error.message : 'The query execution failed.';
-      const lastStatement = statements[statementResults.length] ?? statements[statements.length - 1];
-      const fallbackRange = lastStatement
-        ? toStatementRange(editor.document, input.baseOffset, lastStatement.fragment)
-        : new Range(
-            editor.document.positionAt(input.baseOffset),
-            editor.document.positionAt(input.baseOffset + input.sql.length),
-          );
-
-      if (!(abortController.signal.aborted || message.toLowerCase().includes('cancelled'))) {
-        this.setDiagnostic(
-          editor.document,
-          toDiagnosticRange(
-            editor.document,
-            input.baseOffset + (lastStatement?.fragment.startOffset ?? 0),
-            lastStatement?.fragment.text ?? input.sql,
-            extractLocation(error),
-            fallbackRange,
-          ),
-          message,
+          },
         );
+      } catch (error) {
+        const message = error instanceof Error ? error.message : 'The query execution failed.';
+        const lastStatement = statements[statementResults.length] ?? statements[statements.length - 1];
+        const fallbackRange = lastStatement
+          ? toStatementRange(editor.document, input.baseOffset, lastStatement.fragment)
+          : new Range(
+              editor.document.positionAt(input.baseOffset),
+              editor.document.positionAt(input.baseOffset + input.sql.length),
+            );
+
+        if (!(abortController.signal.aborted || message.toLowerCase().includes('cancelled'))) {
+          this.setDiagnostic(
+            editor.document,
+            toDiagnosticRange(
+              editor.document,
+              input.baseOffset + (lastStatement?.fragment.startOffset ?? 0),
+              lastStatement?.fragment.text ?? input.sql,
+              extractLocation(error),
+              fallbackRange,
+            ),
+            message,
+          );
+        }
+        await this.history.record({
+          id: randomUUID(),
+          connectionId: connection.id,
+          connectionName: connection.name,
+          documentUri: editor.document.uri.toString(),
+          selectionUsed: input.selectionUsed,
+          statementCount: statements.length,
+          statementTypes: statements.map((statement) => statement.statementType),
+          sourceLength: input.sql.length,
+          outcome: abortController.signal.aborted || message.toLowerCase().includes('cancelled') ? 'cancelled' : 'failed',
+          startedAt,
+          completedAt: new Date().toISOString(),
+          totalRowCount: statementResults.reduce((total, statement) => total + statement.rowCount, 0),
+          totalExecutionTimeMs: statementResults.at(-1)?.executionTimeMs,
+          errorMessage: message,
+          statements: statementResults.map(toQueryHistoryStatement),
+        });
+
+        if (abortController.signal.aborted || message.toLowerCase().includes('cancelled')) {
+          return {
+            outcome: 'cancelled',
+            message: `Cancelled the query for ${connection.name}.`,
+          };
+        }
+
+        return {
+          outcome: 'failed',
+          message: `Query failed for ${connection.name}. ${message}`,
+        };
       }
+
+      this.clearDiagnostics(editor.document.uri);
+
+      const totalRowCount = statementResults.reduce((total, statement) => total + statement.rowCount, 0);
+      const executionTimeMs = statementResults.at(-1)?.executionTimeMs;
+      const lastStatement = statementResults.at(-1);
+      const preview = truncateForMessage(lastStatement?.preview ?? 'No rows returned.', 400);
+      const statementCountLabel =
+        statementResults.length === 1
+          ? 'Query complete.'
+          : `Completed ${statementResults.length} statements.`;
+
       await this.history.record({
         id: randomUUID(),
         connectionId: connection.id,
@@ -490,62 +572,23 @@ export class QueryExecutionManager extends Disposable {
         statementCount: statements.length,
         statementTypes: statements.map((statement) => statement.statementType),
         sourceLength: input.sql.length,
-        outcome: abortController.signal.aborted || message.toLowerCase().includes('cancelled') ? 'cancelled' : 'failed',
+        outcome: 'success',
         startedAt,
         completedAt: new Date().toISOString(),
-        totalRowCount: statementResults.reduce((total, statement) => total + statement.rowCount, 0),
-        totalExecutionTimeMs: statementResults.at(-1)?.executionTimeMs,
-        errorMessage: message,
+        totalRowCount,
+        totalExecutionTimeMs: executionTimeMs,
         statements: statementResults.map(toQueryHistoryStatement),
       });
 
-      if (abortController.signal.aborted || message.toLowerCase().includes('cancelled')) {
-        return {
-          outcome: 'cancelled',
-          message: `Cancelled the query for ${connection.name}.`,
-        };
-      }
-
       return {
-        outcome: 'failed',
-        message: `Query failed for ${connection.name}. ${message}`,
+        outcome: 'success',
+        message:
+          `${statementCountLabel} Streamed ${totalRowCount} row${totalRowCount === 1 ? '' : 's'} in ` +
+          `${formatDuration(executionTimeMs)}.\n\n${preview}`,
       };
+    } finally {
+      this.finishExecution(executionId);
     }
-
-    this.clearDiagnostics(editor.document.uri);
-
-    const totalRowCount = statementResults.reduce((total, statement) => total + statement.rowCount, 0);
-    const executionTimeMs = statementResults.at(-1)?.executionTimeMs;
-    const lastStatement = statementResults.at(-1);
-    const preview = truncateForMessage(lastStatement?.preview ?? 'No rows returned.', 400);
-    const statementCountLabel =
-      statementResults.length === 1
-        ? 'Query complete.'
-        : `Completed ${statementResults.length} statements.`;
-
-    await this.history.record({
-      id: randomUUID(),
-      connectionId: connection.id,
-      connectionName: connection.name,
-      documentUri: editor.document.uri.toString(),
-      selectionUsed: input.selectionUsed,
-      statementCount: statements.length,
-      statementTypes: statements.map((statement) => statement.statementType),
-      sourceLength: input.sql.length,
-      outcome: 'success',
-      startedAt,
-      completedAt: new Date().toISOString(),
-      totalRowCount,
-      totalExecutionTimeMs: executionTimeMs,
-      statements: statementResults.map(toQueryHistoryStatement),
-    });
-
-    return {
-      outcome: 'success',
-      message:
-        `${statementCountLabel} Streamed ${totalRowCount} row${totalRowCount === 1 ? '' : 's'} in ` +
-        `${formatDuration(executionTimeMs)}.\n\n${preview}`,
-    };
   }
 
   private clearDiagnostics(uri: Uri): void {
@@ -556,5 +599,28 @@ export class QueryExecutionManager extends Disposable {
     this.diagnostics.set(document.uri, [
       new Diagnostic(range, message, DiagnosticSeverity.Error),
     ]);
+  }
+
+  private startExecution(connectionName: string, statementCount: number): string {
+    const executionId = randomUUID();
+    this.activeExecutions.set(executionId, {
+      connectionName,
+      statementCount,
+    });
+    this.onDidChangeExecutionStateEmitter.fire(this.getExecutionState());
+    return executionId;
+  }
+
+  private finishExecution(executionId: string): void {
+    if (!this.activeExecutions.delete(executionId)) {
+      return;
+    }
+
+    this.onDidChangeExecutionStateEmitter.fire(this.getExecutionState());
+  }
+
+  override dispose(): void {
+    this.onDidChangeExecutionStateEmitter.dispose();
+    super.dispose();
   }
 }

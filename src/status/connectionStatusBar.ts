@@ -2,27 +2,78 @@ import { Disposable, StatusBarAlignment, StatusBarItem, window } from 'vscode';
 
 import { COMMANDS } from '../constants';
 import { ConnectionManager } from '../managers/connectionManager';
+import { QueryExecutionManager } from '../query/executionManager';
+
+function formatExecutionLabel(state: ReturnType<QueryExecutionManager['getExecutionState']>): string | undefined {
+  if (state.activeExecutionCount === 0) {
+    return undefined;
+  }
+
+  if (state.activeExecutionCount > 1) {
+    return `Running ${state.activeExecutionCount} queries`;
+  }
+
+  return state.activeStatementCount === 1 ? 'Running query' : `Running ${state.activeStatementCount} statements`;
+}
 
 export class ConnectionStatusBar implements Disposable {
   private readonly item: StatusBarItem = window.createStatusBarItem(StatusBarAlignment.Left, 100);
+  private readonly subscriptions: Disposable[];
 
-  constructor(private readonly connectionManager: ConnectionManager) {
+  constructor(
+    private readonly connectionManager: ConnectionManager,
+    private readonly queryExecutionManager: QueryExecutionManager,
+  ) {
     this.item.command = COMMANDS.connect;
     this.item.name = 'DBeagle Connection Status';
     this.item.show();
+    this.subscriptions = [
+      this.connectionManager.onDidChangeConnections(() => {
+        this.update();
+      }),
+      this.queryExecutionManager.onDidChangeExecutionState(() => {
+        this.update();
+      }),
+    ];
 
     this.update();
   }
 
   update(): void {
     const activeConnection = this.connectionManager.getActiveConnection();
+    const executionState = this.queryExecutionManager.getExecutionState();
+    const executionLabel = formatExecutionLabel(executionState);
 
     if (activeConnection) {
       const contextParts = [activeConnection.catalog, activeConnection.schema].filter(Boolean);
       const contextSuffix = contextParts.length > 0 ? ` • ${contextParts.join('.')}` : '';
+      const executionSuffix = executionLabel ? ` • ${executionLabel}` : '';
+      const tooltipLines = [`${activeConnection.host}:${activeConnection.port}`];
 
-      this.item.text = `$(plug) ${activeConnection.name}${contextSuffix}`;
-      this.item.tooltip = `${activeConnection.host}:${activeConnection.port}\nClick to switch connections`;
+      if (contextParts.length > 0) {
+        tooltipLines.push(`Current context: ${contextParts.join('.')}`);
+      }
+
+      if (executionLabel) {
+        const connectionNames = executionState.connectionNames.join(', ');
+        tooltipLines.push(
+          connectionNames.length > 0 ? `${executionLabel} on ${connectionNames}` : executionLabel,
+        );
+      }
+
+      tooltipLines.push('Click to switch connections');
+
+      this.item.text = `${executionLabel ? '$(sync~spin)' : '$(plug)'} ${activeConnection.name}${contextSuffix}${executionSuffix}`;
+      this.item.tooltip = tooltipLines.join('\n');
+      return;
+    }
+
+    if (executionLabel) {
+      const connectionNames = executionState.connectionNames.join(', ');
+      this.item.text = `$(sync~spin) DBeagle: ${executionLabel}`;
+      this.item.tooltip =
+        `${connectionNames.length > 0 ? `${executionLabel} on ${connectionNames}` : executionLabel}\n` +
+        'Click to select a connection';
       return;
     }
 
@@ -31,6 +82,10 @@ export class ConnectionStatusBar implements Disposable {
   }
 
   dispose(): void {
+    for (const subscription of this.subscriptions) {
+      subscription.dispose();
+    }
+
     this.item.dispose();
   }
 }

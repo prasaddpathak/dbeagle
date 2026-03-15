@@ -23,22 +23,17 @@ export async function activate(context: ExtensionContext): Promise<void> {
   const driverRegistry = new DriverRegistry([new TrinoDriver()]);
   const driverManager = new DriverManager(connectionManager, driverRegistry);
   const connectionTreeProvider = new ConnectionTreeProvider(connectionManager, driverManager);
-  const connectionStatusBar = new ConnectionStatusBar(connectionManager);
   const resultViewManager = new ResultViewManager(context, nativeBinding, getConfiguration);
   const queryExecutionManager = new QueryExecutionManager(
     driverManager,
     context.workspaceState,
     resultViewManager,
   );
+  const connectionStatusBar = new ConnectionStatusBar(connectionManager, queryExecutionManager);
 
   context.subscriptions.push(connectionStatusBar);
   context.subscriptions.push(resultViewManager);
   context.subscriptions.push(queryExecutionManager);
-  context.subscriptions.push(
-    connectionManager.onDidChangeConnections(() => {
-      connectionStatusBar.update();
-    }),
-  );
 
   context.subscriptions.push(
     window.registerTreeDataProvider(VIEW_IDS.connections, connectionTreeProvider),
