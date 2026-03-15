@@ -277,15 +277,18 @@
     }
   },
   "scripts": {
-    "build": "npm run build:native:debug && node ./esbuild.mjs",
+    "build": "npm run build:native:debug && npm run build:sql-parser:debug && node ./esbuild.mjs",
     "build:native:debug": "napi build native --platform --cargo-cwd native",
     "build:native:release": "napi build native --platform --release --cargo-cwd native",
+    "build:sql-parser:debug": "node ./scripts/build-sql-parser.mjs",
+    "build:sql-parser:release": "node ./scripts/build-sql-parser.mjs --release",
     "build:watch": "node ./esbuild.mjs --watch",
     "typecheck": "tsc --noEmit",
     "lint": "eslint .",
     "native:test": "cargo test --manifest-path native/Cargo.toml",
+    "parser:test": "cargo test -p dbeagle_sql_parser",
     "package": "vsce package",
-    "prepublishOnly": "npm run typecheck && npm run build:native:release && node ./esbuild.mjs"
+    "prepublishOnly": "npm run typecheck && npm run build:native:release && npm run build:sql-parser:release && node ./esbuild.mjs"
   },
   "devDependencies": {
     "@napi-rs/cli": "^2.18.4",

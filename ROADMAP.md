@@ -29,11 +29,11 @@ All tasks are intentionally reset to unchecked so this document can serve as a c
 
 ### 1.3 SQL Parser (WASM - sqlparser-rs)
 
-- [ ] Initialize `crates/sql-parser/` with `wasm-pack`
-- [ ] Wrap `sqlparser-rs` for ANSI SQL and Trino/Presto dialects
-- [ ] Expose `parse_sql`, `completion_context`, `check_read_only`, `format_sql`, and `split_statements`
-- [ ] Bundle the `.wasm` output with the extension
-- [ ] Keep the parser crate platform-independent
+- [x] Initialize `crates/sql-parser/` with `wasm-pack`
+- [x] Wrap `sqlparser-rs` for ANSI SQL and Trino/Presto dialects
+- [x] Expose `parse_sql`, `completion_context`, `check_read_only`, `format_sql`, and `split_statements`
+- [x] Bundle the `.wasm` output with the extension
+- [x] Keep the parser crate platform-independent
 
 ### 1.4 CI/CD + Cross-Compilation
 

@@ -6,12 +6,14 @@ import { VIEW_IDS } from './constants';
 import { ConnectionManager } from './managers/connectionManager';
 import { ConnectionTreeProvider } from './providers/connectionTreeProvider';
 import { initializeNativeBinding } from './native/nativeBinding';
+import { initializeSqlParser } from './sql/sqlParser';
 import { ConnectionStatusBar } from './status/connectionStatusBar';
 
 export async function activate(context: ExtensionContext): Promise<void> {
   const configuration = getConfiguration();
   // Load and cache the shared native binding up front so later phases can reuse it.
   initializeNativeBinding(configuration.nativeThreads);
+  await initializeSqlParser();
   const connectionManager = new ConnectionManager(context);
   const connectionTreeProvider = new ConnectionTreeProvider(connectionManager);
   const connectionStatusBar = new ConnectionStatusBar(connectionManager);
