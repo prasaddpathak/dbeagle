@@ -17,6 +17,7 @@ import { DriverManager } from './managers/driverManager';
 import type { NativeBinding } from './native/nativeBinding';
 import { ConnectionTreeProvider } from './providers/connectionTreeProvider';
 import type { QueryExecutionManager } from './query/executionManager';
+import type { ResultViewManager } from './results/resultViewManager';
 import {
   ConnectionDraft,
   ConnectionPasswordUpdate,
@@ -484,6 +485,7 @@ export function registerCommands(
   connectionTreeProvider: ConnectionTreeProvider,
   _nativeBinding: NativeBinding,
   queryExecutionManager: QueryExecutionManager,
+  resultViewManager: ResultViewManager,
 ) {
   const registrations = [
     commands.registerCommand(COMMANDS.addConnection, async () => {
@@ -687,6 +689,9 @@ export function registerCommands(
 
       await window.showErrorMessage(result.message);
     }),
+    commands.registerCommand(COMMANDS.detachResults, async () => {
+      await resultViewManager.detachActiveSession(getConfiguration());
+    }),
     commands.registerCommand(COMMANDS.previewTable, async (value?: unknown) => {
       if (!isTablePreviewArg(value)) {
         await window.showWarningMessage('Select a table or view from the DBeagle tree to preview it.');
@@ -823,6 +828,9 @@ export function registerCommands(
     }),
     commands.registerCommand(COMMANDS.focusConnections, async () => {
       await commands.executeCommand(`${VIEW_IDS.connections}.focus`);
+    }),
+    commands.registerCommand(COMMANDS.focusResults, async () => {
+      await commands.executeCommand(`${VIEW_IDS.results}.focus`);
     }),
   ];
 

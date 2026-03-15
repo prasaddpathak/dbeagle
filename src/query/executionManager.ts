@@ -17,10 +17,9 @@ import {
 } from 'vscode';
 
 import type { DBeagleConfiguration } from '../config';
-import { DriverResultIngestor } from '../drivers/resultIngestor';
 import type { StoredConnectionConfig } from '../types/connections';
 import type { DriverManager } from '../managers/driverManager';
-import type { NativeBinding } from '../native/nativeBinding';
+import type { ResultSessionHandle, ResultViewManager } from '../results/resultViewManager';
 import { getSqlParserBinding, type SqlSplitStatement } from '../sql/sqlParser';
 import { QueryHistoryStore, type QueryHistoryStatementEntry } from './historyStore';
 
@@ -239,8 +238,8 @@ export class QueryExecutionManager extends Disposable {
 
   constructor(
     private readonly driverManager: DriverManager,
-    private readonly nativeBinding: NativeBinding,
     historyState: Memento,
+    private readonly resultViewManager: ResultViewManager,
   ) {
     const diagnostics = languages.createDiagnosticCollection('dbeagle.query');
     super(() => diagnostics.dispose());
@@ -369,6 +368,7 @@ export class QueryExecutionManager extends Disposable {
 
     const abortController = new AbortController();
     const statementResults: QueryExecutionStatementResult[] = [];
+    let activeResultSession: ResultSessionHandle | undefined;
 
     try {
       await window.withProgress(
@@ -386,7 +386,20 @@ export class QueryExecutionManager extends Disposable {
           });
 
           for (const statement of statements) {
-            const ingestor = new DriverResultIngestor(this.nativeBinding);
+            const resultSession = this.resultViewManager.createSession({
+              editor,
+              connectionName: connection.name,
+              sql: statement.fragment.text,
+              pageSize: configuration.resultGridPageSize,
+              statementIndex: statement.fragment.index,
+              totalStatements: statements.length,
+              statementType: statement.statementType,
+              selectionUsed: input.selectionUsed,
+              cancel: () => {
+                abortController.abort();
+              },
+            });
+            activeResultSession = resultSession;
             let rowCount = 0;
             let pageCount = 0;
             let executionTimeMs: number | undefined;
@@ -405,7 +418,7 @@ export class QueryExecutionManager extends Disposable {
               });
 
               for await (const page of this.driverManager.stream(connection, request)) {
-                ingestor.appendPage(page);
+                resultSession.appendPage(page);
                 rowCount += page.rows.length;
                 pageCount += 1;
                 queryId = page.queryId ?? queryId;
@@ -421,8 +434,19 @@ export class QueryExecutionManager extends Disposable {
                     `${rowCount} rows streamed across ${pageCount} page${pageCount === 1 ? '' : 's'}`,
                 });
               }
-            } finally {
-              ingestor.finalize();
+              resultSession.complete({
+                executionTimeMs,
+                queryId,
+              });
+            } catch (error) {
+              if (abortController.signal.aborted) {
+                resultSession.cancel('Query cancelled.');
+              } else {
+                const message = error instanceof Error ? error.message : 'The query execution failed.';
+                resultSession.fail(message);
+              }
+              activeResultSession = undefined;
+              throw error;
             }
 
             statementResults.push({
@@ -434,6 +458,7 @@ export class QueryExecutionManager extends Disposable {
               queryId,
               preview,
             });
+            activeResultSession = undefined;
           }
         },
       );
@@ -459,6 +484,14 @@ export class QueryExecutionManager extends Disposable {
           ),
           message,
         );
+      }
+
+      if (activeResultSession) {
+        if (abortController.signal.aborted || message.toLowerCase().includes('cancelled')) {
+          activeResultSession.cancel(message);
+        } else {
+          activeResultSession.fail(message);
+        }
       }
 
       await this.history.record({

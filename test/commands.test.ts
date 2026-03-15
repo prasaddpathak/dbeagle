@@ -61,6 +61,12 @@ vi.mock('vscode', () => ({
 import { registerCommands } from '../src/commands';
 import { COMMANDS } from '../src/constants';
 
+function createResultViewManager() {
+  return {
+    detachActiveSession: vi.fn(),
+  } as unknown as import('../src/results/resultViewManager').ResultViewManager;
+}
+
 function queueConnectionDraftPrompts(options: {
   readonly name: string;
   readonly host: string;
@@ -121,6 +127,7 @@ describe('registerCommands', () => {
       } as unknown as import('../src/providers/connectionTreeProvider').ConnectionTreeProvider,
       {} as import('../src/native/nativeBinding').NativeBinding,
       { executeEditorQuery: vi.fn() } as unknown as import('../src/query/executionManager').QueryExecutionManager,
+      createResultViewManager(),
     );
 
     queueConnectionDraftPrompts({
@@ -191,6 +198,7 @@ describe('registerCommands', () => {
       } as unknown as import('../src/providers/connectionTreeProvider').ConnectionTreeProvider,
       {} as import('../src/native/nativeBinding').NativeBinding,
       { executeEditorQuery: vi.fn() } as unknown as import('../src/query/executionManager').QueryExecutionManager,
+      createResultViewManager(),
     );
 
     queueConnectionDraftPrompts({
@@ -268,6 +276,7 @@ describe('registerCommands', () => {
       } as unknown as import('../src/providers/connectionTreeProvider').ConnectionTreeProvider,
       {} as import('../src/native/nativeBinding').NativeBinding,
       { executeEditorQuery: vi.fn() } as unknown as import('../src/query/executionManager').QueryExecutionManager,
+      createResultViewManager(),
     );
 
     queueConnectionDraftPrompts({
@@ -355,6 +364,7 @@ describe('registerCommands', () => {
       } as unknown as import('../src/providers/connectionTreeProvider').ConnectionTreeProvider,
       {} as import('../src/native/nativeBinding').NativeBinding,
       { executeEditorQuery: vi.fn() } as unknown as import('../src/query/executionManager').QueryExecutionManager,
+      createResultViewManager(),
     );
 
     await registeredCommands.get(COMMANDS.previewTable)?.({
@@ -405,6 +415,7 @@ describe('registerCommands', () => {
       } as unknown as import('../src/providers/connectionTreeProvider').ConnectionTreeProvider,
       {} as import('../src/native/nativeBinding').NativeBinding,
       { executeEditorQuery: vi.fn() } as unknown as import('../src/query/executionManager').QueryExecutionManager,
+      createResultViewManager(),
     );
 
     await registeredCommands.get(COMMANDS.previewTable)?.({
@@ -446,6 +457,7 @@ describe('registerCommands', () => {
       } as unknown as import('../src/providers/connectionTreeProvider').ConnectionTreeProvider,
       {} as import('../src/native/nativeBinding').NativeBinding,
       { executeEditorQuery: vi.fn() } as unknown as import('../src/query/executionManager').QueryExecutionManager,
+      createResultViewManager(),
     );
 
     await registeredCommands.get(COMMANDS.refreshSchema)?.({

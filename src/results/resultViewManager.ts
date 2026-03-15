@@ -1,0 +1,776 @@
+import path from 'node:path';
+import { randomUUID } from 'node:crypto';
+
+import {
+  Disposable,
+  ExtensionContext,
+  TextEditor,
+  Uri,
+  ViewColumn,
+  Webview,
+  WebviewPanel,
+  WebviewView,
+  WebviewViewProvider,
+  commands,
+  env,
+  window,
+} from 'vscode';
+
+import type { DBeagleConfiguration } from '../config';
+import type { ColumnMetadata, QueryResultPage } from '../drivers/interfaces';
+import { DriverResultIngestor } from '../drivers/resultIngestor';
+import type {
+  NativeFilterCriterion,
+  NativeResultStore,
+  NativeSortCriterion,
+  NativeViewOptions,
+  NativeBinding,
+} from '../native/nativeBinding';
+
+export interface ResultSessionDescriptor {
+  readonly editor: TextEditor;
+  readonly connectionName: string;
+  readonly sql: string;
+  readonly pageSize: number;
+  readonly statementIndex: number;
+  readonly totalStatements: number;
+  readonly statementType: string;
+  readonly selectionUsed: boolean;
+  readonly cancel: () => void;
+}
+
+export interface ResultSessionCompletion {
+  readonly executionTimeMs?: number;
+  readonly queryId?: string;
+}
+
+export interface ResultSessionHandle {
+  appendPage(page: QueryResultPage): void;
+  complete(result?: ResultSessionCompletion): void;
+  fail(message: string): void;
+  cancel(message: string): void;
+}
+
+interface ResultSortState {
+  readonly columnIndex: number;
+  readonly direction: 'asc' | 'desc';
+}
+
+interface ResultFilterState {
+  readonly columnIndex: number;
+  readonly value: string;
+}
+
+interface ResultCellSelection {
+  readonly rowIndex: number;
+  readonly columnIndex: number;
+}
+
+interface ResultSessionViewModel {
+  readonly id: string;
+  readonly documentLabel: string;
+  readonly connectionName: string;
+  readonly sqlPreview: string;
+  readonly statementType: string;
+  readonly statementIndex: number;
+  readonly totalStatements: number;
+  readonly selectionUsed: boolean;
+  readonly status: 'streaming' | 'success' | 'cancelled' | 'failed';
+  readonly statusMessage: string;
+  readonly errorMessage?: string;
+  readonly queryId?: string;
+  readonly executionTimeMs?: number;
+  readonly startedAt: string;
+  readonly completedAt?: string;
+  readonly finalized: boolean;
+  readonly canCancel: boolean;
+  readonly canInteract: boolean;
+  readonly pageIndex: number;
+  readonly pageSize: number;
+  readonly pageCount: number;
+  readonly materializedRows: number;
+  readonly visibleRows: number;
+  readonly pageCountMaterialized: number;
+  readonly pageAvailable: boolean;
+  readonly searchQuery: string;
+  readonly searchMatchCount?: number;
+  readonly sort?: ResultSortState;
+  readonly filters: readonly ResultFilterState[];
+  readonly selectedCell?: ResultCellSelection;
+  readonly columns: readonly ColumnMetadata[];
+  readonly rows: readonly unknown[][];
+}
+
+type WebviewInboundMessage =
+  | { readonly type: 'ready' }
+  | { readonly type: 'requestPage'; readonly pageIndex: number }
+  | { readonly type: 'toggleSort'; readonly columnIndex: number }
+  | { readonly type: 'setFilter'; readonly columnIndex: number; readonly value: string }
+  | { readonly type: 'setSearch'; readonly query: string }
+  | { readonly type: 'selectCell'; readonly rowIndex: number; readonly columnIndex: number }
+  | { readonly type: 'copySelection' }
+  | { readonly type: 'export'; readonly format: 'csv' | 'json' }
+  | { readonly type: 'cancel' }
+  | { readonly type: 'detach' };
+
+interface WebviewTarget {
+  readonly kind: 'main' | 'panel';
+  readonly webview: Webview;
+  readonly panel?: WebviewPanel;
+  readonly sessionId?: string;
+}
+
+function truncatePreview(value: string, maxLength: number): string {
+  const compact = value.replace(/\s+/g, ' ').trim();
+  return compact.length > maxLength ? `${compact.slice(0, maxLength - 3)}...` : compact;
+}
+
+function formatDuration(milliseconds: number | undefined): string {
+  if (milliseconds === undefined) {
+    return 'unknown time';
+  }
+
+  if (milliseconds < 1000) {
+    return `${milliseconds}ms`;
+  }
+
+  return `${(milliseconds / 1000).toFixed(2)}s`;
+}
+
+function getDocumentLabel(editor: TextEditor): string {
+  return path.basename(editor.document.uri.fsPath || editor.document.fileName || editor.document.uri.path || 'Query');
+}
+
+function createEditorKey(editor: TextEditor): string {
+  return `${editor.document.uri.toString()}::${editor.viewColumn ?? 'active'}::${randomUUID()}`;
+}
+
+function buildDefaultExportUri(session: QueryResultSession, format: 'csv' | 'json'): Uri {
+  const baseName = session.getDocumentLabel().replace(/\.[^.]+$/, '') || 'query-results';
+  const suffix = format === 'csv' ? 'csv' : 'json';
+  return Uri.file(path.join(process.cwd(), `${baseName}-${session.id.slice(0, 8)}.${suffix}`));
+}
+
+function createNonce(): string {
+  return randomUUID().replace(/-/g, '');
+}
+
+function isWebviewInboundMessage(value: unknown): value is WebviewInboundMessage {
+  return !!value && typeof value === 'object' && 'type' in value;
+}
+
+class QueryResultSession {
+  private readonly ingestor: DriverResultIngestor;
+  private readonly filters = new Map<number, string>();
+  private readonly startedAt = new Date().toISOString();
+  private activePageIndex = 0;
+  private status: ResultSessionViewModel['status'] = 'streaming';
+  private statusMessage = 'Waiting for rows...';
+  private errorMessage: string | undefined;
+  private executionTimeMs: number | undefined;
+  private queryId: string | undefined;
+  private completedAt: string | undefined;
+  private sort: ResultSortState | undefined;
+  private searchQuery = '';
+  private searchMatchCount: number | undefined;
+  private selectedCell: ResultCellSelection | undefined;
+  private pageAvailable = false;
+  private materializedRows = 0;
+  private pageCountMaterialized = 0;
+  private finalized = false;
+  private detached = false;
+
+  constructor(
+    readonly id: string,
+    private readonly descriptor: ResultSessionDescriptor,
+    private readonly onChange: (session: QueryResultSession) => void,
+    nativeBinding: NativeBinding,
+  ) {
+    this.ingestor = new DriverResultIngestor(nativeBinding);
+  }
+
+  appendPage(page: QueryResultPage): void {
+    this.ingestor.appendPage(page);
+    this.materializedRows += page.rows.length;
+    this.pageCountMaterialized = this.ingestor.getPageCount();
+    this.queryId = page.queryId ?? this.queryId;
+    this.executionTimeMs = page.stats?.executionTimeMs ?? this.executionTimeMs;
+    this.statusMessage =
+      this.materializedRows > 0
+        ? `Streaming ${this.materializedRows} row${this.materializedRows === 1 ? '' : 's'} across ${this.pageCountMaterialized} page${this.pageCountMaterialized === 1 ? '' : 's'}`
+        : 'Streaming results...';
+
+    if (!this.pageAvailable && (this.materializedRows >= this.descriptor.pageSize || page.isLast)) {
+      this.pageAvailable = true;
+    }
+
+    this.onChange(this);
+  }
+
+  complete(result: ResultSessionCompletion = {}): void {
+    this.ingestor.finalize();
+    this.finalized = true;
+    this.status = 'success';
+    this.executionTimeMs = result.executionTimeMs ?? this.executionTimeMs;
+    this.queryId = result.queryId ?? this.queryId;
+    this.completedAt = new Date().toISOString();
+    this.pageAvailable = true;
+    this.statusMessage =
+      this.materializedRows === 0
+        ? `Query complete in ${formatDuration(this.executionTimeMs)}.`
+        : `Query complete. ${this.materializedRows} row${this.materializedRows === 1 ? '' : 's'} in ${formatDuration(this.executionTimeMs)}.`;
+    this.onChange(this);
+  }
+
+  fail(message: string): void {
+    this.status = 'failed';
+    this.errorMessage = message;
+    this.completedAt = new Date().toISOString();
+    this.statusMessage = this.materializedRows > 0 ? 'Query failed after partial results.' : 'Query failed.';
+    if (this.materializedRows > 0) {
+      this.pageAvailable = true;
+    }
+    this.onChange(this);
+  }
+
+  cancel(message: string): void {
+    this.status = 'cancelled';
+    this.errorMessage = message;
+    this.completedAt = new Date().toISOString();
+    this.statusMessage =
+      this.materializedRows > 0 ? 'Query cancelled after partial results.' : 'Query cancelled.';
+    if (this.materializedRows > 0) {
+      this.pageAvailable = true;
+    }
+    this.onChange(this);
+  }
+
+  dispose(): void {
+    // Release references so the native store can be garbage collected when no webviews retain this session.
+  }
+
+  markDetached(value: boolean): void {
+    this.detached = value;
+  }
+
+  isDetached(): boolean {
+    return this.detached;
+  }
+
+  getStore(): NativeResultStore {
+    return this.ingestor.getStore();
+  }
+
+  getDocumentLabel(): string {
+    return getDocumentLabel(this.descriptor.editor);
+  }
+
+  getEditor(): TextEditor {
+    return this.descriptor.editor;
+  }
+
+  canBeDiscarded(): boolean {
+    return !this.detached;
+  }
+
+  cancelQuery(): void {
+    if (this.status === 'streaming') {
+      this.descriptor.cancel();
+    }
+  }
+
+  requestPage(pageIndex: number): void {
+    this.activePageIndex = Math.max(pageIndex, 0);
+    this.onChange(this);
+  }
+
+  toggleSort(columnIndex: number): void {
+    if (!this.finalized) {
+      return;
+    }
+
+    if (this.sort?.columnIndex !== columnIndex) {
+      this.sort = { columnIndex, direction: 'asc' };
+    } else if (this.sort.direction === 'asc') {
+      this.sort = { columnIndex, direction: 'desc' };
+    } else {
+      this.sort = undefined;
+    }
+
+    this.activePageIndex = 0;
+    this.onChange(this);
+  }
+
+  setFilter(columnIndex: number, value: string): void {
+    if (!this.finalized) {
+      return;
+    }
+
+    const trimmed = value.trim();
+    if (trimmed.length === 0) {
+      this.filters.delete(columnIndex);
+    } else {
+      this.filters.set(columnIndex, trimmed);
+    }
+
+    this.activePageIndex = 0;
+    this.onChange(this);
+  }
+
+  setSearchQuery(query: string): void {
+    if (!this.finalized) {
+      return;
+    }
+
+    this.searchQuery = query.trim();
+    this.activePageIndex = 0;
+    this.onChange(this);
+  }
+
+  selectCell(rowIndex: number, columnIndex: number): void {
+    this.selectedCell = { rowIndex, columnIndex };
+    this.onChange(this);
+  }
+
+  getSelectedText(): string | undefined {
+    if (!this.selectedCell) {
+      return undefined;
+    }
+
+    const page = this.getCurrentPage(this.activePageIndex);
+    const row = page.rows[this.selectedCell.rowIndex];
+    const value = row?.[this.selectedCell.columnIndex];
+    if (value === undefined) {
+      return undefined;
+    }
+
+    return value === null ? 'NULL' : String(value);
+  }
+
+  export(format: 'csv' | 'json', filePath: string): number {
+    const options = this.getViewOptions();
+    return format === 'csv'
+      ? this.getStore().exportCsv(filePath, options)
+      : this.getStore().exportJson(filePath, options);
+  }
+
+  toViewModel(): ResultSessionViewModel {
+    const options = this.getViewOptions();
+    const visibleRows = this.finalized ? this.getStore().countRows(options) : this.materializedRows;
+    const clampedPageCount = Math.max(Math.ceil(Math.max(visibleRows, 1) / this.descriptor.pageSize), 1);
+    const pageIndex = Math.min(this.activePageIndex, clampedPageCount - 1);
+
+    if (pageIndex !== this.activePageIndex) {
+      this.activePageIndex = pageIndex;
+      return this.toViewModel();
+    }
+
+    const page = this.getCurrentPage(pageIndex, options);
+    this.searchMatchCount = this.searchQuery.length > 0 ? visibleRows : undefined;
+
+    return {
+      id: this.id,
+      documentLabel: this.getDocumentLabel(),
+      connectionName: this.descriptor.connectionName,
+      sqlPreview: truncatePreview(this.descriptor.sql, 160),
+      statementType: this.descriptor.statementType,
+      statementIndex: this.descriptor.statementIndex,
+      totalStatements: this.descriptor.totalStatements,
+      selectionUsed: this.descriptor.selectionUsed,
+      status: this.status,
+      statusMessage: this.statusMessage,
+      errorMessage: this.errorMessage,
+      queryId: this.queryId,
+      executionTimeMs: this.executionTimeMs,
+      startedAt: this.startedAt,
+      completedAt: this.completedAt,
+      finalized: this.finalized,
+      canCancel: this.status === 'streaming',
+      canInteract: this.finalized,
+      pageIndex,
+      pageSize: this.descriptor.pageSize,
+      pageCount: clampedPageCount,
+      materializedRows: this.materializedRows,
+      visibleRows,
+      pageCountMaterialized: this.pageCountMaterialized,
+      pageAvailable: this.pageAvailable,
+      searchQuery: this.searchQuery,
+      searchMatchCount: this.searchMatchCount,
+      sort: this.sort,
+      filters: [...this.filters.entries()].map(([columnIndex, value]) => ({ columnIndex, value })),
+      selectedCell: this.selectedCell,
+      columns: page.columns,
+      rows: page.rows,
+    };
+  }
+
+  private getViewOptions(): NativeViewOptions | undefined {
+    if (!this.finalized) {
+      return undefined;
+    }
+
+    const sort = this.sort
+      ? [
+          {
+            column: this.sort.columnIndex,
+            direction: this.sort.direction,
+            nulls: this.sort.direction === 'asc' ? 'last' : 'first',
+          } satisfies NativeSortCriterion,
+        ]
+      : [];
+
+    const filters = [...this.filters.entries()].map(
+      ([columnIndex, value]) =>
+        ({
+          column: columnIndex,
+          operator: 'contains',
+          value,
+          caseSensitive: false,
+        }) satisfies NativeFilterCriterion,
+    );
+
+    const search =
+      this.searchQuery.length > 0
+        ? {
+            query: this.searchQuery,
+            caseSensitive: false,
+          }
+        : undefined;
+
+    if (sort.length === 0 && filters.length === 0 && !search) {
+      return undefined;
+    }
+
+    return {
+      sort,
+      filters,
+      search,
+    };
+  }
+
+  private getCurrentPage(pageIndex: number, options = this.getViewOptions()) {
+    if (!this.pageAvailable) {
+      return {
+        columns: [] as readonly ColumnMetadata[],
+        rows: [] as readonly unknown[][],
+      };
+    }
+
+    const offset = pageIndex * this.descriptor.pageSize;
+    const page = this.getStore().getPage(offset, this.descriptor.pageSize, options);
+
+    return {
+      columns: page.columns,
+      rows: page.rows,
+    };
+  }
+}
+
+export class ResultViewManager implements WebviewViewProvider {
+  private readonly disposables: Disposable[] = [];
+  private readonly editorKeys = new WeakMap<TextEditor, string>();
+  private readonly editorSessions = new Map<string, string>();
+  private readonly sessions = new Map<string, QueryResultSession>();
+  private readonly detachedPanels = new Map<string, WebviewPanel>();
+  private mainView: WebviewView | undefined;
+
+  constructor(
+    private readonly context: ExtensionContext,
+    private readonly nativeBinding: NativeBinding,
+    private readonly getConfiguration: () => DBeagleConfiguration,
+  ) {
+    this.disposables.push(
+      window.onDidChangeActiveTextEditor(() => {
+        this.publishMainView();
+      }),
+    );
+  }
+
+  dispose(): void {
+    for (const disposable of this.disposables) {
+      disposable.dispose();
+    }
+
+    for (const session of this.sessions.values()) {
+      session.dispose();
+    }
+
+    for (const panel of this.detachedPanels.values()) {
+      panel.dispose();
+    }
+  }
+
+  resolveWebviewView(webviewView: WebviewView): void {
+    this.mainView = webviewView;
+    this.configureWebview(webviewView.webview);
+    webviewView.webview.html = this.getWebviewHtml(webviewView.webview, true);
+
+    const messageDisposable = webviewView.webview.onDidReceiveMessage((message: unknown) => {
+      void this.handleMessage({ kind: 'main', webview: webviewView.webview }, message);
+    });
+    const disposeDisposable = webviewView.onDidDispose(() => {
+      messageDisposable.dispose();
+      if (this.mainView === webviewView) {
+        this.mainView = undefined;
+      }
+    });
+
+    this.disposables.push(messageDisposable, disposeDisposable);
+    this.publishMainView();
+  }
+
+  createSession(descriptor: ResultSessionDescriptor): ResultSessionHandle {
+    const editorKey = this.getOrCreateEditorKey(descriptor.editor);
+    const existingSessionId = this.editorSessions.get(editorKey);
+    if (existingSessionId) {
+      const existingSession = this.sessions.get(existingSessionId);
+      if (existingSession?.canBeDiscarded()) {
+        existingSession.dispose();
+        this.sessions.delete(existingSessionId);
+      }
+    }
+
+    const session = new QueryResultSession(randomUUID(), descriptor, () => {
+      this.publishSession(session.id);
+    }, this.nativeBinding);
+
+    this.sessions.set(session.id, session);
+    this.editorSessions.set(editorKey, session.id);
+    void commands.executeCommand('dbeagle.results.focus').then(undefined, () => undefined);
+    this.publishMainView();
+
+    return {
+      appendPage: (page) => {
+        session.appendPage(page);
+      },
+      complete: (result) => {
+        session.complete(result);
+      },
+      fail: (message) => {
+        session.fail(message);
+      },
+      cancel: (message) => {
+        session.cancel(message);
+      },
+    };
+  }
+
+  async detachActiveSession(configuration: DBeagleConfiguration): Promise<void> {
+    const session = this.getActiveSession();
+    if (!session) {
+      await window.showInformationMessage('Run a query first to detach a DBeagle result view.');
+      return;
+    }
+
+    this.openDetachedPanel(session, configuration);
+  }
+
+  private getActiveSession(): QueryResultSession | undefined {
+    const editor = window.activeTextEditor;
+    if (!editor) {
+      return undefined;
+    }
+
+    const editorKey = this.editorKeys.get(editor);
+    if (!editorKey) {
+      return undefined;
+    }
+
+    const sessionId = this.editorSessions.get(editorKey);
+    return sessionId ? this.sessions.get(sessionId) : undefined;
+  }
+
+  private getOrCreateEditorKey(editor: TextEditor): string {
+    const existing = this.editorKeys.get(editor);
+    if (existing) {
+      return existing;
+    }
+
+    const key = createEditorKey(editor);
+    this.editorKeys.set(editor, key);
+    return key;
+  }
+
+  private configureWebview(webview: Webview): void {
+    webview.options = {
+      enableScripts: true,
+      localResourceRoots: [Uri.joinPath(this.context.extensionUri, 'dist', 'webview')],
+    };
+  }
+
+  private getWebviewHtml(webview: Webview, mainView: boolean): string {
+    const nonce = createNonce();
+    const scriptUri = webview.asWebviewUri(Uri.joinPath(this.context.extensionUri, 'dist', 'webview', 'results.js'));
+
+    return `<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src ${webview.cspSource} data:; style-src ${webview.cspSource} 'unsafe-inline'; script-src 'nonce-${nonce}';" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>DBeagle Results</title>
+  </head>
+  <body data-main-view="${mainView ? 'true' : 'false'}">
+    <div id="app"></div>
+    <script nonce="${nonce}" src="${scriptUri}"></script>
+  </body>
+</html>`;
+  }
+
+  private async handleMessage(target: WebviewTarget, rawMessage: unknown): Promise<void> {
+    if (!isWebviewInboundMessage(rawMessage)) {
+      return;
+    }
+
+    const session = target.kind === 'panel' && target.sessionId
+      ? this.sessions.get(target.sessionId)
+      : this.getActiveSession();
+
+    if (rawMessage.type === 'ready') {
+      this.publishTarget(target);
+      return;
+    }
+
+    if (!session) {
+      return;
+    }
+
+    switch (rawMessage.type) {
+      case 'requestPage':
+        session.requestPage(rawMessage.pageIndex);
+        break;
+      case 'toggleSort':
+        session.toggleSort(rawMessage.columnIndex);
+        break;
+      case 'setFilter':
+        session.setFilter(rawMessage.columnIndex, rawMessage.value);
+        break;
+      case 'setSearch':
+        session.setSearchQuery(rawMessage.query);
+        break;
+      case 'selectCell':
+        session.selectCell(rawMessage.rowIndex, rawMessage.columnIndex);
+        break;
+      case 'copySelection': {
+        const text = session.getSelectedText();
+        if (text) {
+          await env.clipboard.writeText(text);
+          await window.showInformationMessage('Copied the selected result cell.');
+        }
+        break;
+      }
+      case 'export':
+        await this.exportSession(session, rawMessage.format);
+        break;
+      case 'cancel':
+        session.cancelQuery();
+        break;
+      case 'detach':
+        await this.detachActiveSession(this.getConfiguration());
+        break;
+      default:
+        break;
+    }
+  }
+
+  private async exportSession(session: QueryResultSession, format: 'csv' | 'json'): Promise<void> {
+    if (!session.toViewModel().canInteract) {
+      await window.showInformationMessage('Wait for the query to finish before exporting results.');
+      return;
+    }
+
+    const target = await window.showSaveDialog({
+      defaultUri: buildDefaultExportUri(session, format),
+      filters:
+        format === 'csv'
+          ? { CSV: ['csv'] }
+          : { JSON: ['json'] },
+      saveLabel: format === 'csv' ? 'Export CSV' : 'Export JSON',
+    });
+    if (!target) {
+      return;
+    }
+
+    const rowsExported = session.export(format, target.fsPath);
+    await window.showInformationMessage(`Exported ${rowsExported} row${rowsExported === 1 ? '' : 's'} to ${target.fsPath}.`);
+  }
+
+  private publishSession(sessionId: string): void {
+    const panel = this.detachedPanels.get(sessionId);
+    if (panel) {
+      this.publishTarget({
+        kind: 'panel',
+        webview: panel.webview,
+        panel,
+        sessionId,
+      });
+    }
+
+    const activeSession = this.getActiveSession();
+    if (activeSession?.id === sessionId) {
+      this.publishMainView();
+    }
+  }
+
+  private publishMainView(): void {
+    if (!this.mainView) {
+      return;
+    }
+
+    this.publishTarget({ kind: 'main', webview: this.mainView.webview });
+  }
+
+  private publishTarget(target: WebviewTarget): void {
+    const session = target.kind === 'panel' && target.sessionId
+      ? this.sessions.get(target.sessionId)
+      : this.getActiveSession();
+
+    void target.webview.postMessage({
+      type: 'state',
+      session: session?.toViewModel(),
+      mainView: target.kind === 'main',
+    });
+  }
+
+  private openDetachedPanel(session: QueryResultSession, configuration: DBeagleConfiguration): void {
+    const existingPanel = this.detachedPanels.get(session.id);
+    if (existingPanel) {
+      existingPanel.reveal(configuration.resultGridDetachPosition === 'beside' ? ViewColumn.Beside : undefined);
+      return;
+    }
+
+    const panel = window.createWebviewPanel(
+      'dbeagle.results.panel',
+      `DBeagle Results: ${session.getDocumentLabel()}`,
+      configuration.resultGridDetachPosition === 'beside' ? ViewColumn.Beside : ViewColumn.Active,
+      {
+        enableScripts: true,
+        retainContextWhenHidden: true,
+        localResourceRoots: [Uri.joinPath(this.context.extensionUri, 'dist', 'webview')],
+      },
+    );
+
+    session.markDetached(true);
+    panel.webview.html = this.getWebviewHtml(panel.webview, false);
+
+    const disposeDisposable = panel.onDidDispose(() => {
+      this.detachedPanels.delete(session.id);
+      session.markDetached(false);
+      if (session.canBeDiscarded()) {
+        const activeSession = this.getActiveSession();
+        if (activeSession?.id !== session.id) {
+          session.dispose();
+          this.sessions.delete(session.id);
+        }
+      }
+      messageDisposable.dispose();
+    });
+    const messageDisposable = panel.webview.onDidReceiveMessage((message: unknown) => {
+      void this.handleMessage({ kind: 'panel', webview: panel.webview, panel, sessionId: session.id }, message);
+    });
+
+    this.detachedPanels.set(session.id, panel);
+    this.publishTarget({ kind: 'panel', webview: panel.webview, panel, sessionId: session.id });
+    this.disposables.push(disposeDisposable, messageDisposable);
+  }
+}
