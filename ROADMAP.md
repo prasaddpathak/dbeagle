@@ -55,15 +55,15 @@ All tasks are intentionally reset to unchecked so this document can serve as a c
 
 ### 1.6 Trino Driver Implementation
 
-- [ ] Implement the Trino driver using `trino-client`
-- [ ] Support HTTP and HTTPS connections
-- [ ] Support basic auth, no auth, and custom headers
-- [ ] Stream query results with async iteration
-- [ ] Support query cancellation
-- [ ] Add schema introspection through `information_schema`
-- [ ] Add connection health checks
-- [ ] Reuse connections with HTTP keep-alive
-- [ ] Support configurable query timeouts
+- [x] Implement the Trino driver using `trino-client`
+- [x] Support HTTP and HTTPS connections
+- [x] Support basic auth, no auth, and custom headers
+- [x] Stream query results with async iteration
+- [x] Support query cancellation
+- [x] Add schema introspection through `information_schema`
+- [x] Add connection health checks
+- [x] Reuse connections with HTTP keep-alive
+- [x] Support configurable query timeouts
 
 ### 1.7 Connection Manager
 

@@ -307,6 +307,7 @@
     "vitest": "^3.2.4"
   },
   "dependencies": {
-    "@msgpack/msgpack": "^3.1.2"
+    "@msgpack/msgpack": "^3.1.2",
+    "trino-client": "^0.2.9"
   }
 }

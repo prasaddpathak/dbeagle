@@ -3,6 +3,7 @@ import type { DriverRegistry } from '../drivers/registry';
 import type {
   BoundedQueryRequest,
   ConnectionConfig,
+  DatabaseConnection,
   DatabaseDriver,
   DriverId,
   StreamQueryRequest,
@@ -11,7 +12,30 @@ import { getDriverDisplayName } from '../drivers/interfaces';
 import { ConnectionManager } from './connectionManager';
 import type { StoredConnectionConfig } from '../types/connections';
 
+function normalizeRecord(value: Record<string, string> | undefined): Record<string, string> | undefined {
+  if (!value) {
+    return undefined;
+  }
+
+  return Object.keys(value)
+    .sort()
+    .reduce<Record<string, string>>((normalized, key) => {
+      normalized[key] = value[key];
+      return normalized;
+    }, {});
+}
+
+function getConnectionSignature(connection: ConnectionConfig): string {
+  return JSON.stringify({
+    ...connection,
+    headers: normalizeRecord(connection.headers),
+    properties: normalizeRecord(connection.properties),
+  });
+}
+
 export class DriverManager {
+  private readonly runtimeConnections = new Map<string, DatabaseConnection>();
+
   constructor(
     private readonly connectionManager: ConnectionManager,
     private readonly registry: DriverRegistry,
@@ -34,6 +58,45 @@ export class DriverManager {
       ...connection,
       password: await this.connectionManager.getPassword(connection.id),
     };
+  }
+
+  async connect(connection: StoredConnectionConfig): Promise<DatabaseConnection> {
+    const driver = this.getDriver(connection);
+    if (!driver) {
+      throw new Error(`No driver is registered for ${this.getDriverDisplayName(connection.driver)}.`);
+    }
+
+    const resolvedConfig = await this.resolveConnectionConfig(connection);
+    const existingRuntimeConnection = this.runtimeConnections.get(connection.id);
+    if (existingRuntimeConnection && getConnectionSignature(existingRuntimeConnection.config) === getConnectionSignature(resolvedConfig)) {
+      return existingRuntimeConnection;
+    }
+
+    if (existingRuntimeConnection) {
+      await driver.disconnect(existingRuntimeConnection);
+    }
+
+    const runtimeConnection = await driver.connect(resolvedConfig);
+    this.runtimeConnections.set(connection.id, runtimeConnection);
+    return runtimeConnection;
+  }
+
+  async ensureConnected(connection: StoredConnectionConfig): Promise<DatabaseConnection> {
+    return this.connect(connection);
+  }
+
+  async disconnect(connection: Pick<StoredConnectionConfig, 'id' | 'driver'>): Promise<void> {
+    const runtimeConnection = this.runtimeConnections.get(connection.id);
+    if (!runtimeConnection) {
+      return;
+    }
+
+    const driver = this.getDriver(connection);
+    if (driver) {
+      await driver.disconnect(runtimeConnection);
+    }
+
+    this.runtimeConnections.delete(connection.id);
   }
 
   createBoundedQueryRequest(

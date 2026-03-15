@@ -4,6 +4,7 @@ import { getConfiguration } from './config';
 import { registerCommands } from './commands';
 import { VIEW_IDS } from './constants';
 import { DriverRegistry } from './drivers/registry';
+import { TrinoDriver } from './drivers/trinoDriver';
 import { ConnectionManager } from './managers/connectionManager';
 import { DriverManager } from './managers/driverManager';
 import { ConnectionTreeProvider } from './providers/connectionTreeProvider';
@@ -14,10 +15,10 @@ import { ConnectionStatusBar } from './status/connectionStatusBar';
 export async function activate(context: ExtensionContext): Promise<void> {
   const configuration = getConfiguration();
   // Load and cache the shared native binding up front so later phases can reuse it.
-  initializeNativeBinding(configuration.nativeThreads);
+  const nativeBinding = initializeNativeBinding(configuration.nativeThreads);
   initializeSqlParser();
   const connectionManager = new ConnectionManager(context);
-  const driverRegistry = new DriverRegistry();
+  const driverRegistry = new DriverRegistry([new TrinoDriver()]);
   const driverManager = new DriverManager(connectionManager, driverRegistry);
   const connectionTreeProvider = new ConnectionTreeProvider(connectionManager);
   const connectionStatusBar = new ConnectionStatusBar(connectionManager);
@@ -31,7 +32,7 @@ export async function activate(context: ExtensionContext): Promise<void> {
 
   context.subscriptions.push(
     window.registerTreeDataProvider(VIEW_IDS.connections, connectionTreeProvider),
-    ...registerCommands(connectionManager, driverManager, connectionTreeProvider),
+    ...registerCommands(connectionManager, driverManager, connectionTreeProvider, nativeBinding),
   );
 
   if (configuration.blockMutations) {
