@@ -300,8 +300,8 @@ export class ConnectionFormManager implements Disposable {
   async openCreate(options: { readonly preferSaveAndConnect?: boolean } = {}): Promise<ConnectionFormOutcome | undefined> {
     return this.openSession({
       mode: 'create',
-      title: 'New Trino Connection',
-      description: 'Configure a read-only Trino connection for DBeagle.',
+      title: 'New Connection',
+      description: 'Configure connection settings.',
       passwordMode: 'clear',
       passwordOptions: buildPasswordOptions('create', false),
       preferredAction: options.preferSaveAndConnect ? 'saveAndConnect' : 'save',
@@ -316,8 +316,8 @@ export class ConnectionFormManager implements Disposable {
 
     return this.openSession({
       mode: 'edit',
-      title: `Edit ${connection.name}`,
-      description: 'Update the saved connection details and keep the password handling explicit.',
+      title: 'Edit Connection',
+      description: 'Update the saved connection settings.',
       sourceConnection: connection,
       passwordMode: hasSavedPassword ? 'preserve' : 'clear',
       passwordOptions: buildPasswordOptions('edit', hasSavedPassword),
@@ -333,8 +333,8 @@ export class ConnectionFormManager implements Disposable {
 
     return this.openSession({
       mode: 'duplicate',
-      title: `Duplicate ${connection.name}`,
-      description: 'Create a new saved connection using this one as a starting point.',
+      title: 'Duplicate Connection',
+      description: 'Create a new connection from these settings.',
       sourceConnection: connection,
       passwordMode: hasSavedPassword ? 'preserve' : 'clear',
       passwordOptions: buildPasswordOptions('duplicate', hasSavedPassword),
@@ -548,7 +548,7 @@ export class ConnectionFormManager implements Disposable {
       } catch (error) {
         const errorMessage = error instanceof Error ? error.message : 'The connection failed after saving.';
         this.connectionTreeProvider.refresh();
-        await window.showWarningMessage(
+        void window.showWarningMessage(
           `Saved ${connection.name}, but automatic connect failed. ${errorMessage}`,
         );
         return {
@@ -560,7 +560,7 @@ export class ConnectionFormManager implements Disposable {
     }
 
     this.connectionTreeProvider.refresh();
-    await window.showInformationMessage(
+    void window.showInformationMessage(
       connected
         ? `Tested, saved, and connected ${connection.name}.`
         : session.options.mode === 'edit'
@@ -586,6 +586,9 @@ export class ConnectionFormManager implements Disposable {
     const host = form.host.trim();
     if (host.length === 0) {
       throw new Error('A host is required.');
+    }
+    if (/^https?:\/\//iu.test(host)) {
+      throw new Error('Enter a host name without http:// or https://.');
     }
 
     const passwordMode = form.passwordMode;

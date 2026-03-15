@@ -33,13 +33,26 @@ interface AppState {
   readonly busyAction?: ConnectionFormAction;
   readonly banner?: BannerState;
   readonly labels: ConnectionFormInitializeMessage['actionLabels'];
+  readonly showValidation: boolean;
 }
 
 const vscode = window.acquireVsCodeApi?.();
 
+const fieldErrorKeys = [
+  'name',
+  'host',
+  'port',
+  'password',
+  'timeoutSeconds',
+  'headers',
+  'properties',
+] as const;
+
+type FieldErrorKey = (typeof fieldErrorKeys)[number];
+
 const defaultState: AppState = {
   initialized: false,
-  title: 'DBeagle Connection',
+  title: 'Connection',
   description: 'Loading connection form...',
   driverLabel: 'Trino',
   driverLocked: true,
@@ -66,6 +79,7 @@ const defaultState: AppState = {
     save: 'Save Connection',
     saveAndConnect: 'Save and Connect',
   },
+  showValidation: false,
 };
 
 let state = defaultState;
@@ -84,6 +98,10 @@ function getRoot(): HTMLElement | null {
 
 function isNonNegativeInteger(value: string): boolean {
   return /^\d+$/u.test(value.trim());
+}
+
+function hasHostScheme(value: string): boolean {
+  return /^https?:\/\//iu.test(value.trim());
 }
 
 function validateRecordBlock(value: string, label: string): string | undefined {
@@ -108,6 +126,8 @@ function validateForm(form: ConnectionFormValues): Partial<Record<keyof Connecti
 
   if (form.host.trim().length === 0) {
     errors.host = 'A host is required.';
+  } else if (hasHostScheme(form.host)) {
+    errors.host = 'Enter a host name without http:// or https://.';
   }
 
   if (!isNonNegativeInteger(form.port)) {
@@ -120,7 +140,7 @@ function validateForm(form: ConnectionFormValues): Partial<Record<keyof Connecti
   }
 
   if (form.passwordMode === 'set' && form.password.trim().length === 0) {
-    errors.password = 'Enter a password or switch to a different password mode.';
+    errors.password = 'Enter a password or choose a different password option.';
   }
 
   if (form.timeoutSeconds.trim().length > 0 && !isNonNegativeInteger(form.timeoutSeconds)) {
@@ -144,46 +164,67 @@ function postMessage(message: ConnectionFormInboundMessage): void {
   vscode?.postMessage(message);
 }
 
+function currentErrors(): Partial<Record<keyof ConnectionFormValues, string>> {
+  return validateForm(state.form);
+}
+
 function setState(nextState: AppState): void {
   state = nextState;
   render();
 }
 
+function setFieldError(key: FieldErrorKey, message: string | undefined): void {
+  const errorElement = document.getElementById(`error-${key}`);
+  if (!errorElement) {
+    return;
+  }
+
+  const nextMessage = state.showValidation ? message : undefined;
+  errorElement.textContent = nextMessage ?? '';
+  errorElement.hidden = !nextMessage;
+}
+
+function updateActionButtons(errors: Partial<Record<keyof ConnectionFormValues, string>>): void {
+  const hasErrors = Object.keys(errors).length > 0;
+  const busy = Boolean(state.busyAction);
+
+  const testButton = document.getElementById('testButton') as HTMLButtonElement | null;
+  const saveButton = document.getElementById('saveButton') as HTMLButtonElement | null;
+  const saveAndConnectButton = document.getElementById('saveAndConnectButton') as HTMLButtonElement | null;
+
+  if (testButton) {
+    testButton.disabled = busy;
+  }
+
+  if (saveButton) {
+    saveButton.disabled = busy || hasErrors;
+  }
+
+  if (saveAndConnectButton) {
+    saveAndConnectButton.disabled = busy || hasErrors;
+  }
+}
+
+function refreshFormUi(): void {
+  const errors = currentErrors();
+
+  for (const key of fieldErrorKeys) {
+    setFieldError(key, errors[key]);
+  }
+
+  updateActionButtons(errors);
+}
+
 function updateFormValue<K extends keyof ConnectionFormValues>(key: K, value: ConnectionFormValues[K]): void {
-  setState({
+  state = {
     ...state,
     form: {
       ...state.form,
       [key]: value,
     },
-  });
-}
+  };
 
-function actionButtonClass(action: 'save' | 'saveAndConnect'): string {
-  const classes = ['button'];
-  if (state.preferredAction === action) {
-    classes.push('button-primary');
-  } else {
-    classes.push('button-secondary');
-  }
-
-  return classes.join(' ');
-}
-
-function isBusy(action: ConnectionFormAction): boolean {
-  return state.busyAction === action;
-}
-
-function passwordOptionMarkup(option: ConnectionFormPasswordOption): string {
-  const checked = state.form.passwordMode === option.value ? 'checked' : '';
-
-  return `
-    <label class="option-tile">
-      <input type="radio" name="passwordMode" value="${escapeHtml(option.value)}" ${checked} />
-      <span class="option-title">${escapeHtml(option.label)}</span>
-      <span class="option-copy">${escapeHtml(option.description)}</span>
-    </label>
-  `;
+  refreshFormUi();
 }
 
 function renderBanner(): string {
@@ -191,11 +232,25 @@ function renderBanner(): string {
     return '';
   }
 
-  return `<div class="banner banner-${state.banner.status}">${escapeHtml(state.banner.message)}</div>`;
+  return `<div class="banner banner-${state.banner.status}" role="status">${escapeHtml(state.banner.message)}</div>`;
 }
 
-function renderFieldError(error: string | undefined): string {
-  return error ? `<div class="field-error">${escapeHtml(error)}</div>` : '';
+function renderFieldError(key: FieldErrorKey): string {
+  return `<div id="error-${key}" class="field-error" hidden></div>`;
+}
+
+function renderPasswordOption(option: ConnectionFormPasswordOption): string {
+  const checked = state.form.passwordMode === option.value ? 'checked' : '';
+
+  return `
+    <label class="radio-option">
+      <input type="radio" name="passwordMode" value="${escapeHtml(option.value)}" ${checked} />
+      <span class="radio-copy">
+        <span class="radio-label">${escapeHtml(option.label)}</span>
+        <span class="radio-description">${escapeHtml(option.description)}</span>
+      </span>
+    </label>
+  `;
 }
 
 function render(): void {
@@ -204,29 +259,12 @@ function render(): void {
     return;
   }
 
-  const errors = validateForm(state.form);
-  const saveDisabled = Object.keys(errors).length > 0 || Boolean(state.busyAction);
   const showPasswordField = state.form.passwordMode === 'set';
 
   root.innerHTML = `
     <style>
       :root {
         color-scheme: light dark;
-        --panel-border: color-mix(in srgb, var(--vscode-editorWidget-border, #3a3a3a) 65%, transparent);
-        --panel-fill: color-mix(in srgb, var(--vscode-editor-background, #111827) 92%, #0b1824 8%);
-        --panel-fill-soft: color-mix(in srgb, var(--vscode-editor-background, #111827) 86%, #143349 14%);
-        --accent: #0f9d8f;
-        --accent-strong: #0b7f74;
-        --accent-soft: color-mix(in srgb, var(--accent) 22%, transparent);
-        --danger-soft: color-mix(in srgb, var(--vscode-errorForeground, #e5534b) 18%, transparent);
-        --success-soft: color-mix(in srgb, #2f9e44 18%, transparent);
-        --text-strong: var(--vscode-foreground, #e5e7eb);
-        --text-muted: var(--vscode-descriptionForeground, #9ca3af);
-        --input-fill: color-mix(in srgb, var(--vscode-input-background, #1f2937) 90%, #081018 10%);
-        --shadow: 0 24px 70px rgba(0, 0, 0, 0.22);
-        --radius-xl: 22px;
-        --radius-lg: 16px;
-        --radius-md: 12px;
       }
 
       * {
@@ -235,457 +273,386 @@ function render(): void {
 
       body {
         margin: 0;
-        min-height: 100vh;
-        background:
-          radial-gradient(circle at top left, color-mix(in srgb, var(--accent) 15%, transparent) 0, transparent 38%),
-          linear-gradient(180deg, color-mix(in srgb, var(--vscode-editor-background, #111827) 95%, #04121b 5%) 0%, var(--vscode-editor-background, #111827) 100%);
-        color: var(--text-strong);
-        font: 13px/1.45 var(--vscode-font-family, "SF Pro Text", "Segoe UI", sans-serif);
+        background: var(--vscode-editor-background);
+        color: var(--vscode-foreground);
+        font: 13px/1.5 var(--vscode-font-family, sans-serif);
+      }
+
+      button,
+      input,
+      select,
+      textarea {
+        font: inherit;
       }
 
       .page {
-        max-width: 1120px;
+        max-width: 840px;
         margin: 0 auto;
-        padding: 28px;
-      }
-
-      .shell {
-        display: grid;
-        grid-template-columns: minmax(0, 1.45fr) minmax(280px, 0.8fr);
-        gap: 20px;
-      }
-
-      .panel,
-      .sidebar {
-        background: linear-gradient(180deg, var(--panel-fill) 0%, var(--panel-fill-soft) 100%);
-        border: 1px solid var(--panel-border);
-        border-radius: var(--radius-xl);
-        box-shadow: var(--shadow);
-        overflow: hidden;
-      }
-
-      .panel {
         padding: 24px;
       }
 
-      .sidebar {
-        padding: 22px;
-        position: sticky;
-        top: 24px;
-        height: fit-content;
+      .panel {
+        border: 1px solid var(--vscode-panel-border, var(--vscode-editorWidget-border));
+        border-radius: 6px;
+        background: var(--vscode-editor-background);
+        padding: 24px;
       }
 
-      .eyebrow {
-        display: inline-flex;
-        align-items: center;
-        gap: 8px;
-        padding: 6px 12px;
-        border-radius: 999px;
-        background: var(--accent-soft);
-        color: var(--accent);
-        font-size: 11px;
-        font-weight: 700;
-        letter-spacing: 0.08em;
-        text-transform: uppercase;
+      .header {
+        margin-bottom: 20px;
       }
 
-      h1 {
-        margin: 14px 0 10px;
-        font-size: 28px;
-        line-height: 1.1;
+      .header h1 {
+        margin: 0;
+        font-size: 24px;
+        font-weight: 600;
+        line-height: 1.25;
       }
 
-      .lead,
-      .sidebar-copy,
-      .hint,
-      .option-copy,
-      .field-hint {
-        color: var(--text-muted);
+      .description {
+        margin: 6px 0 0;
+        color: var(--vscode-descriptionForeground);
       }
 
       .banner {
-        margin: 18px 0 0;
-        padding: 12px 14px;
-        border-radius: var(--radius-md);
-        border: 1px solid transparent;
+        margin-bottom: 20px;
+        padding: 10px 12px;
+        border-radius: 4px;
+        border: 1px solid var(--vscode-inputValidation-infoBorder, var(--vscode-editorWidget-border));
+        background: var(--vscode-inputValidation-infoBackground, transparent);
       }
 
       .banner-running {
-        background: var(--accent-soft);
-        border-color: color-mix(in srgb, var(--accent) 45%, transparent);
+        border-color: var(--vscode-inputValidation-infoBorder, var(--vscode-editorWidget-border));
+        background: var(--vscode-inputValidation-infoBackground, transparent);
       }
 
       .banner-success {
-        background: var(--success-soft);
-        border-color: color-mix(in srgb, #2f9e44 45%, transparent);
+        border-color: var(--vscode-inputValidation-infoBorder, var(--vscode-editorWidget-border));
+        background: var(--vscode-inputValidation-infoBackground, transparent);
       }
 
       .banner-error {
-        background: var(--danger-soft);
-        border-color: color-mix(in srgb, var(--vscode-errorForeground, #e5534b) 45%, transparent);
+        border-color: var(--vscode-inputValidation-errorBorder, var(--vscode-errorForeground));
+        background: var(--vscode-inputValidation-errorBackground, transparent);
+      }
+
+      .section {
+        margin-top: 20px;
+        padding-top: 20px;
+        border-top: 1px solid var(--vscode-panel-border, var(--vscode-editorWidget-border));
+      }
+
+      .section:first-of-type {
+        margin-top: 0;
+        padding-top: 0;
+        border-top: none;
+      }
+
+      .section h2 {
+        margin: 0 0 14px;
+        font-size: 13px;
+        font-weight: 600;
       }
 
       .form-grid {
-        margin-top: 24px;
         display: grid;
         grid-template-columns: repeat(2, minmax(0, 1fr));
         gap: 16px;
       }
 
-      .field,
-      .field-span-2 {
-        display: flex;
-        flex-direction: column;
-        gap: 8px;
+      .field {
+        min-width: 0;
       }
 
-      .field-span-2 {
+      .field.span-2 {
         grid-column: 1 / -1;
       }
 
-      .label-row {
-        display: flex;
-        justify-content: space-between;
-        gap: 12px;
-        align-items: baseline;
-      }
-
-      label {
+      .field > label:not(.checkbox-row) {
+        display: block;
+        margin-bottom: 6px;
+        font-size: 12px;
         font-weight: 600;
       }
 
-      input,
-      textarea,
-      select {
+      .field input:not([type="checkbox"]),
+      .field select,
+      .field textarea {
         width: 100%;
-        border: 1px solid color-mix(in srgb, var(--panel-border) 80%, transparent);
-        border-radius: var(--radius-md);
-        background: var(--input-fill);
-        color: var(--text-strong);
-        padding: 11px 12px;
-        font: inherit;
-        outline: none;
-        transition: border-color 0.15s ease, box-shadow 0.15s ease, transform 0.15s ease;
+        padding: 6px 8px;
+        color: var(--vscode-input-foreground);
+        background: var(--vscode-input-background);
+        border: 1px solid var(--vscode-input-border, var(--vscode-editorWidget-border));
+        border-radius: 2px;
       }
 
-      textarea {
-        min-height: 122px;
+      .field textarea {
+        min-height: 100px;
         resize: vertical;
       }
 
-      input:focus,
-      textarea:focus,
-      select:focus {
-        border-color: color-mix(in srgb, var(--accent) 75%, white 8%);
-        box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 18%, transparent);
-      }
-
-      .checkbox {
-        display: inline-flex;
-        align-items: center;
-        gap: 10px;
-        padding: 12px 14px;
-        border-radius: var(--radius-md);
-        border: 1px solid var(--panel-border);
-        background: color-mix(in srgb, var(--panel-fill) 70%, transparent);
-        font-weight: 600;
-      }
-
-      .checkbox input {
-        width: auto;
-        margin: 0;
+      .field input:not([type="checkbox"]):focus,
+      .field select:focus,
+      .field textarea:focus {
+        outline: 1px solid var(--vscode-focusBorder);
+        outline-offset: 0;
       }
 
       .field-error {
-        color: var(--vscode-errorForeground, #e5534b);
+        margin-top: 6px;
         font-size: 12px;
+        color: var(--vscode-errorForeground);
       }
 
-      .password-grid {
-        display: grid;
-        grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
-        gap: 12px;
+      .field-help {
+        margin-top: 6px;
+        font-size: 12px;
+        color: var(--vscode-descriptionForeground);
       }
 
-      .option-tile {
-        display: grid;
-        gap: 6px;
-        padding: 14px;
-        border: 1px solid var(--panel-border);
-        border-radius: var(--radius-md);
-        background: color-mix(in srgb, var(--panel-fill) 78%, transparent);
+      .checkbox-row {
+        display: inline-flex;
+        align-items: center;
+        gap: 10px;
+        min-height: 32px;
         cursor: pointer;
       }
 
-      .option-tile:has(input:checked) {
-        border-color: color-mix(in srgb, var(--accent) 68%, transparent);
-        box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 45%, transparent);
-        background: color-mix(in srgb, var(--accent) 10%, var(--panel-fill) 90%);
-      }
-
-      .option-tile input {
+      .checkbox-row input {
         width: auto;
         margin: 0;
+        padding: 0;
+        flex: 0 0 auto;
       }
 
-      .option-title {
-        font-weight: 700;
+      .checkbox-row span {
+        line-height: 1.4;
       }
 
-      .advanced-toggle {
-        margin-top: 8px;
+      .radio-list {
+        display: grid;
+        gap: 8px;
+      }
+
+      .radio-option {
+        display: grid;
+        grid-template-columns: auto 1fr;
+        gap: 10px;
+        align-items: flex-start;
+        padding: 4px 0;
+      }
+
+      .radio-option input {
+        margin: 2px 0 0;
+      }
+
+      .radio-copy {
+        display: grid;
+        gap: 2px;
+      }
+
+      .radio-label {
+        font-weight: 500;
+      }
+
+      .radio-description {
+        color: var(--vscode-descriptionForeground);
+      }
+
+      .link-button {
         padding: 0;
         border: none;
         background: none;
-        color: var(--accent);
-        font: inherit;
-        font-weight: 700;
+        color: var(--vscode-textLink-foreground);
         cursor: pointer;
-        text-align: left;
+      }
+
+      .link-button:hover {
+        color: var(--vscode-textLink-activeForeground);
       }
 
       .actions {
-        margin-top: 26px;
+        margin-top: 24px;
         display: flex;
+        gap: 8px;
         flex-wrap: wrap;
-        gap: 12px;
-        align-items: center;
       }
 
-      .button {
+      .actions button {
+        min-width: 120px;
+        padding: 6px 14px;
+        border-radius: 2px;
         border: 1px solid transparent;
-        border-radius: 999px;
-        padding: 11px 16px;
-        font: inherit;
-        font-weight: 700;
         cursor: pointer;
       }
 
-      .button:disabled {
-        cursor: not-allowed;
-        opacity: 0.6;
+      .actions button:disabled {
+        cursor: default;
       }
 
       .button-primary {
-        background: linear-gradient(135deg, var(--accent) 0%, #34b7ab 100%);
-        color: #03211e;
+        color: var(--vscode-button-foreground);
+        background: var(--vscode-button-background);
+      }
+
+      .button-primary:hover:enabled {
+        background: var(--vscode-button-hoverBackground);
       }
 
       .button-secondary {
-        background: transparent;
-        color: var(--text-strong);
-        border-color: var(--panel-border);
+        color: var(--vscode-button-secondaryForeground, var(--vscode-foreground));
+        background: var(--vscode-button-secondaryBackground, transparent);
+        border-color: var(--vscode-button-border, var(--vscode-editorWidget-border));
       }
 
-      .button-ghost {
-        background: transparent;
-        color: var(--accent);
-        border-color: color-mix(in srgb, var(--accent) 28%, transparent);
+      .button-secondary:hover:enabled {
+        background: var(--vscode-button-secondaryHoverBackground, var(--vscode-list-hoverBackground));
       }
 
-      .sidebar h2 {
-        margin: 0 0 10px;
-        font-size: 18px;
-      }
-
-      .sidebar-list {
-        margin: 18px 0 0;
-        padding: 0;
-        list-style: none;
-        display: grid;
-        gap: 12px;
-      }
-
-      .sidebar-item {
-        padding: 14px;
-        border-radius: var(--radius-md);
-        border: 1px solid var(--panel-border);
-        background: color-mix(in srgb, var(--panel-fill) 72%, transparent);
-      }
-
-      .sidebar-item strong {
-        display: block;
-        margin-bottom: 4px;
-      }
-
-      .field-hint {
-        font-size: 12px;
-      }
-
-      @media (max-width: 900px) {
+      @media (max-width: 720px) {
         .page {
           padding: 16px;
         }
 
-        .shell {
-          grid-template-columns: 1fr;
-        }
-
-        .sidebar {
-          position: static;
+        .panel {
+          padding: 16px;
         }
 
         .form-grid {
           grid-template-columns: 1fr;
         }
 
-        .field-span-2 {
+        .field.span-2 {
           grid-column: auto;
         }
       }
     </style>
     <div class="page">
-      <div class="shell">
-        <section class="panel">
-          <div class="eyebrow">Phase 1 Trino Connection</div>
+      <div class="panel">
+        <div class="header">
           <h1>${escapeHtml(state.title)}</h1>
-          <div class="lead">${escapeHtml(state.description)}</div>
-          ${renderBanner()}
+          <p class="description">${escapeHtml(state.description)}</p>
+        </div>
+        ${renderBanner()}
+
+        <section class="section">
+          <h2>Connection</h2>
           <div class="form-grid">
-            <div class="field-span-2">
-              <div class="label-row">
-                <label for="driver">Driver</label>
-                <span class="field-hint">Locked to Trino for Phase 1</span>
-              </div>
+            <div class="field span-2">
+              <label for="driver">Driver</label>
               <select id="driver" ${state.driverLocked ? 'disabled' : ''}>
                 <option value="trino" selected>${escapeHtml(state.driverLabel)}</option>
               </select>
             </div>
 
             <div class="field">
-              <label for="name">Connection name</label>
-              <input id="name" type="text" value="${escapeHtml(state.form.name)}" placeholder="Warehouse Cluster" />
-              ${renderFieldError(errors.name)}
+              <label for="name">Name</label>
+              <input id="name" type="text" value="${escapeHtml(state.form.name)}" autocomplete="off" />
+              ${renderFieldError('name')}
             </div>
 
             <div class="field">
               <label for="host">Host</label>
-              <input id="host" type="text" value="${escapeHtml(state.form.host)}" placeholder="trino.example.com" />
-              ${renderFieldError(errors.host)}
+              <input id="host" type="text" value="${escapeHtml(state.form.host)}" placeholder="localhost" autocomplete="off" />
+              ${renderFieldError('host')}
             </div>
 
             <div class="field">
               <label for="port">Port</label>
               <input id="port" type="number" min="1" max="65535" value="${escapeHtml(state.form.port)}" />
-              ${renderFieldError(errors.port)}
+              ${renderFieldError('port')}
             </div>
 
             <div class="field">
               <label for="user">User</label>
-              <input id="user" type="text" value="${escapeHtml(state.form.user)}" placeholder="analytics" />
+              <input id="user" type="text" value="${escapeHtml(state.form.user)}" autocomplete="off" />
             </div>
 
             <div class="field">
-              <label for="catalog">Default catalog</label>
-              <input id="catalog" type="text" value="${escapeHtml(state.form.catalog)}" placeholder="system" />
+              <label for="catalog">Catalog</label>
+              <input id="catalog" type="text" value="${escapeHtml(state.form.catalog)}" autocomplete="off" />
             </div>
 
             <div class="field">
-              <label for="schema">Default schema</label>
-              <input id="schema" type="text" value="${escapeHtml(state.form.schema)}" placeholder="information_schema" />
+              <label for="schema">Schema</label>
+              <input id="schema" type="text" value="${escapeHtml(state.form.schema)}" autocomplete="off" />
             </div>
 
-            <div class="field-span-2">
-              <label class="checkbox" for="ssl">
+            <div class="field span-2">
+              <label for="ssl">Transport</label>
+              <label class="checkbox-row">
                 <input id="ssl" type="checkbox" ${state.form.ssl ? 'checked' : ''} />
-                Use HTTPS / SSL
+                <span>Use HTTPS / SSL</span>
               </label>
             </div>
-
-            <div class="field-span-2">
-              <div class="label-row">
-                <label>Password handling</label>
-                <span class="field-hint">Passwords stay in VS Code SecretStorage</span>
-              </div>
-              <div class="password-grid">
-                ${state.passwordOptions.map(passwordOptionMarkup).join('')}
-              </div>
-            </div>
-
-            ${showPasswordField ? `
-            <div class="field-span-2">
-              <label for="password">Password</label>
-              <input id="password" type="password" value="${escapeHtml(state.form.password)}" placeholder="Stored securely" />
-              ${renderFieldError(errors.password)}
-            </div>
-            ` : ''}
-
-            <div class="field-span-2">
-              <button id="advancedToggle" class="advanced-toggle" type="button">
-                ${state.advancedExpanded ? 'Hide' : 'Show'} advanced settings
-              </button>
-            </div>
-
-            ${state.advancedExpanded ? `
-            <div class="field">
-              <label for="timeoutSeconds">Timeout (seconds)</label>
-              <input id="timeoutSeconds" type="number" min="0" value="${escapeHtml(state.form.timeoutSeconds)}" placeholder="300" />
-              <div class="field-hint">Overrides the query timeout for this connection.</div>
-              ${renderFieldError(errors.timeoutSeconds)}
-            </div>
-
-            <div class="field"></div>
-
-            <div class="field">
-              <label for="headers">Advanced headers</label>
-              <textarea id="headers" placeholder="X-Trino-Client-Info=dbeagle">${escapeHtml(state.form.headers)}</textarea>
-              <div class="field-hint">One header per line in <code>key=value</code> format.</div>
-              ${renderFieldError(errors.headers)}
-            </div>
-
-            <div class="field">
-              <label for="properties">Session properties</label>
-              <textarea id="properties" placeholder="query_max_run_time=5m">${escapeHtml(state.form.properties)}</textarea>
-              <div class="field-hint">One property per line in <code>key=value</code> format.</div>
-              ${renderFieldError(errors.properties)}
-            </div>
-            ` : ''}
-          </div>
-
-          <div class="actions">
-            <button id="testButton" class="button button-ghost" type="button" ${state.busyAction ? 'disabled' : ''}>
-              ${isBusy('test') ? 'Testing...' : escapeHtml(state.labels.test)}
-            </button>
-            <button id="saveButton" class="${actionButtonClass('save')}" type="button" ${saveDisabled ? 'disabled' : ''}>
-              ${isBusy('save') ? 'Saving...' : escapeHtml(state.labels.save)}
-            </button>
-            <button id="saveAndConnectButton" class="${actionButtonClass('saveAndConnect')}" type="button" ${saveDisabled ? 'disabled' : ''}>
-              ${isBusy('saveAndConnect') ? 'Connecting...' : escapeHtml(state.labels.saveAndConnect)}
-            </button>
           </div>
         </section>
 
-        <aside class="sidebar">
-          <div class="eyebrow">Connection Notes</div>
-          <h2>What this phase supports</h2>
-          <div class="sidebar-copy">
-            The form is intentionally scoped to Trino for Phase 1 while still exposing the advanced knobs we already store in settings.
+        <section class="section">
+          <h2>Authentication</h2>
+          <div class="radio-list">
+            ${state.passwordOptions.map(renderPasswordOption).join('')}
           </div>
-          <ul class="sidebar-list">
-            <li class="sidebar-item">
-              <strong>Safe by default</strong>
-              The form always tests before it saves, so bad settings do not get persisted accidentally.
-            </li>
-            <li class="sidebar-item">
-              <strong>Passwords stay separate</strong>
-              The password itself never lives in workspace settings. DBeagle stores it in SecretStorage.
-            </li>
-            <li class="sidebar-item">
-              <strong>Advanced knobs included</strong>
-              Custom headers, session properties, and timeout overrides are available without dropping back to raw settings.
-            </li>
-          </ul>
-        </aside>
+          ${showPasswordField ? `
+            <div class="form-grid" style="margin-top: 16px;">
+              <div class="field span-2">
+                <label for="password">Password</label>
+                <input id="password" type="password" value="${escapeHtml(state.form.password)}" />
+                ${renderFieldError('password')}
+              </div>
+            </div>
+          ` : ''}
+        </section>
+
+        <section class="section">
+          <button id="advancedToggle" class="link-button" type="button">
+            ${state.advancedExpanded ? 'Hide advanced settings' : 'Show advanced settings'}
+          </button>
+          ${state.advancedExpanded ? `
+            <div class="form-grid" style="margin-top: 16px;">
+              <div class="field">
+                <label for="timeoutSeconds">Timeout (seconds)</label>
+                <input id="timeoutSeconds" type="number" min="0" value="${escapeHtml(state.form.timeoutSeconds)}" />
+                ${renderFieldError('timeoutSeconds')}
+              </div>
+
+              <div class="field"></div>
+
+              <div class="field">
+                <label for="headers">Headers</label>
+                <textarea id="headers" spellcheck="false">${escapeHtml(state.form.headers)}</textarea>
+                <div class="field-help">One entry per line in key=value format.</div>
+                ${renderFieldError('headers')}
+              </div>
+
+              <div class="field">
+                <label for="properties">Session properties</label>
+                <textarea id="properties" spellcheck="false">${escapeHtml(state.form.properties)}</textarea>
+                <div class="field-help">One entry per line in key=value format.</div>
+                ${renderFieldError('properties')}
+              </div>
+            </div>
+          ` : ''}
+        </section>
+
+        <div class="actions">
+          <button id="testButton" type="button" class="button-secondary">
+            ${state.busyAction === 'test' ? 'Testing...' : escapeHtml(state.labels.test)}
+          </button>
+          <button id="saveButton" type="button" class="${state.preferredAction === 'save' ? 'button-primary' : 'button-secondary'}">
+            ${state.busyAction === 'save' ? 'Saving...' : escapeHtml(state.labels.save)}
+          </button>
+          <button id="saveAndConnectButton" type="button" class="${state.preferredAction === 'saveAndConnect' ? 'button-primary' : 'button-secondary'}">
+            ${state.busyAction === 'saveAndConnect' ? 'Connecting...' : escapeHtml(state.labels.saveAndConnect)}
+          </button>
+        </div>
       </div>
     </div>
   `;
 
   bindEvents();
-}
-
-function readTextValue(id: string): string {
-  const element = document.getElementById(id) as HTMLInputElement | HTMLTextAreaElement | null;
-  return element?.value ?? '';
+  refreshFormUi();
 }
 
 function bindEvents(): void {
@@ -705,7 +672,7 @@ function bindEvents(): void {
   for (const [id, key] of inputBindings) {
     const element = document.getElementById(id) as HTMLInputElement | HTMLTextAreaElement | null;
     element?.addEventListener('input', () => {
-      updateFormValue(key, readTextValue(id));
+      updateFormValue(key, element.value as ConnectionFormValues[typeof key]);
     });
   }
 
@@ -716,9 +683,17 @@ function bindEvents(): void {
 
   document.querySelectorAll<HTMLInputElement>('input[name="passwordMode"]').forEach((option) => {
     option.addEventListener('change', () => {
-      if (isPasswordMode(option.value)) {
-        updateFormValue('passwordMode', option.value);
+      if (!isPasswordMode(option.value)) {
+        return;
       }
+
+      setState({
+        ...state,
+        form: {
+          ...state.form,
+          passwordMode: option.value,
+        },
+      });
     });
   });
 
@@ -741,19 +716,28 @@ function bindEvents(): void {
 }
 
 function runAction(action: ConnectionFormAction): void {
-  const nextBanner: BannerState | undefined =
-    action === 'test'
-      ? {
-          action,
-          status: 'running',
-          message: 'Testing connection settings...',
-        }
-      : undefined;
+  state = {
+    ...state,
+    showValidation: true,
+  };
+
+  const errors = currentErrors();
+  refreshFormUi();
+  if (Object.keys(errors).length > 0) {
+    return;
+  }
 
   setState({
     ...state,
     busyAction: action,
-    banner: nextBanner,
+    banner:
+      action === 'test'
+        ? {
+            action,
+            status: 'running',
+            message: 'Testing connection settings...',
+          }
+        : state.banner,
   });
 
   postMessage({
@@ -775,6 +759,7 @@ function handleInitialize(message: ConnectionFormInitializeMessage): void {
     form: message.form,
     advancedExpanded: message.advancedInitiallyExpanded,
     labels: message.actionLabels,
+    showValidation: false,
   });
 }
 

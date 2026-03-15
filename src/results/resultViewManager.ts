@@ -31,6 +31,7 @@ import type {
 } from '../native/nativeBinding';
 import type { ChartCapability, ChartColumnOption, ResultChartType, ResultViewMode } from './charting';
 import { detectChartCapability, isResultChartType, isResultViewMode } from './charting';
+import { getResultPageSizeOptions, normalizeResultPageSize } from './pageSizing';
 
 export interface ResultSessionDescriptor {
   readonly editor: TextEditor;
@@ -110,6 +111,7 @@ interface ResultSessionViewModel {
   readonly canInteract: boolean;
   readonly pageIndex: number;
   readonly pageSize: number;
+  readonly pageSizeOptions: readonly number[];
   readonly pageCount: number;
   readonly materializedRows: number;
   readonly visibleRows: number;
@@ -127,6 +129,9 @@ interface ResultSessionViewModel {
 type WebviewInboundMessage =
   | { readonly type: 'ready' }
   | { readonly type: 'requestPage'; readonly pageIndex: number }
+  | { readonly type: 'setPageSize'; readonly pageSize: number }
+  | { readonly type: 'rerunQuery' }
+  | { readonly type: 'switchConnection' }
   | { readonly type: 'setViewMode'; readonly viewMode: ResultViewMode }
   | { readonly type: 'toggleSort'; readonly columnIndex: number }
   | { readonly type: 'setFilter'; readonly columnIndex: number; readonly value: string }
@@ -139,6 +144,8 @@ type WebviewInboundMessage =
     }
   | { readonly type: 'selectCell'; readonly rowIndex: number; readonly columnIndex: number }
   | { readonly type: 'copySelection' }
+  | { readonly type: 'copyText'; readonly text: string; readonly label?: string }
+  | { readonly type: 'copyError' }
   | { readonly type: 'export'; readonly format: 'csv' | 'json' }
   | { readonly type: 'exportChart'; readonly dataUrl: string }
   | { readonly type: 'cancel' }
@@ -207,6 +214,7 @@ class QueryResultSession {
   private readonly chartRespectTheme: boolean;
   private readonly preferredViewMode: ResultViewMode;
   private readonly preferredChartType: ResultChartType;
+  private pageSize: number;
   private activePageIndex = 0;
   private status: ResultSessionViewModel['status'] = 'streaming';
   private statusMessage = 'Waiting for rows...';
@@ -236,6 +244,8 @@ class QueryResultSession {
   private chartYColumnIndex: number | undefined;
   private chartCacheKey: string | undefined;
   private chartCache: NativeChartResponse | undefined;
+  private publishTimer: ReturnType<typeof setTimeout> | undefined;
+  private lastPublishedAt = 0;
 
   constructor(
     readonly id: string,
@@ -248,11 +258,13 @@ class QueryResultSession {
     this.chartRespectTheme = configuration.chartRespectTheme;
     this.preferredViewMode = configuration.resultGridDefaultView;
     this.preferredChartType = configuration.chartDefaultType;
+    this.pageSize = normalizeResultPageSize(descriptor.pageSize);
     this.viewMode = configuration.resultGridDefaultView;
     this.chartType = configuration.chartDefaultType;
   }
 
   appendPage(page: QueryResultPage): void {
+    const wasPageAvailable = this.pageAvailable;
     this.ingestor.appendPage(page);
     this.materializedRows += page.rows.length;
     this.pageCountMaterialized = this.ingestor.getPageCount();
@@ -264,11 +276,11 @@ class QueryResultSession {
         ? `Streaming ${this.materializedRows} row${this.materializedRows === 1 ? '' : 's'} across ${this.pageCountMaterialized} page${this.pageCountMaterialized === 1 ? '' : 's'}`
         : 'Streaming results...';
 
-    if (!this.pageAvailable && (this.materializedRows >= this.descriptor.pageSize || page.isLast)) {
+    if (!this.pageAvailable && (this.materializedRows >= this.pageSize || page.isLast)) {
       this.pageAvailable = true;
     }
 
-    this.onChange(this);
+    this.publish(!wasPageAvailable && this.pageAvailable);
   }
 
   complete(result: ResultSessionCompletion = {}): void {
@@ -285,7 +297,7 @@ class QueryResultSession {
       this.materializedRows === 0
         ? `Query complete in ${formatDuration(this.executionTimeMs)}.`
         : `Query complete. ${this.materializedRows} row${this.materializedRows === 1 ? '' : 's'} in ${formatDuration(this.executionTimeMs)}.`;
-    this.onChange(this);
+    this.publish(true);
   }
 
   fail(message: string): void {
@@ -297,7 +309,7 @@ class QueryResultSession {
       this.pageAvailable = true;
     }
     this.syncChartState();
-    this.onChange(this);
+    this.publish(true);
   }
 
   cancel(message: string): void {
@@ -310,11 +322,14 @@ class QueryResultSession {
       this.pageAvailable = true;
     }
     this.syncChartState();
-    this.onChange(this);
+    this.publish(true);
   }
 
   dispose(): void {
-    // Release references so the native store can be garbage collected when no webviews retain this session.
+    if (this.publishTimer) {
+      clearTimeout(this.publishTimer);
+      this.publishTimer = undefined;
+    }
   }
 
   markDetached(value: boolean): void {
@@ -353,7 +368,35 @@ class QueryResultSession {
 
   requestPage(pageIndex: number): void {
     this.activePageIndex = Math.max(pageIndex, 0);
-    this.onChange(this);
+    this.publish(true);
+  }
+
+  setPageSize(pageSize: number): void {
+    const nextPageSize = normalizeResultPageSize(pageSize, this.pageSize);
+    if (nextPageSize === this.pageSize) {
+      return;
+    }
+
+    const absoluteRowIndex = this.activePageIndex * this.pageSize;
+    const absoluteSelectionRow =
+      this.selectedCell ? absoluteRowIndex + this.selectedCell.rowIndex : undefined;
+    const selectedColumnIndex = this.selectedCell?.columnIndex ?? 0;
+
+    this.pageSize = nextPageSize;
+    this.activePageIndex = Math.floor(absoluteRowIndex / this.pageSize);
+
+    if (absoluteSelectionRow !== undefined) {
+      this.selectedCell = {
+        rowIndex: absoluteSelectionRow % this.pageSize,
+        columnIndex: selectedColumnIndex,
+      };
+    }
+
+    if (!this.pageAvailable && (this.materializedRows >= this.pageSize || this.status !== 'streaming')) {
+      this.pageAvailable = true;
+    }
+
+    this.publish(true);
   }
 
   setViewMode(viewMode: ResultViewMode): void {
@@ -363,7 +406,7 @@ class QueryResultSession {
 
     this.hasExplicitViewMode = true;
     this.viewMode = viewMode;
-    this.onChange(this);
+    this.publish(true);
   }
 
   toggleSort(columnIndex: number): void {
@@ -381,7 +424,7 @@ class QueryResultSession {
 
     this.activePageIndex = 0;
     this.clearChartCache();
-    this.onChange(this);
+    this.publish(true);
   }
 
   setFilter(columnIndex: number, value: string): void {
@@ -398,7 +441,7 @@ class QueryResultSession {
 
     this.activePageIndex = 0;
     this.clearChartCache();
-    this.onChange(this);
+    this.publish(true);
   }
 
   setSearchQuery(query: string): void {
@@ -409,7 +452,7 @@ class QueryResultSession {
     this.searchQuery = query.trim();
     this.activePageIndex = 0;
     this.clearChartCache();
-    this.onChange(this);
+    this.publish(true);
   }
 
   setChartType(chartType: ResultChartType): void {
@@ -424,7 +467,7 @@ class QueryResultSession {
       this.ensureScatterAxesDiffer();
     }
     this.clearChartCache();
-    this.onChange(this);
+    this.publish(true);
   }
 
   setChartMapping(xColumnIndex: number | undefined, yColumnIndex: number | undefined): void {
@@ -435,12 +478,12 @@ class QueryResultSession {
     this.chartXColumnIndex = xColumnIndex;
     this.chartYColumnIndex = yColumnIndex;
     this.clearChartCache();
-    this.onChange(this);
+    this.publish(true);
   }
 
   selectCell(rowIndex: number, columnIndex: number): void {
     this.selectedCell = { rowIndex, columnIndex };
-    this.onChange(this);
+    this.publish(true);
   }
 
   getSelectedText(): string | undefined {
@@ -458,6 +501,10 @@ class QueryResultSession {
     return value === null ? 'NULL' : String(value);
   }
 
+  getErrorText(): string | undefined {
+    return this.errorMessage ?? this.statusMessage;
+  }
+
   export(format: 'csv' | 'json', filePath: string): number {
     const options = this.getViewOptions();
     return format === 'csv'
@@ -468,7 +515,7 @@ class QueryResultSession {
   toViewModel(): ResultSessionViewModel {
     const options = this.getViewOptions();
     const visibleRows = this.finalized ? this.getStore().countRows(options) : this.materializedRows;
-    const clampedPageCount = Math.max(Math.ceil(Math.max(visibleRows, 1) / this.descriptor.pageSize), 1);
+    const clampedPageCount = Math.max(Math.ceil(Math.max(visibleRows, 1) / this.pageSize), 1);
     const pageIndex = Math.min(this.activePageIndex, clampedPageCount - 1);
 
     if (pageIndex !== this.activePageIndex) {
@@ -498,7 +545,8 @@ class QueryResultSession {
       canCancel: this.status === 'streaming',
       canInteract: this.finalized,
       pageIndex,
-      pageSize: this.descriptor.pageSize,
+      pageSize: this.pageSize,
+      pageSizeOptions: getResultPageSizeOptions(this.pageSize),
       pageCount: clampedPageCount,
       materializedRows: this.materializedRows,
       visibleRows,
@@ -762,13 +810,40 @@ class QueryResultSession {
       };
     }
 
-    const offset = pageIndex * this.descriptor.pageSize;
-    const page = this.getStore().getPage(offset, this.descriptor.pageSize, options);
+    const offset = pageIndex * this.pageSize;
+    const page = this.getStore().getPage(offset, this.pageSize, options);
 
     return {
       columns: page.columns,
       rows: page.rows,
     };
+  }
+
+  private publish(immediate = false): void {
+    if (this.publishTimer) {
+      clearTimeout(this.publishTimer);
+      this.publishTimer = undefined;
+    }
+
+    if (immediate) {
+      this.lastPublishedAt = Date.now();
+      this.onChange(this);
+      return;
+    }
+
+    const now = Date.now();
+    const delay = Math.max(150 - (now - this.lastPublishedAt), 0);
+    if (delay === 0) {
+      this.lastPublishedAt = now;
+      this.onChange(this);
+      return;
+    }
+
+    this.publishTimer = setTimeout(() => {
+      this.publishTimer = undefined;
+      this.lastPublishedAt = Date.now();
+      this.onChange(this);
+    }, delay);
   }
 }
 
@@ -842,7 +917,7 @@ export class ResultViewManager implements WebviewViewProvider {
 
     this.sessions.set(session.id, session);
     this.editorSessions.set(editorKey, session.id);
-    void commands.executeCommand('dbeagle.results.focus').then(undefined, () => undefined);
+    void commands.executeCommand('dbeagle.focusResults').then(undefined, () => undefined);
     this.publishMainView();
 
     return {
@@ -945,6 +1020,16 @@ export class ResultViewManager implements WebviewViewProvider {
       case 'requestPage':
         session.requestPage(rawMessage.pageIndex);
         break;
+      case 'setPageSize':
+        session.setPageSize(rawMessage.pageSize);
+        break;
+      case 'rerunQuery':
+        await window.showTextDocument(session.getEditor().document, session.getEditor().viewColumn);
+        await commands.executeCommand('dbeagle.runQuery');
+        break;
+      case 'switchConnection':
+        await commands.executeCommand('dbeagle.connect');
+        break;
       case 'setViewMode':
         if (isResultViewMode(rawMessage.viewMode)) {
           session.setViewMode(rawMessage.viewMode);
@@ -975,6 +1060,21 @@ export class ResultViewManager implements WebviewViewProvider {
         if (text) {
           await env.clipboard.writeText(text);
           await window.showInformationMessage('Copied the selected result cell.');
+        }
+        break;
+      }
+      case 'copyText': {
+        if (rawMessage.text.trim().length > 0) {
+          await env.clipboard.writeText(rawMessage.text);
+          await window.showInformationMessage(rawMessage.label ?? 'Copied the selected results.');
+        }
+        break;
+      }
+      case 'copyError': {
+        const text = session.getErrorText();
+        if (text) {
+          await env.clipboard.writeText(text);
+          await window.showInformationMessage('Copied the query error.');
         }
         break;
       }

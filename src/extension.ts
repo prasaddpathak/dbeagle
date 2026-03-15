@@ -1,4 +1,4 @@
-import { ExtensionContext, window } from 'vscode';
+import { ExtensionContext, languages, window } from 'vscode';
 
 import { ConnectionFormManager } from './connectionForm/connectionFormManager';
 import { getConfiguration } from './config';
@@ -9,6 +9,8 @@ import { TrinoDriver } from './drivers/trinoDriver';
 import { ConnectionManager } from './managers/connectionManager';
 import { DriverManager } from './managers/driverManager';
 import { ConnectionTreeProvider } from './providers/connectionTreeProvider';
+import { QueryAnnotationCodeLensProvider } from './providers/queryAnnotationCodeLensProvider';
+import { QueryAnnotationGutterDecorator } from './providers/queryAnnotationGutterDecorator';
 import { initializeNativeBinding } from './native/nativeBinding';
 import { QueryExecutionManager } from './query/executionManager';
 import { ResultViewManager } from './results/resultViewManager';
@@ -36,12 +38,16 @@ export async function activate(context: ExtensionContext): Promise<void> {
     context.workspaceState,
     resultViewManager,
   );
+  const queryAnnotationCodeLensProvider = new QueryAnnotationCodeLensProvider(queryExecutionManager);
+  const queryAnnotationGutterDecorator = new QueryAnnotationGutterDecorator(context, queryExecutionManager);
   const connectionStatusBar = new ConnectionStatusBar(connectionManager, queryExecutionManager);
 
   context.subscriptions.push(connectionStatusBar);
   context.subscriptions.push(connectionFormManager);
   context.subscriptions.push(resultViewManager);
   context.subscriptions.push(queryExecutionManager);
+  context.subscriptions.push(queryAnnotationCodeLensProvider);
+  context.subscriptions.push(queryAnnotationGutterDecorator);
 
   context.subscriptions.push(
     window.registerTreeDataProvider(VIEW_IDS.connections, connectionTreeProvider),
@@ -50,6 +56,14 @@ export async function activate(context: ExtensionContext): Promise<void> {
         retainContextWhenHidden: true,
       },
     }),
+    languages.registerCodeLensProvider(
+      [
+        { language: 'sql' },
+        { language: 'trino' },
+        { language: 'postgres' },
+      ],
+      queryAnnotationCodeLensProvider,
+    ),
     ...registerCommands(
       connectionManager,
       driverManager,

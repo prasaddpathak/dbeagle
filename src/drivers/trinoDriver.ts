@@ -59,6 +59,28 @@ function toServerUrl(config: ConnectionConfig): string {
   return `${config.ssl ? 'https' : 'http'}://${config.host}:${config.port}`;
 }
 
+function buildHealthCheckSuccessMessage(config: ConnectionConfig): string {
+  const serverUrl = toServerUrl(config);
+  const user = trimOptional(config.user);
+  const catalog = trimOptional(config.catalog);
+  const schema = trimOptional(config.schema);
+  const defaultContext = catalog && schema ? `${catalog}.${schema}` : catalog ?? schema;
+
+  if (user && defaultContext) {
+    return `Connection verified. Trino is reachable at ${serverUrl} as ${user} with default context ${defaultContext}.`;
+  }
+
+  if (user) {
+    return `Connection verified. Trino is reachable at ${serverUrl} as ${user}.`;
+  }
+
+  if (defaultContext) {
+    return `Connection verified. Trino is reachable at ${serverUrl} with default context ${defaultContext}.`;
+  }
+
+  return `Connection verified. Trino is reachable at ${serverUrl}.`;
+}
+
 function trimOptional(value: string | undefined): string | undefined {
   const trimmed = value?.trim();
   return trimmed && trimmed.length > 0 ? trimmed : undefined;
@@ -82,6 +104,49 @@ function normalizeTimeoutMs(timeoutSeconds: number | undefined): number | undefi
 
 function formatTimeoutMessage(timeoutSeconds: number): string {
   return `The Trino query exceeded the configured timeout of ${timeoutSeconds} seconds.`;
+}
+
+async function withTimeoutGuard<T>(
+  action: Promise<T>,
+  timeoutSeconds: number | undefined,
+  onTimeout: () => void,
+): Promise<T> {
+  const timeoutMs = normalizeTimeoutMs(timeoutSeconds);
+  if (timeoutMs === undefined || timeoutSeconds === undefined) {
+    return action;
+  }
+
+  const timeoutToken = Symbol('timeout');
+  let timeoutHandle: NodeJS.Timeout | undefined;
+
+  const settledAction = action.then(
+    (value) => ({ status: 'fulfilled' as const, value }),
+    (error) => ({ status: 'rejected' as const, error }),
+  );
+
+  try {
+    const outcome = await Promise.race([
+      settledAction,
+      new Promise<typeof timeoutToken>((resolve) => {
+        timeoutHandle = setTimeout(() => resolve(timeoutToken), timeoutMs);
+      }),
+    ]);
+
+    if (outcome === timeoutToken) {
+      onTimeout();
+      throw new Error(formatTimeoutMessage(timeoutSeconds));
+    }
+
+    if (outcome.status === 'rejected') {
+      throw outcome.error;
+    }
+
+    return outcome.value;
+  } finally {
+    if (timeoutHandle) {
+      clearTimeout(timeoutHandle);
+    }
+  }
 }
 
 function toQueryStats(stats: TrinoQueryResult['stats']) {
@@ -201,7 +266,7 @@ export class TrinoDriver implements DatabaseDriver {
 
     try {
       await this.runHealthCheck(state, config.timeoutSeconds);
-      return { ok: true, message: `Connected to ${toServerUrl(config)}.` };
+      return { ok: true, message: buildHealthCheckSuccessMessage(config) };
     } catch (error) {
       return {
         ok: false,
@@ -287,6 +352,7 @@ export class TrinoDriver implements DatabaseDriver {
       let pageNumber = 0;
       let producedPage = false;
       let pendingFullPage: QueryResultPage | undefined;
+      let lastResult: TrinoQueryResult | undefined;
 
       try {
         while (true) {
@@ -299,6 +365,7 @@ export class TrinoDriver implements DatabaseDriver {
           driver.captureQueryId(lifecycle, result, connection);
           throwIfQueryFailed(result);
           columns = toColumns(result, columns);
+          lastResult = result;
 
           const rows = toRows(result);
           if (pendingFullPage && (!nextResult.done || rows.length > 0)) {
@@ -340,7 +407,12 @@ export class TrinoDriver implements DatabaseDriver {
         }
 
         if (pendingFullPage) {
-          yield { ...pendingFullPage, isLast: true };
+          yield {
+            ...pendingFullPage,
+            isLast: true,
+            queryId: lastResult?.id ?? pendingFullPage.queryId,
+            stats: toQueryStats(lastResult?.stats) ?? pendingFullPage.stats,
+          };
           producedPage = true;
         } else if (bufferedRows.length > 0 || !producedPage) {
           yield toPage(
@@ -348,8 +420,10 @@ export class TrinoDriver implements DatabaseDriver {
             columns,
             [...bufferedRows],
             true,
-            // No final Trino payload exists here; only the query id matters for the terminal page metadata.
-            { id: lifecycle.queryId ?? connection.id, stats: undefined },
+            {
+              id: lastResult?.id ?? lifecycle.queryId ?? connection.id,
+              stats: lastResult?.stats,
+            },
           );
         }
       } finally {
@@ -537,13 +611,22 @@ export class TrinoDriver implements DatabaseDriver {
   }
 
   private async runHealthCheck(state: TrinoRuntimeState, timeoutSeconds: number | undefined): Promise<void> {
-    await this.withClientTimeout(state, timeoutSeconds, async () => {
-      const iterator = await state.client.query(buildQuery(state.connection.config, 'SELECT 1 AS dbeagle_healthcheck'));
-      const result = await iterator.next();
-      if (result.value) {
-        throwIfQueryFailed(result.value);
-      }
-    });
+    await withTimeoutGuard(
+      this.withClientTimeout(state, timeoutSeconds, async () => {
+        const iterator = await state.client.query(
+          buildQuery(state.connection.config, 'SELECT 1 AS dbeagle_healthcheck'),
+        );
+        const result = await iterator.next();
+        if (result.value) {
+          throwIfQueryFailed(result.value);
+        }
+      }),
+      timeoutSeconds,
+      () => {
+        state.httpAgent.destroy();
+        state.httpsAgent.destroy();
+      },
+    );
   }
 
   private async withClientTimeout<T>(

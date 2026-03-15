@@ -1,6 +1,7 @@
 import { workspace } from 'vscode';
 
 import { EXTENSION_PREFIX } from './constants';
+import { DEFAULT_RESULT_PAGE_SIZE } from './results/pageSizing';
 
 export interface DBeagleConfiguration {
   readonly resultGridPageSize: number;
@@ -22,7 +23,7 @@ export function getConfiguration(): DBeagleConfiguration {
   const config = workspace.getConfiguration(EXTENSION_PREFIX);
 
   return {
-    resultGridPageSize: config.get<number>('resultGrid.pageSize', 1000),
+    resultGridPageSize: config.get<number>('resultGrid.pageSize', DEFAULT_RESULT_PAGE_SIZE),
     resultGridMaxRows: config.get<number>('resultGrid.maxRows', 100000),
     resultGridDefaultView: config.get<'grid' | 'chart'>('resultGrid.defaultView', 'grid'),
     resultGridDetachPosition: config.get<'beside' | 'active'>('resultGrid.detachPosition', 'beside'),

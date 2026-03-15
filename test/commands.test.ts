@@ -188,6 +188,7 @@ describe('registerCommands', () => {
     registerCommands(
       {
         getConnections: vi.fn().mockReturnValue([selectedConnection]),
+        getActiveConnection: vi.fn().mockReturnValue(undefined),
         setActiveConnection,
         getPassword,
       } as unknown as import('../src/managers/connectionManager').ConnectionManager,
@@ -220,6 +221,59 @@ describe('registerCommands', () => {
     );
   });
 
+  it('finishes the connect flow even if the success notification remains open', async () => {
+    const selectedConnection = {
+      id: 'saved-1',
+      name: 'Warehouse',
+      driver: 'trino' as const,
+      host: 'localhost',
+      port: 8080,
+      catalog: 'sales',
+      schema: 'analytics',
+      ssl: true,
+    };
+    const connect = vi.fn().mockResolvedValue(undefined);
+    const setActiveConnection = vi.fn().mockResolvedValue(undefined);
+    const getPassword = vi.fn().mockResolvedValue('secret');
+    const refresh = vi.fn();
+    const connectionFormManager = createConnectionFormManager();
+    showInformationMessage.mockImplementation(
+      () => new Promise(() => undefined) as ReturnType<typeof showInformationMessage>,
+    );
+
+    registerCommands(
+      {
+        getConnections: vi.fn().mockReturnValue([selectedConnection]),
+        getActiveConnection: vi.fn().mockReturnValue(undefined),
+        setActiveConnection,
+        getPassword,
+      } as unknown as import('../src/managers/connectionManager').ConnectionManager,
+      {
+        connect,
+        getDriverDisplayName: vi.fn().mockReturnValue('Trino'),
+      } as unknown as import('../src/managers/driverManager').DriverManager,
+      {
+        refresh,
+      } as unknown as import('../src/providers/connectionTreeProvider').ConnectionTreeProvider,
+      connectionFormManager,
+      {} as import('../src/native/nativeBinding').NativeBinding,
+      { executeEditorQuery: vi.fn() } as unknown as import('../src/query/executionManager').QueryExecutionManager,
+      createResultViewManager(),
+    );
+
+    showQuickPick.mockResolvedValueOnce({
+      label: 'Warehouse',
+      description: 'localhost:8080',
+      connection: selectedConnection,
+    });
+
+    await expect(registeredCommands.get(COMMANDS.connect)?.()).resolves.toBeUndefined();
+
+    expect(connect).toHaveBeenCalledWith(selectedConnection);
+    expect(setActiveConnection).toHaveBeenCalledWith(selectedConnection.id);
+    expect(refresh).toHaveBeenCalledTimes(1);
+  });
+
   it('uses the webview create flow when connect is asked to create a new connection', async () => {
     const connectionFormManager = createConnectionFormManager({
       openCreate: vi.fn().mockResolvedValue(undefined),
@@ -230,6 +284,7 @@ describe('registerCommands', () => {
     registerCommands(
       {
         getConnections: vi.fn().mockReturnValue([]),
+        getActiveConnection: vi.fn().mockReturnValue(undefined),
         setActiveConnection,
         getPassword: vi.fn().mockResolvedValue(undefined),
       } as unknown as import('../src/managers/connectionManager').ConnectionManager,
