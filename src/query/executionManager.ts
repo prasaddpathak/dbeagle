@@ -19,7 +19,7 @@ import {
 import type { DBeagleConfiguration } from '../config';
 import type { StoredConnectionConfig } from '../types/connections';
 import type { DriverManager } from '../managers/driverManager';
-import type { ResultSessionHandle, ResultViewManager } from '../results/resultViewManager';
+import type { ResultViewManager } from '../results/resultViewManager';
 import { getSqlParserBinding, type SqlSplitStatement } from '../sql/sqlParser';
 import { QueryHistoryStore, type QueryHistoryStatementEntry } from './historyStore';
 
@@ -368,7 +368,6 @@ export class QueryExecutionManager extends Disposable {
 
     const abortController = new AbortController();
     const statementResults: QueryExecutionStatementResult[] = [];
-    let activeResultSession: ResultSessionHandle | undefined;
 
     try {
       await window.withProgress(
@@ -399,7 +398,6 @@ export class QueryExecutionManager extends Disposable {
                 abortController.abort();
               },
             });
-            activeResultSession = resultSession;
             let rowCount = 0;
             let pageCount = 0;
             let executionTimeMs: number | undefined;
@@ -445,7 +443,6 @@ export class QueryExecutionManager extends Disposable {
                 const message = error instanceof Error ? error.message : 'The query execution failed.';
                 resultSession.fail(message);
               }
-              activeResultSession = undefined;
               throw error;
             }
 
@@ -458,7 +455,6 @@ export class QueryExecutionManager extends Disposable {
               queryId,
               preview,
             });
-            activeResultSession = undefined;
           }
         },
       );
@@ -485,15 +481,6 @@ export class QueryExecutionManager extends Disposable {
           message,
         );
       }
-
-      if (activeResultSession) {
-        if (abortController.signal.aborted || message.toLowerCase().includes('cancelled')) {
-          activeResultSession.cancel(message);
-        } else {
-          activeResultSession.fail(message);
-        }
-      }
-
       await this.history.record({
         id: randomUUID(),
         connectionId: connection.id,

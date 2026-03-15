@@ -51,7 +51,6 @@ interface ResultSessionViewModel {
   readonly pageCountMaterialized: number;
   readonly pageAvailable: boolean;
   readonly searchQuery: string;
-  readonly searchMatchCount?: number;
   readonly sort?: ResultSortState;
   readonly filters: readonly ResultFilterState[];
   readonly selectedCell?: ResultCellSelection;
@@ -101,7 +100,11 @@ function formatValue(value: unknown): string {
   }
 
   if (typeof value === 'object') {
-    return JSON.stringify(value);
+    try {
+      return JSON.stringify(value);
+    } catch {
+      return '[Object]';
+    }
   }
 
   return String(value);
@@ -443,7 +446,7 @@ function renderSession(session: ResultSessionViewModel, mainView: boolean): stri
   const statusClass = escapeHtml(session.status);
   const searchSummary =
     session.searchQuery.length > 0
-      ? `${session.searchMatchCount ?? session.visibleRows} matching row${(session.searchMatchCount ?? session.visibleRows) === 1 ? '' : 's'}`
+      ? `${session.visibleRows} matching row${session.visibleRows === 1 ? '' : 's'}`
       : `${session.visibleRows} visible row${session.visibleRows === 1 ? '' : 's'}`;
 
   const columns = session.columns

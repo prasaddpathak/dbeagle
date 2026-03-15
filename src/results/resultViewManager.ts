@@ -14,6 +14,7 @@ import {
   commands,
   env,
   window,
+  workspace,
 } from 'vscode';
 
 import type { DBeagleConfiguration } from '../config';
@@ -93,7 +94,6 @@ interface ResultSessionViewModel {
   readonly pageCountMaterialized: number;
   readonly pageAvailable: boolean;
   readonly searchQuery: string;
-  readonly searchMatchCount?: number;
   readonly sort?: ResultSortState;
   readonly filters: readonly ResultFilterState[];
   readonly selectedCell?: ResultCellSelection;
@@ -145,10 +145,20 @@ function createEditorKey(editor: TextEditor): string {
   return `${editor.document.uri.toString()}::${editor.viewColumn ?? 'active'}::${randomUUID()}`;
 }
 
-function buildDefaultExportUri(session: QueryResultSession, format: 'csv' | 'json'): Uri {
+function buildDefaultExportUri(session: QueryResultSession, format: 'csv' | 'json'): Uri | undefined {
   const baseName = session.getDocumentLabel().replace(/\.[^.]+$/, '') || 'query-results';
   const suffix = format === 'csv' ? 'csv' : 'json';
-  return Uri.file(path.join(process.cwd(), `${baseName}-${session.id.slice(0, 8)}.${suffix}`));
+  const documentUri = session.getDocumentUri();
+  const parentDirectory =
+    documentUri.scheme === 'file'
+      ? path.dirname(documentUri.fsPath)
+      : workspace.workspaceFolders?.[0]?.uri.fsPath;
+
+  if (!parentDirectory) {
+    return undefined;
+  }
+
+  return Uri.file(path.join(parentDirectory, `${baseName}-${session.id.slice(0, 8)}.${suffix}`));
 }
 
 function createNonce(): string {
@@ -172,7 +182,6 @@ class QueryResultSession {
   private completedAt: string | undefined;
   private sort: ResultSortState | undefined;
   private searchQuery = '';
-  private searchMatchCount: number | undefined;
   private selectedCell: ResultCellSelection | undefined;
   private pageAvailable = false;
   private materializedRows = 0;
@@ -263,6 +272,10 @@ class QueryResultSession {
 
   getDocumentLabel(): string {
     return getDocumentLabel(this.descriptor.editor);
+  }
+
+  getDocumentUri(): Uri {
+    return this.descriptor.editor.document.uri;
   }
 
   getEditor(): TextEditor {
@@ -366,7 +379,6 @@ class QueryResultSession {
     }
 
     const page = this.getCurrentPage(pageIndex, options);
-    this.searchMatchCount = this.searchQuery.length > 0 ? visibleRows : undefined;
 
     return {
       id: this.id,
@@ -395,7 +407,6 @@ class QueryResultSession {
       pageCountMaterialized: this.pageCountMaterialized,
       pageAvailable: this.pageAvailable,
       searchQuery: this.searchQuery,
-      searchMatchCount: this.searchMatchCount,
       sort: this.sort,
       filters: [...this.filters.entries()].map(([columnIndex, value]) => ({ columnIndex, value })),
       selectedCell: this.selectedCell,
