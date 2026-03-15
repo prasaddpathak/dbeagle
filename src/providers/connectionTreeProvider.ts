@@ -56,7 +56,7 @@ const ROOT_ITEMS: readonly ConnectionTreeItemState[] = [
 ];
 
 function buildIdentifierPath(...parts: readonly string[]): string {
-  return parts.map((part) => part.replaceAll('/', '//')).join('/');
+  return parts.map((part) => encodeURIComponent(part)).join('/');
 }
 
 function formatConnectionDescription(
@@ -208,6 +208,8 @@ export class ConnectionTreeProvider implements TreeDataProvider<ConnectionTreeIt
 
     const pending = loadChildren()
       .catch((error: unknown) => {
+        // Leave the first failed expansion visible, but allow the next expand to retry.
+        this.childCache.delete(cacheKey);
         const message = error instanceof Error ? error.message : 'Metadata loading failed.';
         if (!this.loadErrorKeys.has(cacheKey)) {
           this.loadErrorKeys.add(cacheKey);

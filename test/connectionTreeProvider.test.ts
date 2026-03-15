@@ -195,4 +195,25 @@ describe('ConnectionTreeProvider', () => {
       }),
     );
   });
+
+  it('retries metadata loading after a failed expansion', async () => {
+    const connectionManager = createConnectionManager();
+    const getCatalogs = vi
+      .fn()
+      .mockRejectedValueOnce(new Error('temporary metadata outage'))
+      .mockResolvedValueOnce([{ name: 'sales' }]);
+    const driverManager = createDriverManager({
+      getCatalogs,
+    });
+    const provider = new ConnectionTreeProvider(connectionManager, driverManager);
+
+    const [connectionItem] = await provider.getChildren();
+    const failedAttempt = await provider.getChildren(connectionItem);
+    expect(failedAttempt[0].label).toBe('Could not load metadata');
+    expect(showErrorMessage).toHaveBeenCalledWith('temporary metadata outage');
+
+    const secondAttempt = await provider.getChildren(connectionItem);
+    expect(getCatalogs).toHaveBeenCalledTimes(2);
+    expect(secondAttempt.map((item) => item.label)).toEqual(['sales']);
+  });
 });

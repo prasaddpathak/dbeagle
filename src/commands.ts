@@ -828,8 +828,6 @@ export function registerCommands(
     }),
     commands.registerCommand(COMMANDS.refreshSchema, async (value?: unknown) => {
       const targetConnectionId = isConnectionTreeRefreshArg(value) ? value.connectionId : undefined;
-      connectionTreeProvider.refresh(targetConnectionId);
-
       const activeConnection =
         targetConnectionId !== undefined
           ? connectionManager.getConnection(targetConnectionId)
@@ -844,6 +842,8 @@ export function registerCommands(
         await window.showInformationMessage(`Connect to ${activeConnection.name} before refreshing its schema.`);
         return;
       }
+
+      connectionTreeProvider.refresh(targetConnectionId);
 
       const driver = driverManager.getDriver(activeConnection);
       if (!driver) {

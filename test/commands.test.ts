@@ -414,4 +414,41 @@ describe('registerCommands', () => {
       'Connect to the selected database before previewing a table.',
     );
   });
+
+  it('does not refresh the tree when a targeted schema refresh uses an inactive connection', async () => {
+    const savedConnection = {
+      id: 'saved-1',
+      name: 'Warehouse',
+      driver: 'trino' as const,
+      host: 'localhost',
+      port: 8080,
+      ssl: true,
+    };
+    const refresh = vi.fn();
+
+    registerCommands(
+      {
+        getConnection: vi.fn().mockReturnValue(savedConnection),
+        isActiveConnection: vi.fn().mockReturnValue(false),
+        getActiveConnection: vi.fn().mockReturnValue(undefined),
+      } as unknown as import('../src/managers/connectionManager').ConnectionManager,
+      {
+        getDriver: vi.fn(),
+        getDriverDisplayName: vi.fn().mockReturnValue('Trino'),
+      } as unknown as import('../src/managers/driverManager').DriverManager,
+      {
+        refresh,
+      } as unknown as import('../src/providers/connectionTreeProvider').ConnectionTreeProvider,
+      {} as import('../src/native/nativeBinding').NativeBinding,
+    );
+
+    await registeredCommands.get(COMMANDS.refreshSchema)?.({
+      connectionId: savedConnection.id,
+    });
+
+    expect(refresh).not.toHaveBeenCalled();
+    expect(showInformationMessage).toHaveBeenCalledWith(
+      'Connect to Warehouse before refreshing its schema.',
+    );
+  });
 });
