@@ -12,4 +12,3 @@ TESTING.md
 node_modules/.cache/**
 native/index.js
 native/index.d.ts
-native/false

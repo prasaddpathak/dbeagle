@@ -10,7 +10,6 @@ module.exports = tseslint.config(
       'eslint.config.js',
       'native/index.js',
       'native/index.d.ts',
-      'native/false',
     ],
   },
   eslint.configs.recommended,
