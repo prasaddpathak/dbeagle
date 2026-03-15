@@ -587,7 +587,7 @@ export class ConnectionFormManager implements Disposable {
     if (host.length === 0) {
       throw new Error('A host is required.');
     }
-    if (/^https?:\/\//iu.test(host)) {
+    if (/^https?:\/\//i.test(host)) {
       throw new Error('Enter a host name without http:// or https://.');
     }
 

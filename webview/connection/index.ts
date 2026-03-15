@@ -101,7 +101,7 @@ function isNonNegativeInteger(value: string): boolean {
 }
 
 function hasHostScheme(value: string): boolean {
-  return /^https?:\/\//iu.test(value.trim());
+  return /^https?:\/\//i.test(value.trim());
 }
 
 function validateRecordBlock(value: string, label: string): string | undefined {

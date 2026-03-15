@@ -55,6 +55,8 @@ function normalizeRecord(value: Record<string, string> | undefined): Record<stri
 }
 
 function getConnectionSignature(connection: ConnectionConfig): string {
+  // Keep this list explicit so unrelated config growth does not churn connection reuse;
+  // add new connection-shaping fields here when ConnectionConfig changes.
   return JSON.stringify({
     id: connection.id,
     name: connection.name,
