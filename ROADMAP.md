@@ -99,29 +99,29 @@ All tasks are intentionally reset to unchecked so this document can serve as a c
   - [x] Validate SQL for read-only safety
   - [x] Create a streaming Rust result builder
   - [x] Stream pages from the driver directly into Rust
-  - [ ] Render the first page as soon as `pageSize` rows are materialized
-  - [ ] Keep the result view in a visible streaming state with live progress and cancel support
+  - [x] Render the first page as soon as `pageSize` rows are materialized
+  - [x] Keep the result view in a visible streaming state with live progress and cancel support
   - [ ] Finalize the store on completion, then enable full sort/filter/export/charting actions
 
 ### 1.10 Result View (Editor-Adjacent Grid)
 
-- [ ] Register a bottom-panel `WebviewViewProvider`
-- [ ] Maintain per-editor result state
-- [ ] Add a detach flow into a `WebviewPanel`
-- [ ] Treat the panel as an editor-adjacent result surface, not literal inline editor content
-- [ ] Show tabular results
-- [ ] Show a clear streaming / partial-results state while the query is still materializing
-- [ ] Show data-type-aware column headers
-- [ ] Add page-based navigation
-- [ ] Add column sorting
-- [ ] Add per-column filtering
-- [ ] Add column resizing
-- [ ] Add copy support
-- [ ] Add distinct NULL styling
-- [ ] Show row count and execution time
-- [ ] Export current results as CSV and JSON
-- [ ] Support keyboard navigation
-- [ ] Add in-result search
+- [x] Register a bottom-panel `WebviewViewProvider`
+- [x] Maintain per-editor result state
+- [x] Add a detach flow into a `WebviewPanel`
+- [x] Treat the panel as an editor-adjacent result surface, not literal inline editor content
+- [x] Show tabular results
+- [x] Show a clear streaming / partial-results state while the query is still materializing
+- [x] Show data-type-aware column headers
+- [x] Add page-based navigation
+- [x] Add column sorting
+- [x] Add per-column filtering
+- [x] Add column resizing
+- [x] Add copy support
+- [x] Add distinct NULL styling
+- [x] Show row count and execution time
+- [x] Export current results as CSV and JSON
+- [x] Support keyboard navigation
+- [x] Add in-result search
 
 ### 1.11 Basic Charting
 

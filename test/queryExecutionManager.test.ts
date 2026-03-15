@@ -190,19 +190,37 @@ function createManager(overrides: {
       })();
     }),
   } as unknown as import('../src/managers/driverManager').DriverManager;
-  const nativeBinding = {
-    createResultStore: () => ({
-      appendPage: vi.fn(() => 1),
-      finalize: vi.fn(),
-    }),
-  } as unknown as import('../src/native/nativeBinding').NativeBinding;
+  const createdSessions: Array<{
+    appendPage: ReturnType<typeof vi.fn>;
+    complete: ReturnType<typeof vi.fn>;
+    fail: ReturnType<typeof vi.fn>;
+    cancel: ReturnType<typeof vi.fn>;
+  }> = [];
+  const createSession = vi.fn(() => {
+    const session = {
+      appendPage: vi.fn(),
+      complete: vi.fn(),
+      fail: vi.fn(),
+      cancel: vi.fn(),
+    };
+    createdSessions.push(session);
+    return session;
+  });
 
   return {
-    manager: new QueryExecutionManager(driverManager, nativeBinding, historyState),
+    manager: new QueryExecutionManager(
+      driverManager,
+      historyState,
+      {
+        createSession,
+      } as unknown as import('../src/results/resultViewManager').ResultViewManager,
+    ),
     driverManager,
     historyState,
     createStreamQueryRequest,
     streamSqls,
+    createSession,
+    createdSessions,
   };
 }
 
@@ -245,7 +263,7 @@ describe('QueryExecutionManager', () => {
       statements: [{ index: 0, readOnly: true }],
     });
 
-    const { manager, createStreamQueryRequest, historyState } = createManager();
+    const { createdSessions, manager, createSession, createStreamQueryRequest, historyState } = createManager();
     const editor = createEditor('SELECT 1;\nSELECT 2', {
       start: new vscodeMocks.Position(1, 0),
       end: new vscodeMocks.Position(1, selectionText.length),
@@ -273,6 +291,20 @@ describe('QueryExecutionManager', () => {
       expect.objectContaining({
         pageSize: 1000,
         timeoutSeconds: 45,
+      }),
+    );
+    expect(createSession).toHaveBeenCalledWith(
+      expect.objectContaining({
+        connectionName: 'Warehouse',
+        sql: selectionText,
+        pageSize: 1000,
+      }),
+    );
+    expect(createdSessions[0]?.appendPage).toHaveBeenCalledTimes(1);
+    expect(createdSessions[0]?.complete).toHaveBeenCalledWith(
+      expect.objectContaining({
+        executionTimeMs: 25,
+        queryId: 'SELECT 2-query',
       }),
     );
     expect(historyState.update).toHaveBeenCalledWith(
@@ -424,7 +456,7 @@ describe('QueryExecutionManager', () => {
       statements: [{ index: 0, readOnly: true }],
     });
 
-    const { manager } = createManager({
+    const { createdSessions, manager } = createManager({
       stream: () =>
         (async function* () {
           yield* [];
@@ -450,6 +482,7 @@ describe('QueryExecutionManager', () => {
     });
 
     expect(result.outcome).toBe('failed');
+    expect(createdSessions[0]?.fail).toHaveBeenCalledWith('line 2:6: Column missing_table cannot be resolved');
     const diagnostic = vscodeMocks.diagnosticCollection.set.mock.calls[0][1][0];
     expect(diagnostic.range.start.line).toBe(1);
     expect(diagnostic.range.start.character).toBe(5);
