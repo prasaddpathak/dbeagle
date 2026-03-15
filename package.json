@@ -21,8 +21,12 @@
     "data"
   ],
   "activationEvents": [
+    "onCommand:dbeagle.addConnection",
     "onCommand:dbeagle.connect",
     "onCommand:dbeagle.disconnect",
+    "onCommand:dbeagle.editConnection",
+    "onCommand:dbeagle.removeConnection",
+    "onCommand:dbeagle.duplicateConnection",
     "onCommand:dbeagle.runQuery",
     "onCommand:dbeagle.refreshSchema",
     "onView:dbeagle.connections"
@@ -31,6 +35,11 @@
   "contributes": {
     "commands": [
       {
+        "command": "dbeagle.addConnection",
+        "title": "DBeagle: Add Connection",
+        "category": "DBeagle"
+      },
+      {
         "command": "dbeagle.connect",
         "title": "DBeagle: Connect",
         "category": "DBeagle"
@@ -38,6 +47,21 @@
       {
         "command": "dbeagle.disconnect",
         "title": "DBeagle: Disconnect",
+        "category": "DBeagle"
+      },
+      {
+        "command": "dbeagle.editConnection",
+        "title": "DBeagle: Edit Connection",
+        "category": "DBeagle"
+      },
+      {
+        "command": "dbeagle.removeConnection",
+        "title": "DBeagle: Remove Connection",
+        "category": "DBeagle"
+      },
+      {
+        "command": "dbeagle.duplicateConnection",
+        "title": "DBeagle: Duplicate Connection",
         "category": "DBeagle"
       },
       {
@@ -193,6 +217,11 @@
     "menus": {
       "view/title": [
         {
+          "command": "dbeagle.addConnection",
+          "when": "view == dbeagle.connections",
+          "group": "navigation"
+        },
+        {
           "command": "dbeagle.connect",
           "when": "view == dbeagle.connections",
           "group": "navigation"
@@ -200,6 +229,48 @@
         {
           "command": "dbeagle.refreshSchema",
           "when": "view == dbeagle.connections",
+          "group": "navigation"
+        }
+      ],
+      "view/item/context": [
+        {
+          "command": "dbeagle.connect",
+          "when": "view == dbeagle.connections && viewItem == dbeagle.connection.saved",
+          "group": "inline"
+        },
+        {
+          "command": "dbeagle.disconnect",
+          "when": "view == dbeagle.connections && viewItem == dbeagle.connection.active",
+          "group": "inline"
+        },
+        {
+          "command": "dbeagle.editConnection",
+          "when": "view == dbeagle.connections && viewItem == dbeagle.connection.saved",
+          "group": "navigation"
+        },
+        {
+          "command": "dbeagle.editConnection",
+          "when": "view == dbeagle.connections && viewItem == dbeagle.connection.active",
+          "group": "navigation"
+        },
+        {
+          "command": "dbeagle.duplicateConnection",
+          "when": "view == dbeagle.connections && viewItem == dbeagle.connection.saved",
+          "group": "navigation"
+        },
+        {
+          "command": "dbeagle.duplicateConnection",
+          "when": "view == dbeagle.connections && viewItem == dbeagle.connection.active",
+          "group": "navigation"
+        },
+        {
+          "command": "dbeagle.removeConnection",
+          "when": "view == dbeagle.connections && viewItem == dbeagle.connection.saved",
+          "group": "navigation"
+        },
+        {
+          "command": "dbeagle.removeConnection",
+          "when": "view == dbeagle.connections && viewItem == dbeagle.connection.active",
           "group": "navigation"
         }
       ]

@@ -1,4 +1,5 @@
 import {
+  Command,
   Event,
   EventEmitter,
   ThemeIcon,
@@ -7,6 +8,7 @@ import {
   TreeItemCollapsibleState,
 } from 'vscode';
 
+import { COMMANDS } from '../constants';
 import { ConnectionManager } from '../managers/connectionManager';
 
 interface ConnectionTreeItemState {
@@ -16,6 +18,8 @@ interface ConnectionTreeItemState {
   readonly collapsibleState: TreeItemCollapsibleState;
   readonly contextValue: string;
   readonly icon: ThemeIcon;
+  readonly connectionId?: string;
+  readonly command?: Command;
 }
 
 const ROOT_ITEMS: ConnectionTreeItemState[] = [
@@ -30,12 +34,16 @@ const ROOT_ITEMS: ConnectionTreeItemState[] = [
 ];
 
 export class ConnectionTreeItem extends TreeItem {
+  readonly connectionId?: string;
+
   constructor(readonly state: ConnectionTreeItemState) {
     super(state.label, state.collapsibleState);
     this.id = state.id;
     this.description = state.description;
     this.contextValue = state.contextValue;
     this.iconPath = state.icon;
+    this.connectionId = state.connectionId;
+    this.command = state.command;
   }
 }
 
@@ -79,6 +87,16 @@ export class ConnectionTreeProvider implements TreeDataProvider<ConnectionTreeIt
         collapsibleState: TreeItemCollapsibleState.None,
         contextValue: isActive ? 'dbeagle.connection.active' : 'dbeagle.connection.saved',
         icon: new ThemeIcon(isActive ? 'plug' : 'database'),
+        connectionId: connection.id,
+        command: {
+          command: COMMANDS.connect,
+          title: isActive ? 'Reconnect DBeagle Connection' : 'Connect DBeagle Connection',
+          arguments: [
+            {
+              connectionId: connection.id,
+            },
+          ],
+        },
       });
     });
   }

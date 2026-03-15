@@ -9,7 +9,11 @@ import {
 } from 'vscode';
 
 import { EXTENSION_PREFIX } from '../constants';
-import { ConnectionDraft, StoredConnectionConfig } from '../types/connections';
+import {
+  ConnectionDraft,
+  ConnectionPasswordUpdate,
+  StoredConnectionConfig,
+} from '../types/connections';
 
 function getConnectionSecretKey(connectionId: string): string {
   return `${EXTENSION_PREFIX}.connection.password.${connectionId}`;
@@ -92,6 +96,8 @@ export class ConnectionManager {
       schema: draft.schema,
       user: draft.user,
       ssl: draft.ssl,
+      properties: draft.properties,
+      headers: draft.headers,
       timeoutSeconds: draft.timeoutSeconds,
     };
 
@@ -108,6 +114,65 @@ export class ConnectionManager {
 
     this.onDidChangeConnectionsEmitter.fire();
     return storedConnection;
+  }
+
+  async updateConnection(
+    connectionId: string,
+    draft: ConnectionDraft,
+    passwordUpdate: ConnectionPasswordUpdate = { kind: 'preserve' },
+  ): Promise<StoredConnectionConfig> {
+    const existingConnection = this.getConnection(connectionId);
+    if (!existingConnection) {
+      throw new Error(`Connection ${connectionId} was not found.`);
+    }
+
+    const updatedConnection: StoredConnectionConfig = {
+      id: existingConnection.id,
+      name: draft.name,
+      driver: draft.driver,
+      host: draft.host,
+      port: draft.port,
+      catalog: draft.catalog,
+      schema: draft.schema,
+      user: draft.user,
+      ssl: draft.ssl,
+      properties: draft.properties,
+      headers: draft.headers,
+      timeoutSeconds: draft.timeoutSeconds,
+    };
+
+    const nextConnections = this.getConnections().map((connection) =>
+      connection.id === connectionId ? updatedConnection : connection,
+    );
+
+    await workspace
+      .getConfiguration(EXTENSION_PREFIX)
+      .update('connections', nextConnections, ConfigurationTarget.Global);
+
+    const secretKey = getConnectionSecretKey(connectionId);
+    if (passwordUpdate.kind === 'set') {
+      await this.context.secrets.store(secretKey, passwordUpdate.value);
+    } else if (passwordUpdate.kind === 'clear') {
+      await this.context.secrets.delete(secretKey);
+    }
+
+    this.onDidChangeConnectionsEmitter.fire();
+    return updatedConnection;
+  }
+
+  async removeConnection(connectionId: string): Promise<void> {
+    const nextConnections = this.getConnections().filter((connection) => connection.id !== connectionId);
+    await workspace
+      .getConfiguration(EXTENSION_PREFIX)
+      .update('connections', nextConnections, ConfigurationTarget.Global);
+
+    await this.context.secrets.delete(getConnectionSecretKey(connectionId));
+
+    if (this.activeConnectionId === connectionId) {
+      this.activeConnectionId = undefined;
+    }
+
+    this.onDidChangeConnectionsEmitter.fire();
   }
 
   async setActiveConnection(connectionId: string | undefined): Promise<void> {
