@@ -1,4 +1,9 @@
 dist/
 node_modules/
+target/
+native/*.node
+native/index.js
+native/index.d.ts
+native/false
 *.vsix
 *.tgz

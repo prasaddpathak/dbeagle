@@ -3,7 +3,15 @@ const tseslint = require('typescript-eslint');
 
 module.exports = tseslint.config(
   {
-    ignores: ['dist/**', 'node_modules/**', 'esbuild.mjs', 'eslint.config.js'],
+    ignores: [
+      'dist/**',
+      'node_modules/**',
+      'esbuild.mjs',
+      'eslint.config.js',
+      'native/index.js',
+      'native/index.d.ts',
+      'native/false',
+    ],
   },
   eslint.configs.recommended,
   ...tseslint.configs.recommended,

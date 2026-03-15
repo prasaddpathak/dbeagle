@@ -9,7 +9,7 @@ use napi::Error;
 use napi_derive::napi;
 pub use result_store::ResultStore;
 
-static RAYON_POOL: OnceLock<()> = OnceLock::new();
+static RAYON_POOL: OnceLock<Result<()>> = OnceLock::new();
 static CONFIGURED_THREADS: AtomicU32 = AtomicU32::new(0);
 
 #[napi]
@@ -32,14 +32,16 @@ pub fn configure_native_threads(thread_count: Option<u32>) -> Result<()> {
     return Ok(());
   }
 
-  RAYON_POOL
-    .get_or_try_init(|| {
+  let initialization_result = RAYON_POOL
+    .get_or_init(|| {
       rayon::ThreadPoolBuilder::new()
         .num_threads(thread_count as usize)
         .build_global()
         .map_err(|error| Error::from_reason(format!("Failed to initialize Rayon thread pool: {error}")))
-    })
-    .map(|_| {
-      CONFIGURED_THREADS.store(thread_count, Ordering::SeqCst);
-    })
+    });
+
+  initialization_result.clone()?;
+
+  CONFIGURED_THREADS.store(thread_count, Ordering::SeqCst);
+  Ok(())
 }
