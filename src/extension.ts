@@ -20,7 +20,7 @@ export async function activate(context: ExtensionContext): Promise<void> {
   const connectionManager = new ConnectionManager(context);
   const driverRegistry = new DriverRegistry([new TrinoDriver()]);
   const driverManager = new DriverManager(connectionManager, driverRegistry);
-  const connectionTreeProvider = new ConnectionTreeProvider(connectionManager);
+  const connectionTreeProvider = new ConnectionTreeProvider(connectionManager, driverManager);
   const connectionStatusBar = new ConnectionStatusBar(connectionManager);
 
   context.subscriptions.push(connectionStatusBar);

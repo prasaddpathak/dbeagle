@@ -65,6 +65,11 @@
         "category": "DBeagle"
       },
       {
+        "command": "dbeagle.previewTable",
+        "title": "DBeagle: Preview Table",
+        "category": "DBeagle"
+      },
+      {
         "command": "dbeagle.runQuery",
         "title": "DBeagle: Run Query",
         "category": "DBeagle"
@@ -244,6 +249,11 @@
           "group": "inline"
         },
         {
+          "command": "dbeagle.previewTable",
+          "when": "view == dbeagle.connections && (viewItem == dbeagle.table || viewItem == dbeagle.view)",
+          "group": "inline"
+        },
+        {
           "command": "dbeagle.editConnection",
           "when": "view == dbeagle.connections && viewItem == dbeagle.connection.saved",
           "group": "navigation"
@@ -272,6 +282,31 @@
           "command": "dbeagle.removeConnection",
           "when": "view == dbeagle.connections && viewItem == dbeagle.connection.active",
           "group": "navigation"
+        },
+        {
+          "command": "dbeagle.refreshSchema",
+          "when": "view == dbeagle.connections && viewItem == dbeagle.connection.active",
+          "group": "navigation@1"
+        },
+        {
+          "command": "dbeagle.refreshSchema",
+          "when": "view == dbeagle.connections && viewItem == dbeagle.catalog",
+          "group": "navigation@1"
+        },
+        {
+          "command": "dbeagle.refreshSchema",
+          "when": "view == dbeagle.connections && viewItem == dbeagle.schema",
+          "group": "navigation@1"
+        },
+        {
+          "command": "dbeagle.refreshSchema",
+          "when": "view == dbeagle.connections && (viewItem == dbeagle.table || viewItem == dbeagle.view)",
+          "group": "navigation@1"
+        },
+        {
+          "command": "dbeagle.previewTable",
+          "when": "view == dbeagle.connections && (viewItem == dbeagle.table || viewItem == dbeagle.view)",
+          "group": "navigation@2"
         }
       ]
     }

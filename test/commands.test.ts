@@ -307,4 +307,111 @@ describe('registerCommands', () => {
       'Tested and duplicated connection as Warehouse Copy.',
     );
   });
+
+  it('previews a table from the connection tree', async () => {
+    const activeConnection = {
+      id: 'saved-1',
+      name: 'Warehouse',
+      driver: 'trino' as const,
+      host: 'localhost',
+      port: 8080,
+      ssl: true,
+      timeoutSeconds: 45,
+    };
+    const execute = vi.fn().mockResolvedValue({
+      columns: [{ name: 'order_id' }, { name: 'status' }],
+      rows: [
+        [101, 'pending'],
+        [102, 'complete'],
+      ],
+      rowCount: 2,
+      executionTimeMs: 125,
+      truncated: false,
+    });
+    const createBoundedQueryRequest = vi.fn().mockReturnValue({
+      kind: 'bounded',
+      sql: 'SELECT * FROM "sales"."analytics"."orders" LIMIT 100',
+      rowLimit: 100,
+      purpose: 'preview',
+      timeoutSeconds: 45,
+    });
+
+    registerCommands(
+      {
+        getConnection: vi.fn().mockReturnValue(activeConnection),
+        isActiveConnection: vi.fn().mockReturnValue(true),
+      } as unknown as import('../src/managers/connectionManager').ConnectionManager,
+      {
+        execute,
+        createBoundedQueryRequest,
+        getDriver: vi.fn().mockReturnValue({ displayName: 'Trino' }),
+        getDriverDisplayName: vi.fn().mockReturnValue('Trino'),
+      } as unknown as import('../src/managers/driverManager').DriverManager,
+      {
+        refresh: vi.fn(),
+      } as unknown as import('../src/providers/connectionTreeProvider').ConnectionTreeProvider,
+      {} as import('../src/native/nativeBinding').NativeBinding,
+    );
+
+    await registeredCommands.get(COMMANDS.previewTable)?.({
+      connectionId: activeConnection.id,
+      catalog: 'sales',
+      schema: 'analytics',
+      table: 'orders',
+    });
+
+    expect(createBoundedQueryRequest).toHaveBeenCalledWith(
+      'SELECT * FROM "sales"."analytics"."orders" LIMIT 100',
+      expect.objectContaining({
+        rowLimit: 100,
+        purpose: 'preview',
+        timeoutSeconds: 45,
+      }),
+    );
+    expect(execute).toHaveBeenCalledWith(activeConnection, expect.objectContaining({ purpose: 'preview' }));
+    expect(showInformationMessage).toHaveBeenCalledWith(
+      expect.stringContaining('Previewed 2 rows from sales.analytics.orders.'),
+    );
+  });
+
+  it('requires an active connection before previewing a table', async () => {
+    const savedConnection = {
+      id: 'saved-1',
+      name: 'Warehouse',
+      driver: 'trino' as const,
+      host: 'localhost',
+      port: 8080,
+      ssl: true,
+    };
+    const execute = vi.fn();
+
+    registerCommands(
+      {
+        getConnection: vi.fn().mockReturnValue(savedConnection),
+        isActiveConnection: vi.fn().mockReturnValue(false),
+      } as unknown as import('../src/managers/connectionManager').ConnectionManager,
+      {
+        execute,
+        createBoundedQueryRequest: vi.fn(),
+        getDriver: vi.fn(),
+        getDriverDisplayName: vi.fn().mockReturnValue('Trino'),
+      } as unknown as import('../src/managers/driverManager').DriverManager,
+      {
+        refresh: vi.fn(),
+      } as unknown as import('../src/providers/connectionTreeProvider').ConnectionTreeProvider,
+      {} as import('../src/native/nativeBinding').NativeBinding,
+    );
+
+    await registeredCommands.get(COMMANDS.previewTable)?.({
+      connectionId: savedConnection.id,
+      catalog: 'sales',
+      schema: 'analytics',
+      table: 'orders',
+    });
+
+    expect(execute).not.toHaveBeenCalled();
+    expect(showWarningMessage).toHaveBeenCalledWith(
+      'Connect to the selected database before previewing a table.',
+    );
+  });
 });
