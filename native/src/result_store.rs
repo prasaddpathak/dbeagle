@@ -5,6 +5,7 @@ use std::sync::{Arc, RwLock, RwLockReadGuard, RwLockWriteGuard};
 
 use napi::bindgen_prelude::{Buffer, Result};
 use napi::Error;
+#[cfg(feature = "node-api")]
 use napi_derive::napi;
 use rayon::prelude::*;
 use regex::Regex;
@@ -51,54 +52,50 @@ struct PreparedSort {
   nulls: NullsPosition,
 }
 
-#[napi]
+#[cfg_attr(feature = "node-api", napi)]
 pub struct ResultStore {
   inner: Arc<RwLock<ResultStoreCore>>,
 }
 
-#[napi]
+pub struct BenchmarkStore {
+  inner: ResultStoreCore,
+}
+
 impl ResultStore {
-  #[napi(constructor)]
-  pub fn new() -> Self {
+  fn create() -> Self {
     Self {
       inner: Arc::new(RwLock::new(ResultStoreCore::default())),
     }
   }
 
-  #[napi]
-  pub fn append_page(&self, payload: Buffer) -> Result<u32> {
+  fn append_page_impl(&self, payload: Buffer) -> Result<u32> {
     let page: IngestPage = decode_payload(payload, "appendPage payload")?;
     let mut store = self.write_store()?;
     store.append_page(page)?;
     Ok(store.row_count as u32)
   }
 
-  #[napi]
-  pub fn finalize_store(&self) -> Result<()> {
+  fn finalize_store_impl(&self) -> Result<()> {
     let mut store = self.write_store()?;
     store.finalized = true;
     Ok(())
   }
 
-  #[napi]
-  pub fn is_finalized(&self) -> Result<bool> {
+  fn is_finalized_impl(&self) -> Result<bool> {
     Ok(self.read_store()?.finalized)
   }
 
-  #[napi]
-  pub fn row_count(&self) -> Result<u32> {
+  fn row_count_impl(&self) -> Result<u32> {
     Ok(self.read_store()?.row_count as u32)
   }
 
-  #[napi]
-  pub fn count_rows(&self, options: Option<Buffer>) -> Result<u32> {
+  fn count_rows_impl(&self, options: Option<Buffer>) -> Result<u32> {
     let view_options = self.decode_view_options(options)?;
     let store = self.read_store()?;
     Ok(store.build_view_indices(&view_options)?.len() as u32)
   }
 
-  #[napi]
-  pub fn get_page(&self, offset: u32, limit: u32, options: Option<Buffer>) -> Result<Buffer> {
+  fn get_page_impl(&self, offset: u32, limit: u32, options: Option<Buffer>) -> Result<Buffer> {
     let view_options = self.decode_view_options(options)?;
     let store = self.read_store()?;
     let indices = store.build_view_indices(&view_options)?;
@@ -106,36 +103,126 @@ impl ResultStore {
     encode_payload(&response)
   }
 
-  #[napi]
-  pub fn search(&self, payload: Buffer) -> Result<Buffer> {
+  fn search_impl(&self, payload: Buffer) -> Result<Buffer> {
     let query: SearchQuery = decode_payload(payload, "search payload")?;
     let store = self.read_store()?;
     let response = store.search_rows(query)?;
     encode_payload(&response)
   }
 
-  #[napi]
-  pub fn aggregate(&self, payload: Buffer) -> Result<Buffer> {
+  fn aggregate_impl(&self, payload: Buffer) -> Result<Buffer> {
     let request: AggregateRequest = decode_payload(payload, "aggregate payload")?;
     let store = self.read_store()?;
     let response = store.aggregate_rows(request)?;
     encode_payload(&response)
   }
 
-  #[napi]
-  pub fn export_csv(&self, path: String, options: Option<Buffer>) -> Result<u32> {
+  fn export_csv_impl(&self, path: String, options: Option<Buffer>) -> Result<u32> {
     let view_options = self.decode_view_options(options)?;
     let store = self.read_store()?;
     let rows_exported = store.export_csv(&path, &view_options)?;
     Ok(rows_exported as u32)
   }
 
-  #[napi]
-  pub fn export_json(&self, path: String, options: Option<Buffer>) -> Result<u32> {
+  fn export_json_impl(&self, path: String, options: Option<Buffer>) -> Result<u32> {
     let view_options = self.decode_view_options(options)?;
     let store = self.read_store()?;
     let rows_exported = store.export_json(&path, &view_options)?;
     Ok(rows_exported as u32)
+  }
+}
+
+#[cfg(feature = "node-api")]
+#[napi]
+impl ResultStore {
+  #[napi(constructor)]
+  pub fn new() -> Self {
+    Self::create()
+  }
+
+  #[napi]
+  pub fn append_page(&self, payload: Buffer) -> Result<u32> {
+    self.append_page_impl(payload)
+  }
+
+  #[napi]
+  pub fn finalize_store(&self) -> Result<()> {
+    self.finalize_store_impl()
+  }
+
+  #[napi]
+  pub fn is_finalized(&self) -> Result<bool> {
+    self.is_finalized_impl()
+  }
+
+  #[napi]
+  pub fn row_count(&self) -> Result<u32> {
+    self.row_count_impl()
+  }
+
+  #[napi]
+  pub fn count_rows(&self, options: Option<Buffer>) -> Result<u32> {
+    self.count_rows_impl(options)
+  }
+
+  #[napi]
+  pub fn get_page(&self, offset: u32, limit: u32, options: Option<Buffer>) -> Result<Buffer> {
+    self.get_page_impl(offset, limit, options)
+  }
+
+  #[napi]
+  pub fn search(&self, payload: Buffer) -> Result<Buffer> {
+    self.search_impl(payload)
+  }
+
+  #[napi]
+  pub fn aggregate(&self, payload: Buffer) -> Result<Buffer> {
+    self.aggregate_impl(payload)
+  }
+
+  #[napi]
+  pub fn export_csv(&self, path: String, options: Option<Buffer>) -> Result<u32> {
+    self.export_csv_impl(path, options)
+  }
+
+  #[napi]
+  pub fn export_json(&self, path: String, options: Option<Buffer>) -> Result<u32> {
+    self.export_json_impl(path, options)
+  }
+}
+
+impl BenchmarkStore {
+  pub fn new() -> Self {
+    Self {
+      inner: ResultStoreCore::default(),
+    }
+  }
+
+  pub fn append_page(&mut self, payload: &[u8]) -> Result<u32> {
+    let page: IngestPage = decode_payload(payload, "appendPage payload")?;
+    self.inner.append_page(page)?;
+    Ok(self.inner.row_count as u32)
+  }
+
+  pub fn finalize(&mut self) {
+    self.inner.finalized = true;
+  }
+
+  pub fn count_rows(&self, options: Option<&[u8]>) -> Result<u32> {
+    let view_options = decode_view_options(options)?;
+    Ok(self.inner.build_view_indices(&view_options)?.len() as u32)
+  }
+
+  pub fn get_page(&self, offset: usize, limit: usize, options: Option<&[u8]>) -> Result<Vec<u8>> {
+    let view_options = decode_view_options(options)?;
+    let indices = self.inner.build_view_indices(&view_options)?;
+    let response = self.inner.build_page_response(offset, limit, &indices);
+    encode_payload_bytes(&response)
+  }
+
+  pub fn export_csv(&self, path: String, options: Option<&[u8]>) -> Result<u32> {
+    let view_options = decode_view_options(options)?;
+    Ok(self.inner.export_csv(&path, &view_options)? as u32)
   }
 }
 
@@ -160,6 +247,13 @@ impl ResultStore {
       .transpose()
       .map(|options| options.unwrap_or_default())
   }
+}
+
+fn decode_view_options(payload: Option<&[u8]>) -> Result<ViewOptions> {
+  payload
+    .map(|buffer| decode_payload(buffer, "view options"))
+    .transpose()
+    .map(|options| options.unwrap_or_default())
 }
 
 impl ResultStoreCore {
@@ -646,7 +740,7 @@ impl ResultStoreCore {
   }
 }
 
-fn decode_payload<T>(payload: Buffer, label: &str) -> Result<T>
+fn decode_payload<T>(payload: impl AsRef<[u8]>, label: &str) -> Result<T>
 where
   T: serde::de::DeserializeOwned,
 {
@@ -655,14 +749,20 @@ where
   })
 }
 
+fn encode_payload_bytes<T>(value: &T) -> Result<Vec<u8>>
+where
+  T: Serialize,
+{
+  rmp_serde::to_vec_named(value).map_err(|error| {
+    Error::from_reason(format!("Failed to encode response as MessagePack: {error}"))
+  })
+}
+
 fn encode_payload<T>(value: &T) -> Result<Buffer>
 where
   T: Serialize,
 {
-  let encoded = rmp_serde::to_vec_named(value).map_err(|error| {
-    Error::from_reason(format!("Failed to encode response as MessagePack: {error}"))
-  })?;
-  Ok(encoded.into())
+  Ok(encode_payload_bytes(value)?.into())
 }
 
 fn normalize_text(value: &str, case_sensitive: bool) -> String {
