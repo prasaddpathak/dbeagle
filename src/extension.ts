@@ -1,5 +1,6 @@
 import { ExtensionContext, window } from 'vscode';
 
+import { ConnectionFormManager } from './connectionForm/connectionFormManager';
 import { getConfiguration } from './config';
 import { registerCommands } from './commands';
 import { VIEW_IDS } from './constants';
@@ -23,6 +24,12 @@ export async function activate(context: ExtensionContext): Promise<void> {
   const driverRegistry = new DriverRegistry([new TrinoDriver()]);
   const driverManager = new DriverManager(connectionManager, driverRegistry);
   const connectionTreeProvider = new ConnectionTreeProvider(connectionManager, driverManager);
+  const connectionFormManager = new ConnectionFormManager(
+    context,
+    connectionManager,
+    driverManager,
+    connectionTreeProvider,
+  );
   const resultViewManager = new ResultViewManager(context, nativeBinding, getConfiguration);
   const queryExecutionManager = new QueryExecutionManager(
     driverManager,
@@ -32,6 +39,7 @@ export async function activate(context: ExtensionContext): Promise<void> {
   const connectionStatusBar = new ConnectionStatusBar(connectionManager, queryExecutionManager);
 
   context.subscriptions.push(connectionStatusBar);
+  context.subscriptions.push(connectionFormManager);
   context.subscriptions.push(resultViewManager);
   context.subscriptions.push(queryExecutionManager);
 
@@ -46,6 +54,7 @@ export async function activate(context: ExtensionContext): Promise<void> {
       connectionManager,
       driverManager,
       connectionTreeProvider,
+      connectionFormManager,
       nativeBinding,
       queryExecutionManager,
       resultViewManager,

@@ -1,0 +1,70 @@
+export type ConnectionFormMode = 'create' | 'edit' | 'duplicate';
+
+export type ConnectionFormAction = 'test' | 'save' | 'saveAndConnect';
+
+export type ConnectionFormPasswordMode = 'preserve' | 'set' | 'clear';
+
+export interface ConnectionFormValues {
+  readonly name: string;
+  readonly driver: 'trino';
+  readonly host: string;
+  readonly port: string;
+  readonly catalog: string;
+  readonly schema: string;
+  readonly user: string;
+  readonly password: string;
+  readonly passwordMode: ConnectionFormPasswordMode;
+  readonly ssl: boolean;
+  readonly headers: string;
+  readonly properties: string;
+  readonly timeoutSeconds: string;
+}
+
+export interface ConnectionFormPasswordOption {
+  readonly value: ConnectionFormPasswordMode;
+  readonly label: string;
+  readonly description: string;
+}
+
+export interface ConnectionFormActionLabelSet {
+  readonly test: string;
+  readonly save: string;
+  readonly saveAndConnect: string;
+}
+
+export interface ConnectionFormInitializeMessage {
+  readonly type: 'initialize';
+  readonly mode: ConnectionFormMode;
+  readonly title: string;
+  readonly description: string;
+  readonly driverLabel: string;
+  readonly driverLocked: boolean;
+  readonly preferredAction: Extract<ConnectionFormAction, 'save' | 'saveAndConnect'>;
+  readonly passwordOptions: readonly ConnectionFormPasswordOption[];
+  readonly actionLabels: ConnectionFormActionLabelSet;
+  readonly form: ConnectionFormValues;
+  readonly advancedInitiallyExpanded: boolean;
+}
+
+export interface ConnectionFormActionStateMessage {
+  readonly type: 'actionState';
+  readonly action: ConnectionFormAction;
+  readonly status: 'running' | 'success' | 'error';
+  readonly message: string;
+}
+
+export type ConnectionFormOutboundMessage =
+  | ConnectionFormInitializeMessage
+  | ConnectionFormActionStateMessage;
+
+export interface ConnectionFormReadyMessage {
+  readonly type: 'ready';
+}
+
+export interface ConnectionFormRunActionMessage {
+  readonly type: 'runAction';
+  readonly action: ConnectionFormAction;
+  readonly form: ConnectionFormValues;
+}
+
+export type ConnectionFormInboundMessage = ConnectionFormReadyMessage | ConnectionFormRunActionMessage;
