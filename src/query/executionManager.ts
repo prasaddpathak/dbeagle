@@ -114,7 +114,7 @@ function statementLabel(statementIndex: number, totalStatements: number): string
 }
 
 function offsetAtLineAndColumn(text: string, location: QueryLocation): number {
-  if (location.line <= 1 && location.column <= 1) {
+  if (location.line === 1 && location.column === 1) {
     return 0;
   }
 
@@ -210,7 +210,7 @@ function toDiagnosticRange(
   const absoluteOffset = baseOffset + offsetAtLineAndColumn(sql, location);
   const start = document.positionAt(absoluteOffset);
   const line = document.lineAt(start.line);
-  const endCharacter = Math.min(start.character + 1, Math.max(line.text.length, start.character + 1));
+  const endCharacter = Math.min(start.character + 1, line.text.length);
 
   return new Range(start, new Position(start.line, endCharacter));
 }

@@ -38,8 +38,7 @@ export class QueryHistoryStore {
 
   async record(entry: QueryHistoryEntry): Promise<void> {
     const history = this.getAll();
-    history.unshift(entry);
-    await this.state.update(QUERY_HISTORY_KEY, history.slice(0, this.limit));
+    await this.state.update(QUERY_HISTORY_KEY, [entry, ...history].slice(0, this.limit));
   }
 
   getAll(): QueryHistoryEntry[] {

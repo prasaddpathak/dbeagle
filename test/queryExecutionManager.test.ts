@@ -455,4 +455,54 @@ describe('QueryExecutionManager', () => {
     expect(diagnostic.range.start.character).toBe(5);
     expect(result.message).toContain('Query failed for Warehouse.');
   });
+
+  it('clamps diagnostic ranges when the reported column is past the line end', async () => {
+    sqlParserMocks.splitStatements.mockReturnValue([
+      {
+        index: 0,
+        text: 'SELECT 1\nFROM x',
+        startOffset: 0,
+        endOffset: 15,
+        terminated: false,
+      },
+    ]);
+    sqlParserMocks.parseSql.mockReturnValue({
+      statements: [{ statementType: 'query' }],
+    });
+    sqlParserMocks.checkReadOnly.mockReturnValue({
+      readOnly: true,
+      statements: [{ index: 0, readOnly: true }],
+    });
+
+    const { manager } = createManager({
+      stream: () =>
+        (async function* () {
+          yield* [];
+          throw new Error('line 2:100: Column x cannot be resolved');
+        })(),
+    });
+    const editor = createEditor('SELECT 1\nFROM x');
+
+    const result = await manager.executeEditorQuery(editor as never, connection, {
+      executeOnSelection: true,
+      resultGridPageSize: 1000,
+      queryTimeoutSeconds: 300,
+      blockMutations: true,
+      resultGridMaxRows: 100000,
+      resultGridDefaultView: 'grid',
+      resultGridDetachPosition: 'beside',
+      cacheTtlSeconds: 300,
+      completionEnabled: true,
+      keywordCompletionEnabled: true,
+      chartDefaultType: 'bar',
+      chartRespectTheme: true,
+      nativeThreads: 0,
+    });
+
+    expect(result.outcome).toBe('failed');
+    const diagnostic = vscodeMocks.diagnosticCollection.set.mock.calls[0][1][0];
+    expect(diagnostic.range.start.line).toBe(1);
+    expect(diagnostic.range.start.character).toBe(6);
+    expect(diagnostic.range.end.character).toBe(6);
+  });
 });
