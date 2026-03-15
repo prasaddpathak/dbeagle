@@ -30,6 +30,8 @@ interface InternalTrinoClientConfig {
 }
 
 type TrinoWithInternals = Pick<Trino, 'query' | 'cancel'> & {
+  // `trino-client` does not expose timeout or agent configuration hooks publicly,
+  // so phase 1.6 adapts the current internal client config in one place.
   readonly client: {
     readonly clientConfig: InternalTrinoClientConfig;
   };
@@ -111,7 +113,7 @@ function toPage(
   columns: QueryResult['columns'],
   rows: readonly (readonly unknown[])[],
   isLast: boolean,
-  result: TrinoQueryResult,
+  result: Pick<TrinoQueryResult, 'id' | 'stats'>,
 ): QueryResultPage {
   return {
     columns,
@@ -156,20 +158,22 @@ export class TrinoDriver implements DatabaseDriver {
   } as const;
 
   private readonly runtimeStates = new Map<string, TrinoRuntimeState>();
+  private readonly inFlightConnections = new Map<string, Promise<DatabaseConnection>>();
 
   async connect(config: ConnectionConfig): Promise<DatabaseConnection> {
-    const state = this.createRuntimeState(config);
-
-    try {
-      await this.runHealthCheck(state, config.timeoutSeconds);
-    } catch (error) {
-      this.disposeRuntimeState(state);
-      throw error;
+    const inFlightConnection = this.inFlightConnections.get(config.id);
+    if (inFlightConnection) {
+      return inFlightConnection;
     }
 
-    this.destroyRuntimeState(state.connection.id);
-    this.runtimeStates.set(state.connection.id, state);
-    return state.connection;
+    const connectionPromise = this.connectInternal(config).finally(() => {
+      if (this.inFlightConnections.get(config.id) === connectionPromise) {
+        this.inFlightConnections.delete(config.id);
+      }
+    });
+
+    this.inFlightConnections.set(config.id, connectionPromise);
+    return connectionPromise;
   }
 
   async disconnect(connection: DatabaseConnection): Promise<void> {
@@ -259,82 +263,85 @@ export class TrinoDriver implements DatabaseDriver {
   async *stream(connection: DatabaseConnection, request: StreamQueryRequest): AsyncIterable<QueryResultPage> {
     const state = this.requireRuntimeState(connection);
     const timeoutSeconds = request.timeoutSeconds ?? connection.config.timeoutSeconds;
-    const clientConfig = state.client.client.clientConfig;
-    const previousTimeout = clientConfig.timeout;
-    clientConfig.timeout = normalizeTimeoutMs(timeoutSeconds);
-    const iterator = await state.client.query(buildQuery(connection.config, request.sql));
-    const lifecycle = this.createQueryLifecycle(request.abortSignal, timeoutSeconds);
-    const bufferedRows: (readonly unknown[])[] = [];
-    let columns: QueryResult['columns'] = [];
-    let pageNumber = 0;
-    let producedPage = false;
-    let pendingFullPage: QueryResultPage | undefined;
+    const streamPages = async function* (driver: TrinoDriver): AsyncGenerator<QueryResultPage> {
+      const iterator = await state.client.query(buildQuery(connection.config, request.sql));
+      const lifecycle = driver.createQueryLifecycle(request.abortSignal, timeoutSeconds);
+      const bufferedRows: (readonly unknown[])[] = [];
+      let columns: QueryResult['columns'] = [];
+      let pageNumber = 0;
+      let producedPage = false;
+      let pendingFullPage: QueryResultPage | undefined;
 
-    try {
-      while (true) {
-        const nextResult = await iterator.next();
-        const result = nextResult.value;
-        if (!result) {
-          break;
-        }
-
-        this.captureQueryId(lifecycle, result, connection);
-        throwIfQueryFailed(result);
-        columns = toColumns(result, columns);
-
-        const rows = toRows(result);
-        if (pendingFullPage && (!nextResult.done || rows.length > 0)) {
-          yield pendingFullPage;
-          producedPage = true;
-          pendingFullPage = undefined;
-        }
-
-        for (let rowIndex = 0; rowIndex < rows.length; rowIndex += 1) {
-          bufferedRows.push(rows[rowIndex]);
-          if (bufferedRows.length !== request.pageSize) {
-            continue;
+      try {
+        while (true) {
+          const nextResult = await iterator.next();
+          const result = nextResult.value;
+          if (!result) {
+            break;
           }
 
-          const pageRows = bufferedRows.splice(0, bufferedRows.length);
-          const page = toPage(pageNumber, columns, pageRows, false, result);
-          const hasMoreRowsInCurrentBatch = rowIndex < rows.length - 1;
-          pageNumber += 1;
+          driver.captureQueryId(lifecycle, result, connection);
+          throwIfQueryFailed(result);
+          columns = toColumns(result, columns);
 
-          if (hasMoreRowsInCurrentBatch) {
-            yield page;
+          const rows = toRows(result);
+          if (pendingFullPage && (!nextResult.done || rows.length > 0)) {
+            yield pendingFullPage;
             producedPage = true;
-            continue;
+            pendingFullPage = undefined;
+          }
+
+          for (let rowIndex = 0; rowIndex < rows.length; rowIndex += 1) {
+            bufferedRows.push(rows[rowIndex]);
+            if (bufferedRows.length !== request.pageSize) {
+              continue;
+            }
+
+            const pageRows = bufferedRows.splice(0, bufferedRows.length);
+            const page = toPage(pageNumber, columns, pageRows, false, result);
+            const hasMoreRowsInCurrentBatch = rowIndex < rows.length - 1;
+            pageNumber += 1;
+
+            if (hasMoreRowsInCurrentBatch) {
+              yield page;
+              producedPage = true;
+              continue;
+            }
+
+            if (nextResult.done) {
+              yield { ...page, isLast: true };
+              producedPage = true;
+            } else {
+              pendingFullPage = page;
+            }
           }
 
           if (nextResult.done) {
-            yield { ...page, isLast: true };
-            producedPage = true;
-          } else {
-            pendingFullPage = page;
+            break;
           }
+
+          driver.throwIfCancelledOrTimedOut(lifecycle, timeoutSeconds);
         }
 
-        if (nextResult.done) {
-          break;
+        if (pendingFullPage) {
+          yield { ...pendingFullPage, isLast: true };
+          producedPage = true;
+        } else if (bufferedRows.length > 0 || !producedPage) {
+          yield toPage(
+            pageNumber,
+            columns,
+            [...bufferedRows],
+            true,
+            // No final Trino payload exists here; only the query id matters for the terminal page metadata.
+            { id: lifecycle.queryId ?? connection.id, stats: undefined },
+          );
         }
-
-        this.throwIfCancelledOrTimedOut(lifecycle, timeoutSeconds);
+      } finally {
+        lifecycle.dispose();
       }
+    };
 
-      if (pendingFullPage) {
-        yield { ...pendingFullPage, isLast: true };
-        producedPage = true;
-      } else if (bufferedRows.length > 0 || !producedPage) {
-        const lastResult = {
-          id: lifecycle.queryId ?? connection.id,
-          stats: undefined,
-        } as TrinoQueryResult;
-        yield toPage(pageNumber, columns, [...bufferedRows], true, lastResult);
-      }
-    } finally {
-      lifecycle.dispose();
-      clientConfig.timeout = previousTimeout;
-    }
+    yield* this.withClientTimeoutStream(state, timeoutSeconds, () => streamPages(this));
   }
 
   async cancel(connection: DatabaseConnection, queryId: string): Promise<void> {
@@ -459,6 +466,7 @@ export class TrinoDriver implements DatabaseDriver {
       auth: password && user ? new BasicAuth(user, password) : undefined,
       session: config.properties,
       extraHeaders: config.headers,
+      // Phase 1.6 keeps TLS validation strict; finer certificate controls belong with future advanced connection settings.
       ssl: config.ssl ? { rejectUnauthorized: true } : undefined,
     }) as unknown as TrinoWithInternals;
 
@@ -486,6 +494,21 @@ export class TrinoDriver implements DatabaseDriver {
 
     this.disposeRuntimeState(state);
     this.runtimeStates.delete(connectionId);
+  }
+
+  private async connectInternal(config: ConnectionConfig): Promise<DatabaseConnection> {
+    const state = this.createRuntimeState(config);
+
+    try {
+      await this.runHealthCheck(state, config.timeoutSeconds);
+    } catch (error) {
+      this.disposeRuntimeState(state);
+      throw error;
+    }
+
+    this.destroyRuntimeState(state.connection.id);
+    this.runtimeStates.set(state.connection.id, state);
+    return state.connection;
   }
 
   private requireRuntimeState(connection: DatabaseConnection): TrinoRuntimeState {
@@ -518,6 +541,22 @@ export class TrinoDriver implements DatabaseDriver {
 
     try {
       return await action();
+    } finally {
+      clientConfig.timeout = previousTimeout;
+    }
+  }
+
+  private async *withClientTimeoutStream<T>(
+    state: TrinoRuntimeState,
+    timeoutSeconds: number | undefined,
+    action: () => AsyncGenerator<T>,
+  ): AsyncGenerator<T> {
+    const clientConfig = state.client.client.clientConfig;
+    const previousTimeout = clientConfig.timeout;
+    clientConfig.timeout = normalizeTimeoutMs(timeoutSeconds);
+
+    try {
+      yield* action();
     } finally {
       clientConfig.timeout = previousTimeout;
     }
