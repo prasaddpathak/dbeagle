@@ -38,12 +38,12 @@ All tasks are intentionally reset to unchecked so this document can serve as a c
 ### 1.4 CI/CD + Cross-Compilation
 
 - [x] Add GitHub Actions CI for lint, typecheck, Rust tests, Rust benchmarks, and Vitest
-- [x] Add a release workflow with cross-compilation targets for macOS, Linux, and Windows
-- [x] Package platform-specific VSIX builds in CI
-- [x] Build the WASM parser once and include it in all VSIX artifacts
+- [ ] Add a release workflow with cross-compilation targets for macOS, Linux, and Windows
+- [ ] Package platform-specific VSIX builds in CI
+- [ ] Build the WASM parser once and include it in all VSIX artifacts
 - [x] Use a performance-oriented Cargo release profile
 - [x] Gate pull requests on benchmark regressions
-- [x] Publish platform-specific VSIXs to the VS Code Marketplace
+- [ ] Publish platform-specific VSIXs to the VS Code Marketplace
 
 ### 1.5 Driver Abstraction Layer
 
