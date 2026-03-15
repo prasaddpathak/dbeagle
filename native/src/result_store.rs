@@ -993,9 +993,13 @@ fn sample_evenly<T>(values: Vec<T>, limit: usize) -> Vec<T> {
   }
 
   let last_index = values.len() - 1;
-  let step = last_index as f64 / (limit - 1) as f64;
+  let denominator = (limit - 1) as u128;
+  let last_index_u128 = last_index as u128;
   let mut selected_indices = (0..limit)
-    .map(|index| ((index as f64 * step).round() as usize).min(last_index))
+    .map(|index| {
+      let numerator = (index as u128 * last_index_u128 * 2) + denominator;
+      ((numerator / (denominator * 2)) as usize).min(last_index)
+    })
     .collect::<Vec<_>>();
   selected_indices.dedup();
 

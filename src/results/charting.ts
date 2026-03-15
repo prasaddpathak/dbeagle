@@ -4,6 +4,9 @@ export type ResultViewMode = 'grid' | 'chart';
 export type ResultChartType = 'bar' | 'line' | 'pie' | 'scatter';
 export type ChartColumnRole = 'numeric' | 'temporal' | 'categorical' | 'unknown';
 
+export const RESULT_VIEW_MODES: readonly ResultViewMode[] = ['grid', 'chart'];
+export const RESULT_CHART_TYPES: readonly ResultChartType[] = ['bar', 'line', 'pie', 'scatter'];
+
 export interface ChartColumnOption {
   readonly index: number;
   readonly name: string;
@@ -26,6 +29,14 @@ const numericTypePattern =
   /\b(tinyint|smallint|integer|int|bigint|real|double|decimal|numeric|float|number)\b/i;
 const temporalTypePattern = /\b(date|time|timestamp)\b/i;
 const complexTypePattern = /\b(array|map|row|json|variant|object)\b/i;
+
+export function isResultViewMode(value: string): value is ResultViewMode {
+  return RESULT_VIEW_MODES.includes(value as ResultViewMode);
+}
+
+export function isResultChartType(value: string): value is ResultChartType {
+  return RESULT_CHART_TYPES.includes(value as ResultChartType);
+}
 
 export function detectChartCapability(
   columns: readonly ColumnMetadata[],
@@ -87,7 +98,7 @@ export function detectChartCapability(
       : fallbackXOptions[0]?.index;
   const recommendedYColumnIndex =
     recommendedType === 'scatter'
-      ? numericOptions.find((column) => column.index !== recommendedXColumnIndex)?.index
+      ? findDistinctNumericOptionIndex(numericOptions, recommendedXColumnIndex)
       : numericOptions.find((column) => column.index !== recommendedXColumnIndex)?.index ??
         numericOptions[0]?.index;
 
@@ -125,4 +136,12 @@ function detectColumnRole(column: ColumnMetadata): ChartColumnRole {
   }
 
   return 'categorical';
+}
+
+function findDistinctNumericOptionIndex(
+  numericOptions: readonly ChartColumnOption[],
+  selectedIndex: number | undefined,
+): number | undefined {
+  const fallbackIndex = selectedIndex ?? -1;
+  return numericOptions.find((column) => column.index !== fallbackIndex)?.index;
 }

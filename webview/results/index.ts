@@ -1,3 +1,8 @@
+import {
+  RESULT_CHART_TYPES,
+  isResultChartType,
+  isResultViewMode,
+} from '../../src/results/charting';
 import type { ChartColumnOption, ResultChartType, ResultViewMode } from '../../src/results/charting';
 
 declare global {
@@ -566,11 +571,9 @@ function renderViewToggle(session: ResultSessionViewModel): string {
 }
 
 function renderChartTypeToggle(session: ResultSessionViewModel): string {
-  const types: readonly ResultChartType[] = ['bar', 'line', 'pie', 'scatter'];
-
   return `
     <div class="segmented" role="tablist" aria-label="Chart type">
-      ${types
+      ${RESULT_CHART_TYPES
         .map(
           (chartType) => `
             <button
@@ -1059,13 +1062,19 @@ function bindEvents(): void {
 
   root.querySelectorAll<HTMLButtonElement>('[data-view-mode]').forEach((button) => {
     button.addEventListener('click', () => {
-      postMessage({ type: 'setViewMode', viewMode: button.dataset.viewMode });
+      const { viewMode } = button.dataset;
+      if (viewMode && isResultViewMode(viewMode)) {
+        postMessage({ type: 'setViewMode', viewMode });
+      }
     });
   });
 
   root.querySelectorAll<HTMLButtonElement>('[data-chart-type]').forEach((button) => {
     button.addEventListener('click', () => {
-      postMessage({ type: 'setChartType', chartType: button.dataset.chartType });
+      const { chartType } = button.dataset;
+      if (chartType && isResultChartType(chartType)) {
+        postMessage({ type: 'setChartType', chartType });
+      }
     });
   });
 

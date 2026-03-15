@@ -30,7 +30,7 @@ import type {
   NativeBinding,
 } from '../native/nativeBinding';
 import type { ChartCapability, ChartColumnOption, ResultChartType, ResultViewMode } from './charting';
-import { detectChartCapability } from './charting';
+import { detectChartCapability, isResultChartType, isResultViewMode } from './charting';
 
 export interface ResultSessionDescriptor {
   readonly editor: TextEditor;
@@ -417,8 +417,12 @@ class QueryResultSession {
       return;
     }
 
+    const previousChartType = this.chartType;
     this.chartType = chartType;
     this.syncChartState();
+    if (chartType === 'scatter' && previousChartType !== 'scatter') {
+      this.ensureScatterAxesDiffer();
+    }
     this.clearChartCache();
     this.onChange(this);
   }
@@ -724,6 +728,20 @@ class QueryResultSession {
     }
   }
 
+  private ensureScatterAxesDiffer(): void {
+    if (this.chartType !== 'scatter' || this.chartXColumnIndex === undefined) {
+      return;
+    }
+
+    if (this.chartXColumnIndex !== this.chartYColumnIndex) {
+      return;
+    }
+
+    this.chartYColumnIndex = this
+      .getChartYOptions()
+      .find((option) => option.index !== this.chartXColumnIndex)?.index;
+  }
+
   private getChartXOptions(): readonly ChartColumnOption[] {
     if (this.chartType === 'scatter') {
       return this.chartCapability.xOptions.filter((option) => option.role === 'numeric');
@@ -928,7 +946,9 @@ export class ResultViewManager implements WebviewViewProvider {
         session.requestPage(rawMessage.pageIndex);
         break;
       case 'setViewMode':
-        session.setViewMode(rawMessage.viewMode);
+        if (isResultViewMode(rawMessage.viewMode)) {
+          session.setViewMode(rawMessage.viewMode);
+        }
         break;
       case 'toggleSort':
         session.toggleSort(rawMessage.columnIndex);
@@ -940,7 +960,9 @@ export class ResultViewManager implements WebviewViewProvider {
         session.setSearchQuery(rawMessage.query);
         break;
       case 'setChartType':
-        session.setChartType(rawMessage.chartType);
+        if (isResultChartType(rawMessage.chartType)) {
+          session.setChartType(rawMessage.chartType);
+        }
         break;
       case 'setChartMapping':
         session.setChartMapping(rawMessage.xColumnIndex, rawMessage.yColumnIndex);
