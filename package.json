@@ -287,6 +287,9 @@
     "lint": "eslint .",
     "native:test": "cargo test --manifest-path native/Cargo.toml",
     "parser:test": "cargo test -p dbeagle_sql_parser",
+    "test:unit": "vitest run",
+    "bench:rust": "node ./scripts/check-rust-benchmarks.mjs",
+    "package:vsix": "node ./scripts/package-vsix.mjs",
     "package": "vsce package",
     "prepublishOnly": "npm run typecheck && npm run build:native:release && npm run build:sql-parser:release && node ./esbuild.mjs"
   },
@@ -300,7 +303,8 @@
     "esbuild": "^0.25.1",
     "eslint": "^9.22.0",
     "typescript": "^5.8.2",
-    "typescript-eslint": "^8.25.0"
+    "typescript-eslint": "^8.25.0",
+    "vitest": "^3.2.4"
   },
   "dependencies": {
     "@msgpack/msgpack": "^3.1.2"

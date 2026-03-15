@@ -8,7 +8,7 @@ The plan assumes three layers of validation:
 2. TypeScript unit tests for orchestration and VS Code-facing logic
 3. Integration tests for the end-to-end extension workflow
 
-CI should enforce type safety, correctness, and performance regressions before release packaging.
+CI currently enforces type safety and correctness. Performance benchmarks are kept as a manual local check until the benchmark runtime is short enough for routine CI use.
 
 ## Rust Unit Tests (`cargo test`)
 
@@ -39,7 +39,7 @@ CI should enforce type safety, correctness, and performance regressions before r
 
 ## Performance Benchmarks (`test/bench/`)
 
-Automated benchmarks should run via `cargo bench` and a Vitest harness that calls the native module.
+Benchmarks should run via `cargo bench` and a Vitest harness that calls the native module. For now, they are intended for manual local runs such as `npm run bench:rust`.
 
 | Benchmark | Target | Fail Threshold |
 | --- | --- | --- |
@@ -53,7 +53,7 @@ Automated benchmarks should run via `cargo bench` and a Vitest harness that call
 | SQL parse (complex query) | <10ms | 50ms |
 | Ingest 100K rows (streamed MessagePack -> columnar) | <100ms | 200ms |
 
-If any benchmark exceeds the fail threshold in CI, the build should fail.
+If any benchmark exceeds the fail threshold during a local benchmark run, it should be treated as a release blocker and investigated before merging or shipping.
 
 ## Manual Testing Matrix
 
@@ -87,8 +87,8 @@ If any benchmark exceeds the fail threshold in CI, the build should fail.
 
 ## CI and Release Gates
 
-- Run lint, typecheck, Rust tests, Rust benchmarks, and Vitest in CI
+- Run lint, typecheck, Rust tests, and Vitest in CI
 - Build release artifacts for supported platforms
 - Include the SQL parser WASM artifact in every package
-- Block regressions on benchmark thresholds
+- Run benchmark threshold checks manually before larger merges or release candidates
 - Keep release builds optimized for runtime performance, not just binary size

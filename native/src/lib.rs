@@ -6,13 +6,14 @@ use std::sync::atomic::{AtomicU32, Ordering};
 
 use napi::bindgen_prelude::Result;
 use napi::Error;
+#[cfg(feature = "node-api")]
 use napi_derive::napi;
-pub use result_store::ResultStore;
+pub use result_store::{BenchmarkStore, ResultStore};
 
 static RAYON_POOL: OnceLock<Result<()>> = OnceLock::new();
 static CONFIGURED_THREADS: AtomicU32 = AtomicU32::new(0);
 
-#[napi]
+#[cfg_attr(feature = "node-api", napi)]
 pub fn configure_native_threads(thread_count: Option<u32>) -> Result<()> {
   let Some(thread_count) = thread_count else {
     return Ok(());

@@ -41,7 +41,7 @@ All tasks are intentionally reset to unchecked so this document can serve as a c
 - [ ] Add a release workflow with cross-compilation targets for macOS, Linux, and Windows
 - [ ] Package platform-specific VSIX builds in CI
 - [ ] Build the WASM parser once and include it in all VSIX artifacts
-- [ ] Use a performance-oriented Cargo release profile
+- [x] Use a performance-oriented Cargo release profile
 - [ ] Gate pull requests on benchmark regressions
 - [ ] Publish platform-specific VSIXs to the VS Code Marketplace
 
