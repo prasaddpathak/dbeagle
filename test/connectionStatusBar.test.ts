@@ -20,6 +20,10 @@ const vscodeMocks = vi.hoisted(() => {
         listener(event);
       }
     }
+
+    dispose(): void {
+      this.listeners.clear();
+    }
   }
 
   const statusBarItem = {

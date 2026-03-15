@@ -55,9 +55,9 @@ export class ConnectionStatusBar implements Disposable {
       }
 
       if (executionLabel) {
-        const connectionNames = executionState.connectionNames.join(', ');
+        const connectionNamesText = executionState.connectionNames.join(', ');
         tooltipLines.push(
-          connectionNames.length > 0 ? `${executionLabel} on ${connectionNames}` : executionLabel,
+          connectionNamesText.length > 0 ? `${executionLabel} on ${connectionNamesText}` : executionLabel,
         );
       }
 
@@ -69,10 +69,10 @@ export class ConnectionStatusBar implements Disposable {
     }
 
     if (executionLabel) {
-      const connectionNames = executionState.connectionNames.join(', ');
+      const connectionNamesText = executionState.connectionNames.join(', ');
       this.item.text = `$(sync~spin) DBeagle: ${executionLabel}`;
       this.item.tooltip =
-        `${connectionNames.length > 0 ? `${executionLabel} on ${connectionNames}` : executionLabel}\n` +
+        `${connectionNamesText.length > 0 ? `${executionLabel} on ${connectionNamesText}` : executionLabel}\n` +
         'Click to select a connection';
       return;
     }
