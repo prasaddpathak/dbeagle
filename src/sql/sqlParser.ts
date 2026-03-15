@@ -143,7 +143,7 @@ function loadSqlParserModule(): SqlParserModule {
   }
 }
 
-export async function initializeSqlParser(): Promise<SqlParserBinding> {
+export function initializeSqlParser(): SqlParserBinding {
   if (cachedParserBinding) {
     return cachedParserBinding;
   }

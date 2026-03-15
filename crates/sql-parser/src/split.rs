@@ -66,7 +66,11 @@ pub fn split_sql_statements(sql: &str) -> Vec<SplitStatement> {
             }
             ScanState::BacktickQuote => {
                 if ch == '`' {
-                    state = ScanState::Normal;
+                    if matches!(chars.peek(), Some((_, '`'))) {
+                        chars.next();
+                    } else {
+                        state = ScanState::Normal;
+                    }
                 }
             }
             ScanState::LineComment => {
@@ -141,5 +145,15 @@ mod tests {
         assert!(statements[0].terminated);
         assert!(statements[1].terminated);
         assert!(!statements[2].terminated);
+    }
+
+    #[test]
+    fn handles_nested_block_comments() {
+        let statements =
+            split_sql_statements("SELECT 1; /* outer /* inner */ still comment */ SELECT 2");
+
+        assert_eq!(statements.len(), 2);
+        assert_eq!(statements[0].text, "SELECT 1");
+        assert_eq!(statements[1].text, "/* outer /* inner */ still comment */ SELECT 2");
     }
 }

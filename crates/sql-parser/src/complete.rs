@@ -112,7 +112,11 @@ pub fn completion_context(
             }
             ScanState::BacktickQuote => {
                 if ch == '`' {
-                    state = ScanState::Normal;
+                    if matches!(chars.peek(), Some('`')) {
+                        chars.next();
+                    } else {
+                        state = ScanState::Normal;
+                    }
                 }
             }
             ScanState::LineComment => {

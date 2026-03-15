@@ -13,7 +13,7 @@ export async function activate(context: ExtensionContext): Promise<void> {
   const configuration = getConfiguration();
   // Load and cache the shared native binding up front so later phases can reuse it.
   initializeNativeBinding(configuration.nativeThreads);
-  await initializeSqlParser();
+  initializeSqlParser();
   const connectionManager = new ConnectionManager(context);
   const connectionTreeProvider = new ConnectionTreeProvider(connectionManager);
   const connectionStatusBar = new ConnectionStatusBar(connectionManager);
