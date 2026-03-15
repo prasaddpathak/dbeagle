@@ -1,0 +1,12 @@
+**/.git/**
+**/.github/**
+**/.vscode/**
+**/*.map
+**/*.ts
+src/**
+test/**
+ROADMAP.md
+PLAN.md
+DESIGN.md
+TESTING.md
+node_modules/.cache/**

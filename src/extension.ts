@@ -1,0 +1,35 @@
+import { ExtensionContext, window } from 'vscode';
+
+import { getConfiguration } from './config';
+import { registerCommands } from './commands';
+import { VIEW_IDS } from './constants';
+import { ConnectionManager } from './managers/connectionManager';
+import { ConnectionTreeProvider } from './providers/connectionTreeProvider';
+import { ConnectionStatusBar } from './status/connectionStatusBar';
+
+export async function activate(context: ExtensionContext): Promise<void> {
+  const configuration = getConfiguration();
+  const connectionManager = new ConnectionManager(context);
+  const connectionTreeProvider = new ConnectionTreeProvider(connectionManager);
+  const connectionStatusBar = new ConnectionStatusBar(connectionManager);
+
+  context.subscriptions.push(connectionStatusBar);
+  context.subscriptions.push(
+    connectionManager.onDidChangeConnections(() => {
+      connectionStatusBar.update();
+    }),
+  );
+
+  context.subscriptions.push(
+    window.registerTreeDataProvider(VIEW_IDS.connections, connectionTreeProvider),
+    ...registerCommands(connectionManager, connectionTreeProvider),
+  );
+
+  if (configuration.blockMutations) {
+    void window.setStatusBarMessage('DBeagle is active in read-only mode.', 4000);
+  }
+}
+
+export function deactivate(): void {
+  // No resources to release yet. This stays explicit so the shutdown path is easy to extend.
+}

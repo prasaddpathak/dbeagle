@@ -1,0 +1,227 @@
+{
+  "name": "dbeagle",
+  "displayName": "DBeagle",
+  "description": "Read-only database exploration for VS Code with a performance-first roadmap.",
+  "version": "0.0.1",
+  "publisher": "prasadpathak",
+  "license": "MIT",
+  "private": true,
+  "engines": {
+    "vscode": "^1.96.0"
+  },
+  "categories": [
+    "Other",
+    "Data Science"
+  ],
+  "keywords": [
+    "database",
+    "sql",
+    "trino",
+    "query",
+    "data"
+  ],
+  "activationEvents": [
+    "onCommand:dbeagle.connect",
+    "onCommand:dbeagle.disconnect",
+    "onCommand:dbeagle.runQuery",
+    "onCommand:dbeagle.refreshSchema",
+    "onView:dbeagle.connections"
+  ],
+  "main": "./dist/extension.js",
+  "contributes": {
+    "commands": [
+      {
+        "command": "dbeagle.connect",
+        "title": "DBeagle: Connect",
+        "category": "DBeagle"
+      },
+      {
+        "command": "dbeagle.disconnect",
+        "title": "DBeagle: Disconnect",
+        "category": "DBeagle"
+      },
+      {
+        "command": "dbeagle.runQuery",
+        "title": "DBeagle: Run Query",
+        "category": "DBeagle"
+      },
+      {
+        "command": "dbeagle.refreshSchema",
+        "title": "DBeagle: Refresh Schema",
+        "category": "DBeagle"
+      },
+      {
+        "command": "dbeagle.focusConnections",
+        "title": "DBeagle: Focus Connections",
+        "category": "DBeagle"
+      }
+    ],
+    "viewsContainers": {
+      "activitybar": [
+        {
+          "id": "dbeagle",
+          "title": "DBeagle",
+          "icon": "resources/icons/beagle.svg"
+        }
+      ]
+    },
+    "views": {
+      "dbeagle": [
+        {
+          "id": "dbeagle.connections",
+          "name": "Connections"
+        }
+      ]
+    },
+    "configuration": {
+      "title": "DBeagle",
+      "properties": {
+        "dbeagle.resultGrid.pageSize": {
+          "type": "number",
+          "default": 1000,
+          "minimum": 1,
+          "markdownDescription": "Number of rows to request per result page."
+        },
+        "dbeagle.resultGrid.maxRows": {
+          "type": "number",
+          "default": 100000,
+          "minimum": 1,
+          "markdownDescription": "Maximum number of rows to retain in the result surface before the Rust store takes over in later phases."
+        },
+        "dbeagle.resultGrid.defaultView": {
+          "type": "string",
+          "default": "grid",
+          "enum": [
+            "grid",
+            "chart"
+          ],
+          "markdownDescription": "Preferred initial result surface."
+        },
+        "dbeagle.resultGrid.detachPosition": {
+          "type": "string",
+          "default": "beside",
+          "enum": [
+            "beside",
+            "active"
+          ],
+          "markdownDescription": "Where detached result panels should open."
+        },
+        "dbeagle.query.timeout": {
+          "type": "number",
+          "default": 300,
+          "minimum": 0,
+          "markdownDescription": "Default query timeout in seconds."
+        },
+        "dbeagle.query.executeOnSelection": {
+          "type": "boolean",
+          "default": true,
+          "markdownDescription": "Run the active selection when one exists in the SQL editor."
+        },
+        "dbeagle.query.blockMutations": {
+          "type": "boolean",
+          "default": true,
+          "markdownDescription": "Block mutating SQL while the extension is read-only."
+        },
+        "dbeagle.cache.ttl": {
+          "type": "number",
+          "default": 300,
+          "minimum": 0,
+          "markdownDescription": "Metadata cache TTL in seconds."
+        },
+        "dbeagle.completion.enabled": {
+          "type": "boolean",
+          "default": true,
+          "markdownDescription": "Enable SQL autocomplete contributions when available."
+        },
+        "dbeagle.completion.keywords": {
+          "type": "boolean",
+          "default": true,
+          "markdownDescription": "Include SQL keywords in completion suggestions."
+        },
+        "dbeagle.chart.defaultType": {
+          "type": "string",
+          "default": "bar",
+          "enum": [
+            "bar",
+            "line",
+            "pie",
+            "scatter"
+          ],
+          "markdownDescription": "Default chart type for chart-friendly result sets."
+        },
+        "dbeagle.chart.respectTheme": {
+          "type": "boolean",
+          "default": true,
+          "markdownDescription": "Apply VS Code theme colors to charts when possible."
+        },
+        "dbeagle.performance.nativeThreads": {
+          "type": "number",
+          "default": 0,
+          "minimum": 0,
+          "markdownDescription": "Override the native worker thread count. `0` means automatic."
+        },
+        "dbeagle.connections": {
+          "type": "array",
+          "default": [],
+          "markdownDescription": "Stored connection definitions. Passwords are stored separately in SecretStorage.",
+          "items": {
+            "type": "object",
+            "additionalProperties": true
+          }
+        }
+      }
+    },
+    "keybindings": [
+      {
+        "command": "dbeagle.runQuery",
+        "key": "ctrl+enter",
+        "mac": "cmd+enter",
+        "when": "editorTextFocus"
+      },
+      {
+        "command": "dbeagle.refreshSchema",
+        "key": "ctrl+shift+r",
+        "mac": "cmd+shift+r",
+        "when": "view == dbeagle.connections"
+      },
+      {
+        "command": "dbeagle.focusConnections",
+        "key": "ctrl+shift+b",
+        "mac": "cmd+shift+b"
+      }
+    ],
+    "menus": {
+      "view/title": [
+        {
+          "command": "dbeagle.connect",
+          "when": "view == dbeagle.connections",
+          "group": "navigation"
+        },
+        {
+          "command": "dbeagle.refreshSchema",
+          "when": "view == dbeagle.connections",
+          "group": "navigation"
+        }
+      ]
+    }
+  },
+  "scripts": {
+    "build": "node ./esbuild.mjs",
+    "build:watch": "node ./esbuild.mjs --watch",
+    "typecheck": "tsc --noEmit",
+    "lint": "eslint .",
+    "package": "vsce package",
+    "prepublishOnly": "npm run typecheck && npm run build"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "@types/vscode": "^1.96.0",
+    "@typescript-eslint/eslint-plugin": "^8.25.0",
+    "@typescript-eslint/parser": "^8.25.0",
+    "@vscode/vsce": "^3.6.2",
+    "esbuild": "^0.25.1",
+    "eslint": "^9.22.0",
+    "typescript": "^5.8.2",
+    "typescript-eslint": "^8.25.0"
+  }
+}

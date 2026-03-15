@@ -1,0 +1,27 @@
+export interface StoredConnectionConfig {
+  readonly id: string;
+  readonly name: string;
+  readonly driver: 'trino';
+  readonly host: string;
+  readonly port: number;
+  readonly catalog?: string;
+  readonly schema?: string;
+  readonly user?: string;
+  readonly ssl: boolean;
+  readonly properties?: Record<string, string>;
+  readonly headers?: Record<string, string>;
+  readonly timeoutSeconds?: number;
+}
+
+export interface ConnectionDraft {
+  readonly name: string;
+  readonly driver: 'trino';
+  readonly host: string;
+  readonly port: number;
+  readonly catalog?: string;
+  readonly schema?: string;
+  readonly user?: string;
+  readonly password?: string;
+  readonly ssl: boolean;
+  readonly timeoutSeconds?: number;
+}
