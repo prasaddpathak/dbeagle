@@ -277,14 +277,18 @@
     }
   },
   "scripts": {
-    "build": "node ./esbuild.mjs",
+    "build": "npm run build:native:debug && node ./esbuild.mjs",
+    "build:native:debug": "napi build native --platform --cargo-cwd native",
+    "build:native:release": "napi build native --platform --release --cargo-cwd native",
     "build:watch": "node ./esbuild.mjs --watch",
     "typecheck": "tsc --noEmit",
     "lint": "eslint .",
+    "native:test": "cargo test --manifest-path native/Cargo.toml",
     "package": "vsce package",
-    "prepublishOnly": "npm run typecheck && npm run build"
+    "prepublishOnly": "npm run typecheck && npm run build:native:release && node ./esbuild.mjs"
   },
   "devDependencies": {
+    "@napi-rs/cli": "^2.18.4",
     "@types/node": "^24.0.0",
     "@types/vscode": "^1.96.0",
     "@typescript-eslint/eslint-plugin": "^8.25.0",
@@ -294,5 +298,8 @@
     "eslint": "^9.22.0",
     "typescript": "^5.8.2",
     "typescript-eslint": "^8.25.0"
+  },
+  "dependencies": {
+    "@msgpack/msgpack": "^3.1.2"
   }
 }
