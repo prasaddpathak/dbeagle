@@ -70,9 +70,9 @@ All tasks are intentionally reset to unchecked so this document can serve as a c
 - [x] Store connection configs in VS Code settings
 - [x] Store passwords in `ExtensionContext.secrets`
 - [x] Support add, edit, remove, and duplicate connection flows
-- [ ] Test connections before saving
+- [x] Test connections before saving
 - [x] Track active connection state
-- [ ] Auto-reconnect on transient failures
+- [x] Auto-reconnect on transient failures
 - [x] Emit connection status events for UI updates
 
 ### 1.8 Connection Tree View (Sidebar)
