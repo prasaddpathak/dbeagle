@@ -30,6 +30,11 @@ import type {
 } from './protocol';
 
 const CONNECTION_FORM_VIEW_TYPE = 'dbeagle.connectionForm';
+const CONNECTION_FORM_ACTIONS: ReadonlySet<ConnectionFormAction> = new Set([
+  'test',
+  'save',
+  'saveAndConnect',
+]);
 
 interface ConnectionFormLaunchOptions {
   readonly mode: ConnectionFormMode;
@@ -77,7 +82,7 @@ function isConnectionFormInboundMessage(value: unknown): value is ConnectionForm
 }
 
 function isConnectionFormAction(value: string): value is ConnectionFormAction {
-  return value === 'test' || value === 'save' || value === 'saveAndConnect';
+  return CONNECTION_FORM_ACTIONS.has(value as ConnectionFormAction);
 }
 
 function sanitizeOptionalString(value: string): string | undefined {
@@ -270,12 +275,7 @@ function buildInitializeMessage(
     actionLabels: {
       test: 'Test Connection',
       save: options.mode === 'edit' ? 'Save Changes' : options.mode === 'duplicate' ? 'Save Duplicate' : 'Save Connection',
-      saveAndConnect:
-        options.mode === 'edit'
-          ? 'Save and Connect'
-          : options.mode === 'duplicate'
-            ? 'Save and Connect'
-            : 'Save and Connect',
+      saveAndConnect: 'Save and Connect',
     },
     form,
     advancedInitiallyExpanded:

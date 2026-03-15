@@ -95,6 +95,10 @@ function validateRecordBlock(value: string, label: string): string | undefined {
   return invalidLine ? `${label} entries must use key=value format.` : undefined;
 }
 
+function isPasswordMode(value: string): value is ConnectionFormPasswordMode {
+  return value === 'preserve' || value === 'set' || value === 'clear';
+}
+
 function validateForm(form: ConnectionFormValues): Partial<Record<keyof ConnectionFormValues, string>> {
   const errors: Partial<Record<keyof ConnectionFormValues, string>> = {};
 
@@ -712,7 +716,9 @@ function bindEvents(): void {
 
   document.querySelectorAll<HTMLInputElement>('input[name="passwordMode"]').forEach((option) => {
     option.addEventListener('change', () => {
-      updateFormValue('passwordMode', option.value as ConnectionFormPasswordMode);
+      if (isPasswordMode(option.value)) {
+        updateFormValue('passwordMode', option.value);
+      }
     });
   });
 
