@@ -139,9 +139,9 @@ All tasks are intentionally reset to unchecked so this document can serve as a c
 ### 1.12 Status Bar
 
 - [x] Show the active connection
-- [x] Show the current catalog and schema context
+- [x] Show the configured default catalog and schema context
 - [x] Support click-to-switch active connection
-- [ ] Show query execution state
+- [x] Show query execution state
 
 ### 1.13 Connection Form (Webview)
 
@@ -299,6 +299,7 @@ Phase 3:
 - Notebook support through a DBeagle notebook format
 - ERD visualization from schema metadata
 - Quick data preview on tree hover
+- Live query-session catalog/schema context tracking after `USE` or equivalent session-changing statements
 - Multi-connection query execution and diffing
 - Marketplace release process and changelog automation
 - Degree of read-only enforcement configurability
