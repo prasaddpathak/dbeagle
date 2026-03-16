@@ -1,0 +1,137 @@
+import type { TextEditor } from 'vscode';
+
+import type { DBeagleConfiguration } from '../config';
+import type { DriverManager } from '../managers/driverManager';
+import type { ResultViewManager } from '../results/resultViewManager';
+import type { StoredConnectionConfig } from '../types/connections';
+import { toStatementRange } from './diagnostics';
+import { statementLabel } from './text';
+import type { QueryExecutionStatementPlan, QueryExecutionStatementResult } from './types';
+
+export function buildRowLimitMessage(rowLimit: number): string {
+  return `Result truncated at ${rowLimit} rows to respect the configured DBeagle limit.`;
+}
+
+export function isCancelledExecution(aborted: boolean, message: string): boolean {
+  return aborted || message.toLowerCase().includes('cancelled');
+}
+
+export async function runStatementExecution(options: {
+  readonly editor: TextEditor;
+  readonly connection: StoredConnectionConfig;
+  readonly configuration: DBeagleConfiguration;
+  readonly driverManager: DriverManager;
+  readonly resultViewManager: ResultViewManager;
+  readonly statements: readonly QueryExecutionStatementPlan[];
+  readonly selectionUsed: boolean;
+  readonly baseOffset: number;
+  readonly progress: {
+    report(value: { readonly message?: string }): void;
+  };
+  readonly abortController: AbortController;
+}): Promise<readonly QueryExecutionStatementResult[]> {
+  const statementResults: QueryExecutionStatementResult[] = [];
+  const maxRows = Math.max(1, options.configuration.resultGridMaxRows);
+
+  for (const statement of options.statements) {
+    if (options.abortController.signal.aborted) {
+      throw new Error('The query execution was cancelled.');
+    }
+
+    const statementAbortController = new AbortController();
+    const resultSession = options.resultViewManager.createSession({
+      editor: options.editor,
+      connectionName: options.connection.name,
+      sql: statement.fragment.text,
+      pageSize: options.configuration.resultGridPageSize,
+      statementIndex: statement.fragment.index,
+      totalStatements: options.statements.length,
+      statementType: statement.statementType,
+      selectionUsed: options.selectionUsed,
+      cancel: () => {
+        options.abortController.abort();
+        statementAbortController.abort();
+      },
+    });
+    let rowCount = 0;
+    let pageCount = 0;
+    let executionTimeMs: number | undefined;
+    let queryId: string | undefined;
+    let truncatedByRowLimit = false;
+
+    try {
+      options.progress.report({
+        message: `Preparing ${statementLabel(statement.fragment.index, options.statements.length)}`,
+      });
+
+      const request = options.driverManager.createStreamQueryRequest(statement.fragment.text, {
+        pageSize: options.configuration.resultGridPageSize,
+        timeoutSeconds: options.connection.timeoutSeconds ?? options.configuration.queryTimeoutSeconds,
+        abortSignal: statementAbortController.signal,
+      });
+
+      for await (const page of options.driverManager.stream(options.connection, request)) {
+        const remainingRows = maxRows - rowCount;
+        const acceptedRows =
+          remainingRows >= page.rows.length ? page.rows : page.rows.slice(0, Math.max(remainingRows, 0));
+        const pageRowsWereTruncated = acceptedRows.length !== page.rows.length;
+        const storedPage = acceptedRows.length === page.rows.length ? page : { ...page, rows: acceptedRows };
+
+        if (storedPage.rows.length > 0) {
+          resultSession.appendPage(storedPage);
+          rowCount += storedPage.rows.length;
+          pageCount += 1;
+        }
+        queryId = page.queryId ?? queryId;
+        executionTimeMs = page.stats?.executionTimeMs ?? executionTimeMs;
+
+        options.progress.report({
+          message:
+            `${statementLabel(statement.fragment.index, options.statements.length)}: ` +
+            `${rowCount} rows streamed across ${pageCount} page${pageCount === 1 ? '' : 's'}`,
+        });
+
+        const hitRowLimit = rowCount >= maxRows;
+        if (hitRowLimit && (pageRowsWereTruncated || !page.isLast)) {
+          truncatedByRowLimit = true;
+          statementAbortController.abort();
+          if (queryId) {
+            await options.driverManager.cancel(options.connection, queryId);
+          }
+
+          options.progress.report({
+            message: `${statementLabel(statement.fragment.index, options.statements.length)}: ${buildRowLimitMessage(maxRows)}`,
+          });
+          break;
+        }
+      }
+
+      resultSession.complete({
+        executionTimeMs,
+        queryId,
+        truncated: truncatedByRowLimit,
+        statusMessage: truncatedByRowLimit ? buildRowLimitMessage(maxRows) : undefined,
+      });
+    } catch (error) {
+      if (options.abortController.signal.aborted) {
+        resultSession.cancel('Query cancelled.');
+      } else {
+        const message = error instanceof Error ? error.message : 'The query execution failed.';
+        resultSession.fail(message);
+      }
+      throw error;
+    }
+
+    statementResults.push({
+      statementIndex: statement.fragment.index,
+      statementType: statement.statementType,
+      rowCount,
+      pageCount,
+      executionTimeMs,
+      queryId,
+      range: toStatementRange(options.editor.document, options.baseOffset, statement.fragment),
+    });
+  }
+
+  return statementResults;
+}

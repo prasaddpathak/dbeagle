@@ -1,6 +1,7 @@
 /* global console, process */
 
 import { spawnSync } from 'node:child_process';
+import { rmSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -8,6 +9,7 @@ const scriptDirectory = path.dirname(fileURLToPath(import.meta.url));
 const workspaceRoot = path.resolve(scriptDirectory, '..');
 const crateDirectory = path.join(workspaceRoot, 'crates', 'sql-parser');
 const outDirectory = path.join(workspaceRoot, 'dist', 'sql-parser');
+const legacyOutDirectory = path.join(crateDirectory, 'dist');
 const releaseBuild = process.argv.includes('--release');
 
 const args = [
@@ -44,6 +46,13 @@ if (rustupToolchainBinPath) {
     ? `${rustupToolchainBinPath}${path.delimiter}${env.PATH}`
     : rustupToolchainBinPath;
 }
+
+function cleanGeneratedDirectory(directoryPath) {
+  rmSync(directoryPath, { recursive: true, force: true });
+}
+
+cleanGeneratedDirectory(outDirectory);
+cleanGeneratedDirectory(legacyOutDirectory);
 
 const result = spawnSync('wasm-pack', args, {
   cwd: workspaceRoot,

@@ -1,4 +1,6 @@
 dist/
+coverage/
+crates/sql-parser/dist/
 node_modules/
 target/
 native/*.node

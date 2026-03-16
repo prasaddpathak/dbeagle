@@ -8,12 +8,7 @@ function createDriver(id: DatabaseDriver['id']): DatabaseDriver {
     id,
     displayName: 'Test Driver',
     features: {
-      supportsStreaming: true,
       supportsCancellation: true,
-      supportsHealthChecks: true,
-      supportsCustomHeaders: true,
-      supportsSqlExecution: true,
-      supportsSchemaIntrospection: true,
     },
     connect: async () => ({
       id: 'connection-1',

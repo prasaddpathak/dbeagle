@@ -171,7 +171,7 @@
           "type": "number",
           "default": 100000,
           "minimum": 1,
-          "markdownDescription": "Maximum number of rows to retain in the result surface before the Rust store takes over in later phases."
+          "markdownDescription": "Maximum number of rows to ingest into a streamed result session before execution is truncated with an explicit status message."
         },
         "dbeagle.resultGrid.defaultView": {
           "type": "string",
@@ -206,22 +206,6 @@
           "type": "boolean",
           "default": true,
           "markdownDescription": "Block mutating SQL while the extension is read-only."
-        },
-        "dbeagle.cache.ttl": {
-          "type": "number",
-          "default": 300,
-          "minimum": 0,
-          "markdownDescription": "Metadata cache TTL in seconds."
-        },
-        "dbeagle.completion.enabled": {
-          "type": "boolean",
-          "default": true,
-          "markdownDescription": "Enable SQL autocomplete contributions when available."
-        },
-        "dbeagle.completion.keywords": {
-          "type": "boolean",
-          "default": true,
-          "markdownDescription": "Include SQL keywords in completion suggestions."
         },
         "dbeagle.chart.defaultType": {
           "type": "string",
@@ -396,6 +380,7 @@
     "native:test": "cargo test --manifest-path native/Cargo.toml",
     "parser:test": "cargo test -p dbeagle_sql_parser",
     "test:unit": "vitest run",
+    "test:coverage": "vitest run --coverage",
     "test:local:trino:up": "docker compose -f ./test/local/trino/docker-compose.yml up -d --build",
     "test:local:trino:down": "docker compose -f ./test/local/trino/docker-compose.yml down -v",
     "test:local:trino:seed": "python3 ./test/local/seed_trino_dummy_data.py",
@@ -410,6 +395,7 @@
     "@types/vscode": "^1.96.0",
     "@typescript-eslint/eslint-plugin": "^8.25.0",
     "@typescript-eslint/parser": "^8.25.0",
+    "@vitest/coverage-v8": "^3.2.4",
     "@vscode/vsce": "^3.6.2",
     "esbuild": "^0.25.1",
     "eslint": "^9.22.0",
@@ -421,5 +407,8 @@
     "@msgpack/msgpack": "^3.1.2",
     "chart.js": "^4.5.1",
     "trino-client": "^0.2.9"
+  },
+  "overrides": {
+    "axios": "1.13.6"
   }
 }

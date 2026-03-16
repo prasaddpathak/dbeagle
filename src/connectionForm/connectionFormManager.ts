@@ -12,15 +12,21 @@ import {
 } from 'vscode';
 
 import type { ConnectionConfig, DriverHealthStatus } from '../drivers/interfaces';
-import { getDriverDisplayName } from '../drivers/interfaces';
 import { ConnectionManager } from '../managers/connectionManager';
 import { DriverManager } from '../managers/driverManager';
 import { ConnectionTreeProvider } from '../providers/connectionTreeProvider';
-import type { ConnectionDraft, ConnectionPasswordUpdate, StoredConnectionConfig } from '../types/connections';
+import type { StoredConnectionConfig } from '../types/connections';
+import {
+  buildInitialValues,
+  buildInitializeMessage,
+  buildPasswordOptions,
+  parseConnectionForm,
+  type ParsedConnectionForm,
+  toConnectionConfig,
+} from './formValues';
 import type {
   ConnectionFormAction,
   ConnectionFormInboundMessage,
-  ConnectionFormInitializeMessage,
   ConnectionFormMode,
   ConnectionFormOutboundMessage,
   ConnectionFormPasswordMode,
@@ -28,6 +34,7 @@ import type {
   ConnectionFormRunActionMessage,
   ConnectionFormValues,
 } from './protocol';
+import { getConnectionFormHtml } from './webview';
 
 const CONNECTION_FORM_VIEW_TYPE = 'dbeagle.connectionForm';
 const CONNECTION_FORM_ACTIONS: ReadonlySet<ConnectionFormAction> = new Set([
@@ -61,20 +68,10 @@ export interface ConnectionFormOutcome {
   readonly connected: boolean;
 }
 
-interface ParsedConnectionForm {
-  readonly draft: ConnectionDraft;
-  readonly passwordUpdate: ConnectionPasswordUpdate;
-  readonly resolvedPassword: string | undefined;
-}
-
 interface ActionResult {
   readonly message: string;
   readonly connection?: StoredConnectionConfig;
   readonly connected?: boolean;
-}
-
-function createNonce(): string {
-  return randomUUID().replace(/-/g, '');
 }
 
 function isConnectionFormInboundMessage(value: unknown): value is ConnectionFormInboundMessage {
@@ -83,204 +80,6 @@ function isConnectionFormInboundMessage(value: unknown): value is ConnectionForm
 
 function isConnectionFormAction(value: string): value is ConnectionFormAction {
   return CONNECTION_FORM_ACTIONS.has(value as ConnectionFormAction);
-}
-
-function sanitizeOptionalString(value: string): string | undefined {
-  const trimmed = value.trim();
-  return trimmed.length > 0 ? trimmed : undefined;
-}
-
-function formatRecordInput(value: Record<string, string> | undefined): string {
-  if (!value) {
-    return '';
-  }
-
-  return Object.entries(value)
-    .sort(([left], [right]) => left.localeCompare(right))
-    .map(([key, recordValue]) => `${key}=${recordValue}`)
-    .join('\n');
-}
-
-function parseRecordInput(label: string, value: string): Record<string, string> | undefined {
-  const lines = value
-    .split(/\r?\n/u)
-    .map((line) => line.trim())
-    .filter((line) => line.length > 0);
-
-  if (lines.length === 0) {
-    return undefined;
-  }
-
-  const record: Record<string, string> = {};
-  for (const line of lines) {
-    const separatorIndex = line.indexOf('=');
-    if (separatorIndex <= 0) {
-      throw new Error(`${label} entries must use key=value format.`);
-    }
-
-    const key = line.slice(0, separatorIndex).trim();
-    const entryValue = line.slice(separatorIndex + 1).trim();
-    if (key.length === 0) {
-      throw new Error(`${label} entries must include a key before '='.`);
-    }
-
-    record[key] = entryValue;
-  }
-
-  return record;
-}
-
-function parsePort(value: string): number {
-  const trimmed = value.trim();
-  if (!/^\d+$/u.test(trimmed)) {
-    throw new Error('Enter a numeric port.');
-  }
-
-  const port = Number(trimmed);
-  if (!Number.isInteger(port) || port < 1 || port > 65535) {
-    throw new Error('Enter a port between 1 and 65535.');
-  }
-
-  return port;
-}
-
-function parseTimeoutSeconds(value: string): number | undefined {
-  const trimmed = value.trim();
-  if (trimmed.length === 0) {
-    return undefined;
-  }
-
-  if (!/^\d+$/u.test(trimmed)) {
-    throw new Error('Timeout must be a whole number of seconds.');
-  }
-
-  return Number(trimmed);
-}
-
-function toConnectionConfig(
-  connectionId: string,
-  draft: ConnectionDraft,
-  password: string | undefined,
-): ConnectionConfig {
-  return {
-    id: connectionId,
-    name: draft.name,
-    driver: draft.driver,
-    host: draft.host,
-    port: draft.port,
-    catalog: draft.catalog,
-    schema: draft.schema,
-    user: draft.user,
-    password,
-    ssl: draft.ssl,
-    properties: draft.properties,
-    headers: draft.headers,
-    timeoutSeconds: draft.timeoutSeconds,
-  };
-}
-
-function buildPasswordOptions(
-  mode: ConnectionFormMode,
-  hasSavedPassword: boolean,
-): readonly ConnectionFormPasswordOption[] {
-  if (hasSavedPassword) {
-    if (mode === 'duplicate') {
-      return [
-        {
-          value: 'preserve',
-          label: 'Copy saved password',
-          description: 'Reuse the source connection password without revealing it.',
-        },
-        {
-          value: 'set',
-          label: 'Use a new password',
-          description: 'Store a different password for the duplicate connection.',
-        },
-        {
-          value: 'clear',
-          label: 'No password',
-          description: 'Save the duplicate without a stored password.',
-        },
-      ];
-    }
-
-    return [
-      {
-        value: 'preserve',
-        label: 'Keep saved password',
-        description: 'Retain the existing SecretStorage password.',
-      },
-      {
-        value: 'set',
-        label: 'Replace saved password',
-        description: 'Store a new password in SecretStorage.',
-      },
-      {
-        value: 'clear',
-        label: 'Remove saved password',
-        description: 'Delete the stored password.',
-      },
-    ];
-  }
-
-  return [
-    {
-      value: 'clear',
-      label: 'No password',
-      description: 'Leave the password unset for this connection.',
-    },
-    {
-      value: 'set',
-      label: 'Store password',
-      description: 'Save a password in SecretStorage.',
-    },
-  ];
-}
-
-function buildInitialValues(
-  connection: Partial<StoredConnectionConfig>,
-  passwordMode: ConnectionFormPasswordMode,
-): ConnectionFormValues {
-  return {
-    name: connection.name ?? '',
-    driver: 'trino',
-    host: connection.host ?? '',
-    port: typeof connection.port === 'number' ? String(connection.port) : '8080',
-    catalog: connection.catalog ?? '',
-    schema: connection.schema ?? '',
-    user: connection.user ?? '',
-    password: '',
-    passwordMode,
-    ssl: connection.ssl ?? true,
-    headers: formatRecordInput(connection.headers),
-    properties: formatRecordInput(connection.properties),
-    timeoutSeconds:
-      typeof connection.timeoutSeconds === 'number' ? String(connection.timeoutSeconds) : '',
-  };
-}
-
-function buildInitializeMessage(
-  options: ConnectionFormLaunchOptions,
-  form: ConnectionFormValues,
-): ConnectionFormInitializeMessage {
-  return {
-    type: 'initialize',
-    mode: options.mode,
-    title: options.title,
-    description: options.description,
-    driverLabel: getDriverDisplayName('trino'),
-    driverLocked: true,
-    preferredAction: options.preferredAction,
-    passwordOptions: options.passwordOptions,
-    actionLabels: {
-      test: 'Test Connection',
-      save: options.mode === 'edit' ? 'Save Changes' : options.mode === 'duplicate' ? 'Save Duplicate' : 'Save Connection',
-      saveAndConnect: 'Save and Connect',
-    },
-    form,
-    advancedInitiallyExpanded:
-      form.headers.trim().length > 0 || form.properties.trim().length > 0 || form.timeoutSeconds.trim().length > 0,
-  };
 }
 
 export class ConnectionFormManager implements Disposable {
@@ -415,22 +214,7 @@ export class ConnectionFormManager implements Disposable {
   }
 
   private getWebviewHtml(webview: Webview): string {
-    const nonce = createNonce();
-    const scriptUri = webview.asWebviewUri(Uri.joinPath(this.context.extensionUri, 'dist', 'webview', 'connection.js'));
-
-    return `<!DOCTYPE html>
-<html lang="en">
-  <head>
-    <meta charset="UTF-8" />
-    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src ${webview.cspSource} data:; style-src ${webview.cspSource} 'unsafe-inline'; script-src 'nonce-${nonce}';" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>DBeagle Connection</title>
-  </head>
-  <body>
-    <div id="app"></div>
-    <script nonce="${nonce}" src="${scriptUri}"></script>
-  </body>
-</html>`;
+    return getConnectionFormHtml(this.context, webview);
   }
 
   private async handleMessage(session: ConnectionFormSession, rawMessage: unknown): Promise<void> {
@@ -578,61 +362,7 @@ export class ConnectionFormManager implements Disposable {
   }
 
   private parseFormValues(session: ConnectionFormSession, form: ConnectionFormValues): ParsedConnectionForm {
-    const name = form.name.trim();
-    if (name.length === 0) {
-      throw new Error('A connection name is required.');
-    }
-
-    const host = form.host.trim();
-    if (host.length === 0) {
-      throw new Error('A host is required.');
-    }
-    if (/^https?:\/\//i.test(host)) {
-      throw new Error('Enter a host name without http:// or https://.');
-    }
-
-    const passwordMode = form.passwordMode;
-    const typedPassword = form.password.trim();
-
-    let passwordUpdate: ConnectionPasswordUpdate;
-    let resolvedPassword: string | undefined;
-    switch (passwordMode) {
-      case 'preserve':
-        passwordUpdate = { kind: 'preserve' };
-        resolvedPassword = session.existingPassword;
-        break;
-      case 'set':
-        if (typedPassword.length === 0) {
-          throw new Error('Enter a password or choose a password option that does not store one.');
-        }
-        passwordUpdate = { kind: 'set', value: typedPassword };
-        resolvedPassword = typedPassword;
-        break;
-      case 'clear':
-        passwordUpdate = { kind: 'clear' };
-        resolvedPassword = undefined;
-        break;
-      default:
-        throw new Error('Choose how the password should be handled.');
-    }
-
-    return {
-      draft: {
-        name,
-        driver: 'trino',
-        host,
-        port: parsePort(form.port),
-        catalog: sanitizeOptionalString(form.catalog),
-        schema: sanitizeOptionalString(form.schema),
-        user: sanitizeOptionalString(form.user),
-        ssl: form.ssl,
-        headers: parseRecordInput('Header', form.headers),
-        properties: parseRecordInput('Session property', form.properties),
-        timeoutSeconds: parseTimeoutSeconds(form.timeoutSeconds),
-      },
-      passwordUpdate,
-      resolvedPassword,
-    };
+    return parseConnectionForm(form, session.existingPassword);
   }
 
   private async verifyConnection(

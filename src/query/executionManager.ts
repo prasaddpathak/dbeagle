@@ -9,7 +9,6 @@ import {
   EventEmitter,
   Memento,
   languages,
-  Position,
   ProgressLocation,
   Range,
   TextDocument,
@@ -22,240 +21,33 @@ import type { DBeagleConfiguration } from '../config';
 import type { StoredConnectionConfig } from '../types/connections';
 import type { DriverManager } from '../managers/driverManager';
 import type { ResultViewManager } from '../results/resultViewManager';
-import { getSqlParserBinding, type SqlSplitStatement } from '../sql/sqlParser';
-import { QueryHistoryStore, type QueryHistoryStatementEntry } from './historyStore';
-
-interface QueryLocation {
-  readonly line: number;
-  readonly column: number;
-}
-
-interface QueryExecutionStatementPlan {
-  readonly fragment: SqlSplitStatement;
-  readonly statementType: string;
-}
-
-interface QueryExecutionStatementResult {
-  readonly statementIndex: number;
-  readonly statementType: string;
-  readonly rowCount: number;
-  readonly pageCount: number;
-  readonly executionTimeMs?: number;
-  readonly queryId?: string;
-  readonly preview: string;
-  readonly range?: Range;
-}
-
-interface ActiveSqlInput {
-  readonly sql: string;
-  readonly selectionUsed: boolean;
-  readonly baseOffset: number;
-}
-
-interface ActiveExecutionDescriptor {
-  readonly connectionName: string;
-  readonly statementCount: number;
-}
-
-export interface QueryExecutionAnnotation {
-  readonly kind: 'success' | 'failed' | 'cancelled';
-  readonly range: Range;
-  readonly title: string;
-  readonly tooltip: string;
-}
-
-export interface QueryExecutionResult {
-  readonly outcome: 'success' | 'cancelled' | 'failed';
-  readonly message: string;
-}
-
-export interface QueryExecutionState {
-  readonly activeExecutionCount: number;
-  readonly activeStatementCount: number;
-  readonly connectionNames: readonly string[];
-}
-
-function formatDuration(milliseconds: number | undefined): string {
-  if (milliseconds === undefined) {
-    return 'unknown time';
-  }
-
-  if (milliseconds < 1000) {
-    return `${milliseconds}ms`;
-  }
-
-  return `${(milliseconds / 1000).toFixed(2)}s`;
-}
-
-function formatPreview(rows: readonly (readonly unknown[])[], columns: readonly { name: string }[]): string {
-  if (rows.length === 0 || columns.length === 0) {
-    return 'No rows returned.';
-  }
-
-  const header = columns.map((column) => column.name).join(' | ');
-  const body = rows
-    .slice(0, 3)
-    .map((row) => row.map((value) => (value === null ? 'NULL' : String(value))).join(' | '))
-    .join('\n');
-
-  return `${header}\n${body}`;
-}
-
-function truncateForMessage(value: string, maxLength: number): string {
-  return value.length > maxLength ? `${value.slice(0, maxLength - 3)}...` : value;
-}
-
-function getActiveSqlInput(editor: TextEditor, executeOnSelection: boolean): ActiveSqlInput | undefined {
-  const { document, selection } = editor;
-  const selectedText = document.getText(selection);
-
-  if (executeOnSelection && selectedText.trim().length > 0) {
-    return {
-      sql: selectedText,
-      selectionUsed: true,
-      baseOffset: document.offsetAt(selection.start),
-    };
-  }
-
-  const fullText = document.getText();
-  if (fullText.trim().length === 0) {
-    return undefined;
-  }
-
-  return {
-    sql: fullText,
-    selectionUsed: false,
-    baseOffset: 0,
-  };
-}
-
-function statementLabel(statementIndex: number, totalStatements: number): string {
-  return totalStatements === 1 ? 'statement 1/1' : `statement ${statementIndex + 1}/${totalStatements}`;
-}
-
-function offsetAtLineAndColumn(text: string, location: QueryLocation): number {
-  if (location.line === 1 && location.column === 1) {
-    return 0;
-  }
-
-  let line = 1;
-  let column = 1;
-
-  for (let index = 0; index < text.length; index += 1) {
-    if (line === location.line && column === location.column) {
-      return index;
-    }
-
-    const character = text[index];
-    if (character === '\n') {
-      line += 1;
-      column = 1;
-      continue;
-    }
-
-    if (character !== '\r') {
-      column += 1;
-    }
-  }
-
-  return text.length;
-}
-
-function extractLocationFromMessage(message: string): QueryLocation | undefined {
-  const patterns = [
-    /line\s+(\d+)\s*:\s*(\d+)\s*:/i,
-    /line\s+(\d+)\s*,\s*column\s+(\d+)/i,
-    /line\s*:\s*(\d+)\s*,\s*column\s*:\s*(\d+)/i,
-  ];
-
-  for (const pattern of patterns) {
-    const match = message.match(pattern);
-    if (!match) {
-      continue;
-    }
-
-    return {
-      line: Number(match[1]),
-      column: Number(match[2]),
-    };
-  }
-
-  return undefined;
-}
-
-function extractLocation(error: unknown): QueryLocation | undefined {
-  if (error && typeof error === 'object') {
-    const candidate = error as {
-      readonly queryLocation?: QueryLocation;
-      readonly errorLocation?: { readonly lineNumber?: number; readonly columnNumber?: number };
-    };
-
-    if (candidate.queryLocation) {
-      return candidate.queryLocation;
-    }
-
-    if (
-      candidate.errorLocation?.lineNumber !== undefined &&
-      candidate.errorLocation?.columnNumber !== undefined
-    ) {
-      return {
-        line: candidate.errorLocation.lineNumber,
-        column: candidate.errorLocation.columnNumber,
-      };
-    }
-  }
-
-  if (error instanceof Error) {
-    return extractLocationFromMessage(error.message);
-  }
-
-  if (typeof error === 'string') {
-    return extractLocationFromMessage(error);
-  }
-
-  return undefined;
-}
-
-function toDiagnosticRange(
-  document: TextDocument,
-  baseOffset: number,
-  sql: string,
-  location: QueryLocation | undefined,
-  fallbackRange: Range,
-): Range {
-  if (!location) {
-    return fallbackRange;
-  }
-
-  const absoluteOffset = baseOffset + offsetAtLineAndColumn(sql, location);
-  const start = document.positionAt(absoluteOffset);
-  const line = document.lineAt(start.line);
-  const endCharacter = Math.min(start.character + 1, line.text.length);
-
-  return new Range(start, new Position(start.line, endCharacter));
-}
-
-function toStatementRange(document: TextDocument, baseOffset: number, statement: SqlSplitStatement): Range {
-  return new Range(
-    document.positionAt(baseOffset + statement.startOffset),
-    document.positionAt(baseOffset + statement.endOffset),
-  );
-}
-
-function toStatementStartRange(range: Range): Range {
-  return new Range(range.start, range.start);
-}
-
-function toQueryHistoryStatement(result: QueryExecutionStatementResult): QueryHistoryStatementEntry {
-  return {
-    statementIndex: result.statementIndex,
-    statementType: result.statementType,
-    rowCount: result.rowCount,
-    pageCount: result.pageCount,
-    executionTimeMs: result.executionTimeMs,
-    queryId: result.queryId,
-  };
-}
+import { getSqlParserBinding } from '../sql/sqlParser';
+import { QueryHistoryStore } from './historyStore';
+import {
+  extractLocation,
+  toDiagnosticRange,
+  toQueryHistoryStatement,
+  toStatementRange,
+  toStatementStartRange,
+} from './diagnostics';
+import { isCancelledExecution, runStatementExecution } from './executionRunner';
+import {
+  getActiveSqlInput,
+  formatDuration,
+} from './text';
+import type {
+  ActiveExecutionDescriptor,
+  QueryExecutionAnnotation,
+  QueryExecutionResult,
+  QueryExecutionState,
+  QueryExecutionStatementPlan,
+  QueryExecutionStatementResult,
+} from './types';
+export type {
+  QueryExecutionAnnotation,
+  QueryExecutionResult,
+  QueryExecutionState,
+} from './types';
 
 export class QueryExecutionManager extends Disposable {
   private readonly diagnostics: DiagnosticCollection;
@@ -428,7 +220,7 @@ export class QueryExecutionManager extends Disposable {
 
     const abortController = new AbortController();
     const executionId = this.startExecution(connection.name, statements.length);
-    const statementResults: QueryExecutionStatementResult[] = [];
+    let statementResults: readonly QueryExecutionStatementResult[] = [];
 
     try {
       try {
@@ -446,79 +238,18 @@ export class QueryExecutionManager extends Disposable {
               abortController.abort();
             });
 
-            for (const statement of statements) {
-              const resultSession = this.resultViewManager.createSession({
-                editor,
-                connectionName: connection.name,
-                sql: statement.fragment.text,
-                pageSize: configuration.resultGridPageSize,
-                statementIndex: statement.fragment.index,
-                totalStatements: statements.length,
-                statementType: statement.statementType,
-                selectionUsed: input.selectionUsed,
-                cancel: () => {
-                  abortController.abort();
-                },
-              });
-              let rowCount = 0;
-              let pageCount = 0;
-              let executionTimeMs: number | undefined;
-              let queryId: string | undefined;
-              let preview = 'No rows returned.';
-
-              try {
-                progress.report({
-                  message: `Preparing ${statementLabel(statement.fragment.index, statements.length)}`,
-                });
-
-                const request = this.driverManager.createStreamQueryRequest(statement.fragment.text, {
-                  pageSize: configuration.resultGridPageSize,
-                  timeoutSeconds: connection.timeoutSeconds ?? configuration.queryTimeoutSeconds,
-                  abortSignal: abortController.signal,
-                });
-
-                for await (const page of this.driverManager.stream(connection, request)) {
-                  resultSession.appendPage(page);
-                  rowCount += page.rows.length;
-                  pageCount += 1;
-                  queryId = page.queryId ?? queryId;
-                  executionTimeMs = page.stats?.executionTimeMs ?? executionTimeMs;
-
-                  if (pageCount === 1) {
-                    preview = formatPreview(page.rows, page.columns);
-                  }
-
-                  progress.report({
-                    message:
-                      `${statementLabel(statement.fragment.index, statements.length)}: ` +
-                      `${rowCount} rows streamed across ${pageCount} page${pageCount === 1 ? '' : 's'}`,
-                  });
-                }
-                resultSession.complete({
-                  executionTimeMs,
-                  queryId,
-                });
-              } catch (error) {
-                if (abortController.signal.aborted) {
-                  resultSession.cancel('Query cancelled.');
-                } else {
-                  const message = error instanceof Error ? error.message : 'The query execution failed.';
-                  resultSession.fail(message);
-                }
-                throw error;
-              }
-
-              statementResults.push({
-                statementIndex: statement.fragment.index,
-                statementType: statement.statementType,
-                rowCount,
-                pageCount,
-                executionTimeMs,
-                queryId,
-                preview,
-                range: toStatementRange(editor.document, input.baseOffset, statement.fragment),
-              });
-            }
+            statementResults = await runStatementExecution({
+              editor,
+              connection,
+              configuration,
+              driverManager: this.driverManager,
+              resultViewManager: this.resultViewManager,
+              statements,
+              selectionUsed: input.selectionUsed,
+              baseOffset: input.baseOffset,
+              progress,
+              abortController,
+            });
           },
         );
       } catch (error) {
@@ -549,14 +280,10 @@ export class QueryExecutionManager extends Disposable {
           lastStatement
             ? [
                 this.createAnnotation(
-                  abortController.signal.aborted || message.toLowerCase().includes('cancelled')
-                    ? 'cancelled'
-                    : 'failed',
+                  isCancelledExecution(abortController.signal.aborted, message) ? 'cancelled' : 'failed',
                   toStatementStartRange(toStatementRange(editor.document, input.baseOffset, lastStatement.fragment)),
-                  abortController.signal.aborted || message.toLowerCase().includes('cancelled')
-                    ? 'Cancelled'
-                    : '✕ Failed',
-                  abortController.signal.aborted || message.toLowerCase().includes('cancelled')
+                  isCancelledExecution(abortController.signal.aborted, message) ? 'Cancelled' : '✕ Failed',
+                  isCancelledExecution(abortController.signal.aborted, message)
                     ? `Cancelled on ${connection.name}.`
                     : `Failed on ${connection.name}. ${message}`,
                 ),
@@ -572,7 +299,7 @@ export class QueryExecutionManager extends Disposable {
           statementCount: statements.length,
           statementTypes: statements.map((statement) => statement.statementType),
           sourceLength: input.sql.length,
-          outcome: abortController.signal.aborted || message.toLowerCase().includes('cancelled') ? 'cancelled' : 'failed',
+          outcome: isCancelledExecution(abortController.signal.aborted, message) ? 'cancelled' : 'failed',
           startedAt,
           completedAt: new Date().toISOString(),
           totalRowCount: statementResults.reduce((total, statement) => total + statement.rowCount, 0),
@@ -581,7 +308,7 @@ export class QueryExecutionManager extends Disposable {
           statements: statementResults.map(toQueryHistoryStatement),
         });
 
-        if (abortController.signal.aborted || message.toLowerCase().includes('cancelled')) {
+        if (isCancelledExecution(abortController.signal.aborted, message)) {
           return {
             outcome: 'cancelled',
             message: `Cancelled the query for ${connection.name}.`,
@@ -598,12 +325,6 @@ export class QueryExecutionManager extends Disposable {
 
       const totalRowCount = statementResults.reduce((total, statement) => total + statement.rowCount, 0);
       const executionTimeMs = statementResults.at(-1)?.executionTimeMs;
-      const lastStatement = statementResults.at(-1);
-      const preview = truncateForMessage(lastStatement?.preview ?? 'No rows returned.', 400);
-      const statementCountLabel =
-        statementResults.length === 1
-          ? 'Query complete.'
-          : `Completed ${statementResults.length} statements.`;
 
       this.setExecutionAnnotations(
         editor.document.uri,
@@ -645,9 +366,7 @@ export class QueryExecutionManager extends Disposable {
 
       return {
         outcome: 'success',
-        message:
-          `${statementCountLabel} Streamed ${totalRowCount} row${totalRowCount === 1 ? '' : 's'} in ` +
-          `${formatDuration(executionTimeMs)}.\n\n${preview}`,
+        message: `Query complete. Streamed ${totalRowCount} row${totalRowCount === 1 ? '' : 's'} in ${formatDuration(executionTimeMs)}.`,
       };
     } finally {
       this.finishExecution(executionId);

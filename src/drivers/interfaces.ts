@@ -3,12 +3,7 @@ import type { ConnectionDriverId, StoredConnectionConfig } from '../types/connec
 export type DriverId = ConnectionDriverId;
 
 export interface DriverFeatures {
-  readonly supportsStreaming: boolean;
   readonly supportsCancellation: boolean;
-  readonly supportsHealthChecks: boolean;
-  readonly supportsCustomHeaders: boolean;
-  readonly supportsSqlExecution: boolean;
-  readonly supportsSchemaIntrospection: boolean;
 }
 
 export interface ColumnMetadata {
@@ -134,5 +129,5 @@ const DRIVER_DISPLAY_NAMES: Record<DriverId, string> = {
 };
 
 export function getDriverDisplayName(driverId: DriverId): string {
-  return DRIVER_DISPLAY_NAMES[driverId] ?? driverId;
+  return DRIVER_DISPLAY_NAMES[driverId];
 }

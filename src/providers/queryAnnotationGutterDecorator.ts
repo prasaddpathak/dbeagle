@@ -7,7 +7,8 @@ import {
   window,
 } from 'vscode';
 
-import type { QueryExecutionAnnotation, QueryExecutionManager } from '../query/executionManager';
+import type { QueryExecutionManager } from '../query/executionManager';
+import type { QueryExecutionAnnotation } from '../query/types';
 
 function isSupportedSqlEditor(editor: TextEditor): boolean {
   return ['sql', 'trino', 'postgres'].includes(editor.document.languageId);

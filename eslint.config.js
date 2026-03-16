@@ -5,7 +5,9 @@ module.exports = tseslint.config(
   {
     ignores: [
       'dist/**',
+      'coverage/**',
       'node_modules/**',
+      'crates/sql-parser/dist/**',
       'esbuild.mjs',
       'eslint.config.js',
       'native/index.js',

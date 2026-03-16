@@ -1,3 +1,5 @@
+#![cfg_attr(not(feature = "node-api"), allow(dead_code))]
+
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -87,8 +89,6 @@ pub struct SearchQuery {
   pub columns: Vec<ColumnSelector>,
   #[serde(default)]
   pub case_sensitive: bool,
-  #[serde(default)]
-  pub limit: Option<usize>,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -112,74 +112,6 @@ pub struct PageResponse {
   pub total_rows: usize,
   pub visible_rows: usize,
   pub finalized: bool,
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct SearchMatchCell {
-  pub column_index: usize,
-  pub column_name: String,
-  pub value: Value,
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct SearchMatch {
-  pub row_index: usize,
-  pub cells: Vec<SearchMatchCell>,
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct SearchResponse {
-  pub query: String,
-  pub total_matches: usize,
-  pub matches: Vec<SearchMatch>,
-}
-
-#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub enum AggregateFunction {
-  Count,
-  Sum,
-  Avg,
-  Min,
-  Max,
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct AggregateDefinition {
-  pub kind: AggregateFunction,
-  #[serde(default)]
-  pub column: Option<ColumnSelector>,
-  #[serde(default)]
-  pub alias: Option<String>,
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct AggregateRequest {
-  pub aggregates: Vec<AggregateDefinition>,
-  #[serde(default)]
-  pub options: ViewOptions,
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct AggregateValue {
-  pub alias: String,
-  pub kind: AggregateFunction,
-  pub column_index: Option<usize>,
-  pub value: Value,
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct AggregateResponse {
-  pub total_rows: usize,
-  pub visible_rows: usize,
-  pub values: Vec<AggregateValue>,
 }
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize)]

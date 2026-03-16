@@ -13,7 +13,6 @@ use crate::{
 #[serde(rename_all = "camelCase")]
 pub struct ParseSqlResult {
     pub dialect: SqlDialectName,
-    pub compatibility_mode: Option<&'static str>,
     pub statement_count: usize,
     pub statements: Vec<ParsedStatement>,
 }
@@ -57,7 +56,6 @@ pub fn parse_sql(sql: &str, dialect_name: SqlDialectName) -> ParserResult<ParseS
 
     Ok(ParseSqlResult {
         dialect: dialect_name,
-        compatibility_mode: dialect_name.compatibility_mode(),
         statement_count: parsed_statements.len(),
         statements: parsed_statements,
     })
@@ -117,6 +115,5 @@ mod tests {
         assert_eq!(parsed.statements[0].statement_type, "query");
         assert_eq!(parsed.statements[0].source_sql, "SELECT * FROM demo");
         assert_eq!(parsed.statements[1].statement_type, "show_tables");
-        assert_eq!(parsed.compatibility_mode, Some("generic"));
     }
 }

@@ -10,7 +10,6 @@ use crate::{
 #[serde(rename_all = "camelCase")]
 pub struct FormatSqlResult {
     pub dialect: SqlDialectName,
-    pub compatibility_mode: Option<&'static str>,
     pub statement_count: usize,
     pub formatted_sql: String,
 }
@@ -32,7 +31,6 @@ pub fn format_sql(sql: &str, dialect: SqlDialectName) -> ParserResult<FormatSqlR
 
     Ok(FormatSqlResult {
         dialect,
-        compatibility_mode: dialect.compatibility_mode(),
         statement_count: statements.len(),
         formatted_sql,
     })

@@ -39,11 +39,14 @@ jobs:
       - name: Run TypeScript typecheck
         run: npm run typecheck
 
-      - name: Run Rust native tests
-        run: npm run native:test
+      - name: Run Rust workspace tests
+        run: cargo test --workspace
 
-      - name: Run Rust parser tests
-        run: npm run parser:test
+      - name: Run Vitest with coverage
+        run: npm run test:coverage
 
-      - name: Run Vitest
-        run: npm run test:unit
+      - name: Build extension artifacts
+        run: npm run build
+
+      - name: Run Rust benchmark gates
+        run: npm run bench:rust

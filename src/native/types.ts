@@ -1,0 +1,122 @@
+export interface NativeColumnDefinition {
+  readonly name: string;
+  readonly type?: string;
+}
+
+export interface NativeResultPageInput {
+  readonly columns: readonly NativeColumnDefinition[];
+  readonly rows: readonly (readonly unknown[])[];
+}
+
+export interface NativeSortCriterion {
+  readonly column: number | string;
+  readonly direction?: 'asc' | 'desc';
+  readonly nulls?: 'first' | 'last';
+}
+
+export interface NativeFilterCriterion {
+  readonly column: number | string;
+  readonly operator:
+    | 'eq'
+    | 'neq'
+    | 'gt'
+    | 'gte'
+    | 'lt'
+    | 'lte'
+    | 'contains'
+    | 'startsWith'
+    | 'endsWith'
+    | 'regex'
+    | 'isNull'
+    | 'isNotNull';
+  readonly value?: unknown;
+  readonly caseSensitive?: boolean;
+}
+
+export interface NativeSearchQuery {
+  readonly query: string;
+  readonly columns?: readonly (number | string)[];
+  readonly caseSensitive?: boolean;
+}
+
+export interface NativeViewOptions {
+  readonly sort?: readonly NativeSortCriterion[];
+  readonly filters?: readonly NativeFilterCriterion[];
+  readonly search?: NativeSearchQuery;
+}
+
+export interface NativePageResponse {
+  readonly columns: readonly NativeColumnDefinition[];
+  readonly rows: readonly unknown[][];
+  readonly offset: number;
+  readonly limit: number;
+  readonly totalRows: number;
+  readonly visibleRows: number;
+  readonly finalized: boolean;
+}
+
+export type NativeChartType = 'bar' | 'line' | 'pie' | 'scatter';
+
+export interface NativeChartRequest {
+  readonly chartType: NativeChartType;
+  readonly xColumn: number | string;
+  readonly yColumn?: number | string;
+  readonly options?: NativeViewOptions;
+  readonly limit?: number;
+}
+
+export interface NativeChartCategoryDatum {
+  readonly label: string;
+  readonly value: number;
+}
+
+export interface NativeChartScatterDatum {
+  readonly x: number;
+  readonly y: number;
+  readonly label: string;
+}
+
+export interface NativeChartResponse {
+  readonly chartType: NativeChartType;
+  readonly totalRows: number;
+  readonly visibleRows: number;
+  readonly xColumnIndex: number;
+  readonly yColumnIndex?: number;
+  readonly source: 'aggregated' | 'sampled';
+  readonly truncated: boolean;
+  readonly categories: readonly NativeChartCategoryDatum[];
+  readonly points: readonly NativeChartScatterDatum[];
+}
+
+export interface NativeBinding {
+  readonly createResultStore: () => NativeResultStoreApi;
+}
+
+export interface NativeResultStoreBinding {
+  appendPage(payload: Buffer): number;
+  finalizeStore(): void;
+  isFinalized(): boolean;
+  rowCount(): number;
+  countRows(options?: Buffer): number;
+  getPage(offset: number, limit: number, options?: Buffer): Buffer;
+  chart(payload: Buffer): Buffer;
+  exportCsv(path: string, options?: Buffer): number;
+  exportJson(path: string, options?: Buffer): number;
+}
+
+export interface NativeModule {
+  configureNativeThreads(threadCount?: number): void;
+  ResultStore: new () => NativeResultStoreBinding;
+}
+
+export interface NativeResultStoreApi {
+  appendPage(page: NativeResultPageInput): number;
+  finalize(): void;
+  isFinalized(): boolean;
+  rowCount(): number;
+  countRows(options?: NativeViewOptions): number;
+  getPage(offset: number, limit: number, options?: NativeViewOptions): NativePageResponse;
+  chart(request: NativeChartRequest): NativeChartResponse;
+  exportCsv(filePath: string, options?: NativeViewOptions): number;
+  exportJson(filePath: string, options?: NativeViewOptions): number;
+}
