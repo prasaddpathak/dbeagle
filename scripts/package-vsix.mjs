@@ -51,8 +51,6 @@ const requiredPaths = [
   path.join(workspaceRoot, 'dist', 'extension.js'),
   path.join(workspaceRoot, 'dist', 'webview'),
   path.join(workspaceRoot, 'dist', 'sql-parser'),
-  path.join(workspaceRoot, 'native', 'index.js'),
-  path.join(workspaceRoot, 'native', 'index.d.ts'),
   path.join(workspaceRoot, 'native', nativeBinaryName),
   path.join(workspaceRoot, 'resources'),
 ];
@@ -75,8 +73,6 @@ try {
   cpSync(path.join(workspaceRoot, 'resources'), path.join(stagingDirectory, 'resources'), { recursive: true });
 
   mkdirSync(stagingNativeDirectory, { recursive: true });
-  cpSync(path.join(workspaceRoot, 'native', 'index.js'), path.join(stagingNativeDirectory, 'index.js'));
-  cpSync(path.join(workspaceRoot, 'native', 'index.d.ts'), path.join(stagingNativeDirectory, 'index.d.ts'));
   cpSync(path.join(workspaceRoot, 'native', nativeBinaryName), path.join(stagingNativeDirectory, nativeBinaryName));
 
   const vsceEntrypoint = workspaceRequire.resolve('@vscode/vsce/vsce');

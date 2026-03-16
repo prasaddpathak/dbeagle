@@ -86,12 +86,7 @@ describe('DriverManager', () => {
       id: 'trino',
       displayName: 'Trino',
       features: {
-        supportsStreaming: true,
         supportsCancellation: true,
-        supportsHealthChecks: true,
-        supportsCustomHeaders: true,
-        supportsSqlExecution: true,
-        supportsSchemaIntrospection: true,
       },
       connect,
       disconnect,

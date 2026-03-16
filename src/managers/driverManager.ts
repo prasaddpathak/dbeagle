@@ -260,6 +260,15 @@ export class DriverManager {
     this.runtimeConnections.delete(connection.id);
   }
 
+  async cancel(connection: Pick<StoredConnectionConfig, 'id' | 'driver'>, queryId: string): Promise<void> {
+    const runtimeConnection = this.runtimeConnections.get(connection.id);
+    if (!runtimeConnection) {
+      throw new Error(`No active runtime exists for connection ${connection.id}.`);
+    }
+
+    await this.requireDriver(connection).cancel(runtimeConnection, queryId);
+  }
+
   async getCatalogs(connection: StoredConnectionConfig): Promise<readonly CatalogInfo[]> {
     return this.withAutoReconnect(connection, async (runtimeConnection, driver) =>
       driver.getCatalogs(runtimeConnection),

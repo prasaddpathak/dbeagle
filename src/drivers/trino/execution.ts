@@ -1,0 +1,191 @@
+import type { QueryResult as TrinoQueryResult } from 'trino-client';
+
+import type {
+  BoundedQueryRequest,
+  DatabaseConnection,
+  QueryResult,
+  QueryResultPage,
+  StreamQueryRequest,
+} from '../interfaces';
+import {
+  buildLimitedSql,
+  buildQuery,
+  toColumns,
+  toPage,
+  toQueryStats,
+  toRows,
+  throwIfQueryFailed,
+  type TrinoRuntimeState,
+} from './shared';
+import {
+  captureQueryId,
+  createQueryLifecycle,
+  throwIfCancelledOrTimedOut,
+  withClientTimeout,
+  withClientTimeoutStream,
+} from './runtime';
+
+export async function executeTrinoQuery(options: {
+  readonly state: TrinoRuntimeState;
+  readonly connection: DatabaseConnection;
+  readonly request: BoundedQueryRequest;
+  readonly cancelQuery: (queryId: string) => Promise<void>;
+}): Promise<QueryResult> {
+  const timeoutSeconds = options.request.timeoutSeconds ?? options.connection.config.timeoutSeconds;
+  const querySql =
+    options.request.purpose === 'preview' || options.request.purpose === 'chart'
+      ? buildLimitedSql(options.request.sql, options.request.rowLimit)
+      : options.request.sql;
+
+  return withClientTimeout(options.state, timeoutSeconds, async () => {
+    const iterator = await options.state.client.query(buildQuery(options.connection.config, querySql));
+    const lifecycle = createQueryLifecycle(undefined, timeoutSeconds);
+    const columnsFallback: QueryResult['columns'] = [];
+    const rows: (readonly unknown[])[] = [];
+    let columns = columnsFallback;
+    let lastResult: TrinoQueryResult | undefined;
+    let truncated = false;
+
+    try {
+      while (true) {
+        const nextResult = await iterator.next();
+        const result = nextResult.value;
+        if (!result) {
+          break;
+        }
+
+        captureQueryId(lifecycle, result, options.cancelQuery);
+        throwIfQueryFailed(result);
+        columns = toColumns(result) ?? columns;
+        lastResult = result;
+
+        for (const row of toRows(result)) {
+          rows.push(row);
+          if (rows.length >= options.request.rowLimit) {
+            truncated = !nextResult.done;
+            if (truncated) {
+              await options.cancelQuery(result.id);
+            }
+            break;
+          }
+        }
+
+        if (truncated || nextResult.done) {
+          break;
+        }
+
+        throwIfCancelledOrTimedOut(lifecycle, timeoutSeconds);
+      }
+    } finally {
+      lifecycle.dispose();
+    }
+
+    const stats = toQueryStats(lastResult?.stats);
+    return {
+      columns,
+      rows,
+      rowCount: rows.length,
+      executionTimeMs: stats?.executionTimeMs,
+      queryId: lastResult?.id,
+      truncated,
+      stats,
+    };
+  });
+}
+
+export async function* streamTrinoQuery(options: {
+  readonly state: TrinoRuntimeState;
+  readonly connection: DatabaseConnection;
+  readonly request: StreamQueryRequest;
+  readonly cancelQuery: (queryId: string) => Promise<void>;
+}): AsyncGenerator<QueryResultPage> {
+  const timeoutSeconds = options.request.timeoutSeconds ?? options.connection.config.timeoutSeconds;
+  const streamPages = async function* (): AsyncGenerator<QueryResultPage> {
+    const iterator = await options.state.client.query(buildQuery(options.connection.config, options.request.sql));
+    const lifecycle = createQueryLifecycle(options.request.abortSignal, timeoutSeconds);
+    const bufferedRows: (readonly unknown[])[] = [];
+    let columns: QueryResult['columns'] = [];
+    let pageNumber = 0;
+    let producedPage = false;
+    let pendingFullPage: QueryResultPage | undefined;
+    let lastResult: TrinoQueryResult | undefined;
+
+    try {
+      while (true) {
+        const nextResult = await iterator.next();
+        const result = nextResult.value;
+        if (!result) {
+          break;
+        }
+
+        captureQueryId(lifecycle, result, options.cancelQuery);
+        throwIfQueryFailed(result);
+        columns = toColumns(result) ?? columns;
+        lastResult = result;
+
+        const rows = toRows(result);
+        if (pendingFullPage && (!nextResult.done || rows.length > 0)) {
+          yield pendingFullPage;
+          producedPage = true;
+          pendingFullPage = undefined;
+        }
+
+        for (let rowIndex = 0; rowIndex < rows.length; rowIndex += 1) {
+          bufferedRows.push(rows[rowIndex]);
+          if (bufferedRows.length !== options.request.pageSize) {
+            continue;
+          }
+
+          const pageRows = bufferedRows.splice(0, bufferedRows.length);
+          const page = toPage(pageNumber, columns, pageRows, false, result);
+          const hasMoreRowsInCurrentBatch = rowIndex < rows.length - 1;
+          pageNumber += 1;
+
+          if (hasMoreRowsInCurrentBatch) {
+            yield page;
+            producedPage = true;
+            continue;
+          }
+
+          if (nextResult.done) {
+            yield { ...page, isLast: true };
+            producedPage = true;
+          } else {
+            pendingFullPage = page;
+          }
+        }
+
+        if (nextResult.done) {
+          break;
+        }
+
+        throwIfCancelledOrTimedOut(lifecycle, timeoutSeconds);
+      }
+
+      if (pendingFullPage) {
+        yield {
+          ...pendingFullPage,
+          isLast: true,
+          queryId: lastResult?.id ?? pendingFullPage.queryId,
+          stats: toQueryStats(lastResult?.stats) ?? pendingFullPage.stats,
+        };
+        producedPage = true;
+      } else if (bufferedRows.length > 0 || !producedPage) {
+        yield toPage(
+          pageNumber,
+          columns,
+          [...bufferedRows],
+          true,
+          {
+            id: lastResult?.id ?? lifecycle.queryId ?? options.connection.id,
+            stats: lastResult?.stats,
+          },
+        );
+      }
+    } finally {
+      lifecycle.dispose();
+    }
+  };
+
+  yield* withClientTimeoutStream(options.state, timeoutSeconds, streamPages);
+}

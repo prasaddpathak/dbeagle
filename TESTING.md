@@ -1,109 +1,85 @@
 # DBeagle Testing
 
-## Quality Strategy
+## Automated Gates
 
-The plan assumes three layers of validation:
+The repository treats the following commands as the V1 validation baseline:
 
-1. Rust unit tests for the core data engine and parser behavior
-2. TypeScript unit tests for orchestration and VS Code-facing logic
-3. Integration tests for the end-to-end extension workflow
+- `npm run lint`
+- `npm run typecheck`
+- `cargo test --workspace`
+- `npm run test:coverage`
+- `npm run build`
+- `npm run bench:rust`
 
-CI currently enforces type safety and correctness. Performance benchmarks are kept as a manual local check until the benchmark runtime is short enough for routine CI use.
+CI runs all six. Benchmarks are not advisory anymore; threshold regressions fail the build.
 
-## Rust Unit Tests (`cargo test`)
+## Coverage Policy
 
-- ResultStore correctness: ingest, sort, filter, paginate, aggregate
-- Streaming builder correctness: append, finalize, and partial page availability
-- Sort stability and edge cases such as null handling, empty sets, and single-row inputs
-- Filter predicate matching for regex, ranges, and nulls
-- CSV and JSON export correctness
-- SQL parser behavior for validation, completion context, and formatting
-- Benchmark coverage for sort/filter at 10K, 100K, and 1M rows
+Vitest coverage is enabled through `@vitest/coverage-v8` and enforced in CI for the unit-testable core modules that the current suite exercises directly:
 
-## TypeScript Unit Tests (Vitest)
+- configuration and connection-form helpers
+- driver and loader modules
+- query execution orchestration
+- result chart/page sizing helpers
+- result-session lifecycle and export flows
+- results webview state and event helpers
+- connection webview render/validation helpers
 
-- Driver interface compliance with mocked Trino HTTP behavior
-- Native binding wrapper behavior with the Rust addon mocked
-- Cache manager TTL and invalidation behavior
-- Connection config validation
+Current thresholds:
 
-## Integration Tests (`@vscode/test-electron`)
+- Statements: 70%
+- Branches: 55%
+- Functions: 70%
+- Lines: 70%
 
-- Tree view rendering and navigation
-- Command registration and command execution
-- Full query pipeline: execute -> Rust streaming ingest -> first page render -> finalize -> full result interactions
-- Webview panel lifecycle
-- Streaming result lifecycle, including partial-state UI and final-state UI
-- IntelliSense provider responses
-- Settings integration
+## What We Test
 
-## Local Database Environments (`test/local/`)
+### TypeScript / Vitest
 
-Use `test/local/` for reproducible local database targets that support manual extension testing. This keeps the existing unit test suite in `test/` intact while leaving room for future databases such as `test/local/postgres/` or `test/local/mysql/`.
+- configuration loading
+- driver registry and driver-manager behavior
+- query execution flow, read-only enforcement, diagnostics, truncation, and history
+- result-session lifecycle cleanup, export behavior, and active-session routing
+- results webview state transitions and browser-side event/message resolution
+- connection-form parsing and browser-side validation/render helpers
+- exact module-loader behavior for native binaries and the SQL parser
 
-Current setup:
+### Rust / Cargo
 
-- `test/local/trino/`: pinned Docker image and compose file for a writable local Trino instance
-- `test/local/seed_trino_dummy_data.py`: creates a demo schema/table and materializes a wide synthetic dataset through Trino's HTTP API
+- result-store ingest, paging, search filtering, sort/filter view building, chart shaping, and export paths
+- parser read-only checks, splitting, formatting, and completion context
+- benchmark thresholds for critical native and parser hot paths
 
-Helpful commands:
+## Benchmark Budgets
+
+`npm run bench:rust` checks Criterion output against the current budgets:
+
+| Benchmark | Limit |
+| --- | --- |
+| `ingest_100k_rows` | 200ms |
+| `sort_100k_rows_single_column` | 200ms |
+| `filter_100k_rows_regex` | 100ms |
+| `export_csv_100k_rows` | 400ms |
+| `parse_complex_query` | 50ms |
+| `read_only_complex_query` | 50ms |
+
+If any threshold fails, treat it as a release blocker.
+
+## Manual Checks
+
+Automated tests do not replace the basic manual pass before cutting a VSIX:
+
+- add, edit, duplicate, and connect a Trino connection
+- run a multi-statement query from an editor
+- verify mutation blocking in read-only mode
+- verify `resultGrid.maxRows` truncates with a clear session message
+- detach a result view, close the source document, and confirm the detached session survives until the panel closes
+- export CSV, JSON, and chart PNG from a finalized result
+
+## Local Targets
+
+`test/local/` contains the reproducible Trino setup used for manual extension checks:
 
 - `npm run test:local:trino:up`
 - `npm run test:local:trino:seed`
 - `npm run test:local:trino:down`
-
-## Performance Benchmarks (`test/bench/`)
-
-Benchmarks should run via `cargo bench` and a Vitest harness that calls the native module. For now, they are intended for manual local runs such as `npm run bench:rust`.
-
-| Benchmark | Target | Fail Threshold |
-| --- | --- | --- |
-| Sort 100K rows (1 col) | <100ms | 200ms |
-| Sort 100K rows (3 cols) | <200ms | 400ms |
-| Sort 500K rows (1 col) | <500ms | 1s |
-| Filter 100K rows (regex) | <50ms | 100ms |
-| Filter 500K rows (regex) | <250ms | 500ms |
-| Export 100K rows CSV | <200ms | 400ms |
-| Export 500K rows CSV | <1s | 2s |
-| SQL parse (complex query) | <10ms | 50ms |
-| Ingest 100K rows (streamed MessagePack -> columnar) | <100ms | 200ms |
-
-If any benchmark exceeds the fail threshold during a local benchmark run, it should be treated as a release blocker and investigated before merging or shipping.
-
-## Manual Testing Matrix
-
-- [ ] Fresh install activation time stays under 100ms
-- [ ] Connect to Trino, browse schema, and run a query end to end
-- [ ] First result page appears before the full query finishes on long-running streams
-- [ ] Sort and filter a 100K+ row result set with no UI freeze
-- [ ] Complete a 500K-row sort in under 200ms after ingestion
-- [ ] Cancel a long-running query
-- [ ] Reconnect after a network interruption
-- [ ] Use multiple simultaneous connections
-- [ ] Verify missing-native-module failures are clear and block activation
-- [ ] Verify charting uses the selected MVP library and behaves correctly after result finalization
-
-## Performance Budgets
-
-| Metric | Target | Powered By |
-| --- | --- | --- |
-| Extension activation | <100ms | Lazy activation, esbuild |
-| Tree view first paint | <200ms after connect | Lazy tree, cached metadata |
-| Result first paint after enough rows for page 1 | <200ms | Streaming ingest + immediate `get_page(0, pageSize)` |
-| Result ready for full interactions after last row received | <500ms | Rust finalize + stable first page |
-| Sort 100K rows | <100ms | Rust Rayon parallel sort |
-| Filter 100K rows | <50ms | Rust regex/predicate engine |
-| CSV export 100K rows | <200ms | Rust streaming file I/O |
-| SQL parse (autocomplete) | <10ms | `sqlparser-rs` WASM |
-| Result grid scroll | 60fps, no dropped frames | Page-based rendering |
-| Extension bundle size | <8MB per platform | Native binary + WASM + JS |
-| Memory (idle, 1 connection) | <50MB | Lean extension host behavior |
-| Memory (1 connection, 100K rows) | <150MB steady-state | Rust columnar storage, without full-result JS buffering |
-
-## CI and Release Gates
-
-- Run lint, typecheck, Rust tests, and Vitest in CI
-- Build release artifacts for supported platforms
-- Include the SQL parser WASM artifact in every package
-- Run benchmark threshold checks manually before larger merges or release candidates
-- Keep release builds optimized for runtime performance, not just binary size

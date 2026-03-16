@@ -1,0 +1,216 @@
+import http from 'node:http';
+import https from 'node:https';
+
+import type {
+  Query as TrinoQuery,
+  QueryResult as TrinoQueryResult,
+  Trino,
+} from 'trino-client';
+
+import type {
+  ConnectionConfig,
+  DatabaseConnection,
+  QueryResult,
+  QueryResultPage,
+} from '../interfaces';
+
+export interface InternalTrinoClientConfig {
+  timeout?: number;
+  httpAgent?: http.Agent;
+  httpsAgent?: https.Agent;
+}
+
+export type TrinoWithInternals = Pick<Trino, 'query' | 'cancel'> & {
+  readonly client: {
+    readonly clientConfig: InternalTrinoClientConfig;
+  };
+};
+
+export interface TrinoRuntimeState {
+  readonly client: TrinoWithInternals;
+  readonly connection: DatabaseConnection;
+  readonly httpAgent: http.Agent;
+  readonly httpsAgent: https.Agent;
+}
+
+export interface QueryLifecycleState {
+  queryId?: string;
+  cancelled: boolean;
+  timedOut: boolean;
+}
+
+export interface QueryErrorLocation {
+  readonly lineNumber?: number;
+  readonly columnNumber?: number;
+}
+
+export function toServerUrl(config: ConnectionConfig): string {
+  return `${config.ssl ? 'https' : 'http'}://${config.host}:${config.port}`;
+}
+
+export function trimOptional(value: string | undefined): string | undefined {
+  const trimmed = value?.trim();
+  return trimmed && trimmed.length > 0 ? trimmed : undefined;
+}
+
+export function buildHealthCheckSuccessMessage(config: ConnectionConfig): string {
+  const serverUrl = toServerUrl(config);
+  const user = trimOptional(config.user);
+  const catalog = trimOptional(config.catalog);
+  const schema = trimOptional(config.schema);
+  const defaultContext = catalog && schema ? `${catalog}.${schema}` : catalog ?? schema;
+
+  if (user && defaultContext) {
+    return `Connection verified. Trino is reachable at ${serverUrl} as ${user} with default context ${defaultContext}.`;
+  }
+
+  if (user) {
+    return `Connection verified. Trino is reachable at ${serverUrl} as ${user}.`;
+  }
+
+  if (defaultContext) {
+    return `Connection verified. Trino is reachable at ${serverUrl} with default context ${defaultContext}.`;
+  }
+
+  return `Connection verified. Trino is reachable at ${serverUrl}.`;
+}
+
+export function escapeSqlString(value: string): string {
+  return value.replaceAll("'", "''");
+}
+
+export function escapeSqlIdentifier(value: string): string {
+  return `"${value.replaceAll('"', '""')}"`;
+}
+
+export function normalizeTimeoutMs(timeoutSeconds: number | undefined): number | undefined {
+  if (timeoutSeconds === undefined || timeoutSeconds <= 0) {
+    return undefined;
+  }
+
+  return Math.trunc(timeoutSeconds * 1000);
+}
+
+export function formatTimeoutMessage(timeoutSeconds: number): string {
+  return `The Trino query exceeded the configured timeout of ${timeoutSeconds} seconds.`;
+}
+
+export async function withTimeoutGuard<T>(
+  action: Promise<T>,
+  timeoutSeconds: number | undefined,
+  onTimeout: () => void,
+): Promise<T> {
+  const timeoutMs = normalizeTimeoutMs(timeoutSeconds);
+  if (timeoutMs === undefined || timeoutSeconds === undefined) {
+    return action;
+  }
+
+  const timeoutToken = Symbol('timeout');
+  let timeoutHandle: NodeJS.Timeout | undefined;
+
+  const settledAction = action.then(
+    (value) => ({ status: 'fulfilled' as const, value }),
+    (error) => ({ status: 'rejected' as const, error }),
+  );
+
+  try {
+    const outcome = await Promise.race([
+      settledAction,
+      new Promise<typeof timeoutToken>((resolve) => {
+        timeoutHandle = setTimeout(() => resolve(timeoutToken), timeoutMs);
+      }),
+    ]);
+
+    if (outcome === timeoutToken) {
+      onTimeout();
+      throw new Error(formatTimeoutMessage(timeoutSeconds));
+    }
+
+    if (outcome.status === 'rejected') {
+      throw outcome.error;
+    }
+
+    return outcome.value;
+  } finally {
+    if (timeoutHandle) {
+      clearTimeout(timeoutHandle);
+    }
+  }
+}
+
+export function toQueryStats(stats: TrinoQueryResult['stats']) {
+  if (!stats) {
+    return undefined;
+  }
+
+  return {
+    rowCount: stats.processedRows,
+    executionTimeMs: stats.elapsedTimeMillis ?? stats.wallTimeMillis,
+    bytesRead: stats.processedBytes ?? stats.physicalInputBytes,
+  };
+}
+
+export function throwIfQueryFailed(result: TrinoQueryResult): void {
+  if (!result.error) {
+    return;
+  }
+
+  const details = [result.error.errorName, result.error.message].filter(Boolean).join(': ');
+  const error = new Error(details.length > 0 ? details : 'The Trino query failed.') as Error & {
+    queryLocation?: { readonly line: number; readonly column: number };
+  };
+  const errorLocation = (result.error as { readonly errorLocation?: QueryErrorLocation }).errorLocation;
+  if (errorLocation?.lineNumber !== undefined && errorLocation.columnNumber !== undefined) {
+    error.queryLocation = {
+      line: errorLocation.lineNumber,
+      column: errorLocation.columnNumber,
+    };
+  }
+
+  throw error;
+}
+
+export function toColumns(result: TrinoQueryResult) {
+  return result.columns?.map((column) => ({ name: column.name, type: column.type }));
+}
+
+export function toRows(result: TrinoQueryResult): readonly (readonly unknown[])[] {
+  return (result.data ?? []).map((row) => [...row]);
+}
+
+export function toPage(
+  pageNumber: number,
+  columns: QueryResult['columns'],
+  rows: readonly (readonly unknown[])[],
+  isLast: boolean,
+  result: Pick<TrinoQueryResult, 'id' | 'stats'>,
+): QueryResultPage {
+  return {
+    columns,
+    rows,
+    pageNumber,
+    isLast,
+    queryId: result.id,
+    stats: toQueryStats(result.stats),
+  };
+}
+
+export function buildQuery(config: ConnectionConfig, sql: string): TrinoQuery {
+  return {
+    query: sql,
+    catalog: trimOptional(config.catalog),
+    schema: trimOptional(config.schema),
+    user: trimOptional(config.user),
+    session: config.properties,
+    extraHeaders: config.headers,
+  };
+}
+
+export function buildLimitedSql(sql: string, rowLimit: number): string {
+  const trimmed = sql.trim().replace(/;+\s*$/, '');
+  return `SELECT * FROM (${trimmed}) AS dbeagle_limited_query LIMIT ${rowLimit}`;
+}
+
+export function inferTableType(value: unknown): 'table' | 'view' {
+  return String(value).toUpperCase() === 'VIEW' ? 'view' : 'table';
+}

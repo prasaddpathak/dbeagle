@@ -8,7 +8,6 @@ use crate::error::{ParserResult, SqlParserError};
 pub enum SqlDialectName {
     Ansi,
     Trino,
-    Presto,
 }
 
 impl SqlDialectName {
@@ -18,19 +17,9 @@ impl SqlDialectName {
             Some(value) if value.is_empty() => Ok(Self::Trino),
             Some(value) if value == "ansi" => Ok(Self::Ansi),
             Some(value) if value == "trino" => Ok(Self::Trino),
-            Some(value) if value == "presto" => Ok(Self::Presto),
             Some(value) => Err(SqlParserError::new(format!(
-                "Unsupported SQL dialect '{value}'. Expected one of: ansi, trino, presto."
+                "Unsupported SQL dialect '{value}'. Expected one of: ansi, trino."
             ))),
-        }
-    }
-
-    pub fn compatibility_mode(self) -> Option<&'static str> {
-        match self {
-            Self::Ansi => None,
-            // sqlparser-rs does not currently ship dedicated Trino/Presto dialects,
-            // so we run them through the permissive Generic dialect.
-            Self::Trino | Self::Presto => Some("generic"),
         }
     }
 }
@@ -44,7 +33,7 @@ pub fn with_parser_dialect<T>(
             let dialect = AnsiDialect {};
             callback(&dialect)
         }
-        SqlDialectName::Trino | SqlDialectName::Presto => {
+        SqlDialectName::Trino => {
             let dialect = GenericDialect {};
             callback(&dialect)
         }

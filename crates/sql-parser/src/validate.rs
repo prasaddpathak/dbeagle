@@ -11,7 +11,6 @@ use crate::{
 #[serde(rename_all = "camelCase")]
 pub struct ReadOnlyCheckResult {
     pub dialect: SqlDialectName,
-    pub compatibility_mode: Option<&'static str>,
     pub read_only: bool,
     pub blocked_statement_count: usize,
     pub statements: Vec<ReadOnlyStatementCheck>,
@@ -46,7 +45,6 @@ pub fn check_read_only(sql: &str, dialect: SqlDialectName) -> ParserResult<ReadO
 
     Ok(ReadOnlyCheckResult {
         dialect,
-        compatibility_mode: dialect.compatibility_mode(),
         read_only: blocked_statement_count == 0,
         blocked_statement_count,
         statements: statement_checks,

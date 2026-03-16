@@ -1,4 +1,4 @@
-import type { NativeBinding, NativeResultStore, NativeResultPageInput } from '../native/nativeBinding';
+import type { NativeBinding, NativeResultPageInput, NativeResultStoreApi } from '../native/nativeBinding';
 
 import type { ColumnMetadata, QueryResultPage } from './interfaces';
 
@@ -21,7 +21,7 @@ function toNativePage(page: QueryResultPage): NativeResultPageInput {
 }
 
 export class DriverResultIngestor {
-  private readonly store: NativeResultStore;
+  private readonly store: NativeResultStoreApi;
   private columns: readonly ColumnMetadata[] | undefined;
   private pageCount = 0;
 
@@ -52,7 +52,7 @@ export class DriverResultIngestor {
     return this.columns;
   }
 
-  getStore(): NativeResultStore {
+  getStore(): NativeResultStoreApi {
     return this.store;
   }
 }

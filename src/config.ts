@@ -11,9 +11,6 @@ export interface DBeagleConfiguration {
   readonly queryTimeoutSeconds: number;
   readonly executeOnSelection: boolean;
   readonly blockMutations: boolean;
-  readonly cacheTtlSeconds: number;
-  readonly completionEnabled: boolean;
-  readonly keywordCompletionEnabled: boolean;
   readonly chartDefaultType: 'bar' | 'line' | 'pie' | 'scatter';
   readonly chartRespectTheme: boolean;
   readonly nativeThreads: number;
@@ -30,9 +27,6 @@ export function getConfiguration(): DBeagleConfiguration {
     queryTimeoutSeconds: config.get<number>('query.timeout', 300),
     executeOnSelection: config.get<boolean>('query.executeOnSelection', true),
     blockMutations: config.get<boolean>('query.blockMutations', true),
-    cacheTtlSeconds: config.get<number>('cache.ttl', 300),
-    completionEnabled: config.get<boolean>('completion.enabled', true),
-    keywordCompletionEnabled: config.get<boolean>('completion.keywords', true),
     chartDefaultType: config.get<'bar' | 'line' | 'pie' | 'scatter'>('chart.defaultType', 'bar'),
     chartRespectTheme: config.get<boolean>('chart.respectTheme', true),
     nativeThreads: config.get<number>('performance.nativeThreads', 0),

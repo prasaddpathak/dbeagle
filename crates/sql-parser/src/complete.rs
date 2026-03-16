@@ -6,7 +6,6 @@ use crate::dialect::SqlDialectName;
 #[serde(rename_all = "camelCase")]
 pub struct CompletionContext {
     pub dialect: SqlDialectName,
-    pub compatibility_mode: Option<&'static str>,
     pub cursor_offset: usize,
     pub current_word: String,
     pub preceding_keyword: Option<String>,
@@ -179,7 +178,6 @@ pub fn completion_context(
 
     CompletionContext {
         dialect,
-        compatibility_mode: dialect.compatibility_mode(),
         cursor_offset: safe_cursor,
         current_word,
         preceding_keyword,
