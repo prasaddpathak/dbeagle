@@ -40,6 +40,9 @@ jobs:
       - name: Cache Rust artifacts
         uses: Swatinem/rust-cache@v2
 
+      - name: Install wasm-pack
+        run: cargo install wasm-pack --locked
+
       - name: Install npm dependencies
         run: npm ci
 
