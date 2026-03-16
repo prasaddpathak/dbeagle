@@ -54,7 +54,7 @@ export function renderGridCard(session: ResultSessionViewModel): string {
   const columns = orderedColumns
     .map(
       ({ originalIndex }) => `
-        <col data-col-index="${originalIndex}" style="width: ${getColumnWidth(originalIndex)}px" />
+        <col data-col-index="${originalIndex}" style="width: ${getColumnWidth(session, originalIndex)}px" />
       `,
     )
     .join('');

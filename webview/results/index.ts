@@ -285,6 +285,11 @@ function bindEvents(): void {
   });
 
   root.addEventListener('mousedown', (event) => {
+    const session = currentState.session;
+    if (!session) {
+      return;
+    }
+
     const handle = (event.target as HTMLElement | null)?.closest<HTMLElement>('[data-resize-column]');
     if (!handle) {
       return;
@@ -292,7 +297,7 @@ function bindEvents(): void {
 
     const columnIndex = Number(handle.dataset.resizeColumn);
     const startX = event.clientX;
-    const startWidth = getColumnWidth(columnIndex);
+    const startWidth = getColumnWidth(session, columnIndex);
     let pendingWidth = startWidth;
     let frame = 0;
 
@@ -314,7 +319,7 @@ function bindEvents(): void {
         window.cancelAnimationFrame(frame);
         applyWidth();
       }
-      setColumnWidth(columnIndex, pendingWidth);
+      setColumnWidth(session, columnIndex, pendingWidth);
       window.removeEventListener('mousemove', onMove);
       window.removeEventListener('mouseup', onUp);
     };

@@ -13,7 +13,13 @@ export function buildRowLimitMessage(rowLimit: number): string {
 }
 
 export function isCancelledExecution(aborted: boolean, message: string): boolean {
-  return aborted || message.toLowerCase().includes('cancelled');
+  const normalizedMessage = message.toLowerCase();
+  return (
+    aborted ||
+    normalizedMessage.includes('cancelled') ||
+    normalizedMessage.includes('canceled') ||
+    normalizedMessage.includes('aborted')
+  );
 }
 
 export async function runStatementExecution(options: {
@@ -58,6 +64,14 @@ export async function runStatementExecution(options: {
     let executionTimeMs: number | undefined;
     let queryId: string | undefined;
     let truncatedByRowLimit = false;
+    const completeSession = () => {
+      resultSession.complete({
+        executionTimeMs,
+        queryId,
+        truncated: truncatedByRowLimit,
+        statusMessage: truncatedByRowLimit ? buildRowLimitMessage(maxRows) : undefined,
+      });
+    };
 
     try {
       options.progress.report({
@@ -106,20 +120,18 @@ export async function runStatementExecution(options: {
         }
       }
 
-      resultSession.complete({
-        executionTimeMs,
-        queryId,
-        truncated: truncatedByRowLimit,
-        statusMessage: truncatedByRowLimit ? buildRowLimitMessage(maxRows) : undefined,
-      });
+      completeSession();
     } catch (error) {
-      if (options.abortController.signal.aborted) {
+      const message = error instanceof Error ? error.message : 'The query execution failed.';
+
+      if (truncatedByRowLimit && isCancelledExecution(statementAbortController.signal.aborted, message)) {
+        completeSession();
+      } else if (options.abortController.signal.aborted) {
         resultSession.cancel('Query cancelled.');
       } else {
-        const message = error instanceof Error ? error.message : 'The query execution failed.';
         resultSession.fail(message);
+        throw error;
       }
-      throw error;
     }
 
     statementResults.push({

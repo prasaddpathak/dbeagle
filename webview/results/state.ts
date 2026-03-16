@@ -7,7 +7,7 @@ import type {
   ResultSessionViewModel,
 } from './types';
 
-const columnWidths = new Map<number, number>();
+const sessionColumnWidths = new Map<string, Map<number, number>>();
 const sessionSelections = new Map<string, GridSelection>();
 const sessionColumnOrders = new Map<string, number[]>();
 const sessionColumnSignatures = new Map<string, string>();
@@ -17,12 +17,22 @@ export function getFilterValue(session: ResultSessionViewModel, columnIndex: num
   return session.filters.find((filter) => filter.columnIndex === columnIndex)?.value ?? '';
 }
 
-export function getColumnWidth(columnIndex: number): number {
-  return columnWidths.get(columnIndex) ?? 180;
+function getSessionColumnWidths(session: ResultSessionViewModel): Map<number, number> {
+  let widths = sessionColumnWidths.get(session.id);
+  if (!widths) {
+    widths = new Map<number, number>();
+    sessionColumnWidths.set(session.id, widths);
+  }
+
+  return widths;
 }
 
-export function setColumnWidth(columnIndex: number, width: number): void {
-  columnWidths.set(columnIndex, width);
+export function getColumnWidth(session: ResultSessionViewModel, columnIndex: number): number {
+  return getSessionColumnWidths(session).get(columnIndex) ?? 180;
+}
+
+export function setColumnWidth(session: ResultSessionViewModel, columnIndex: number, width: number): void {
+  getSessionColumnWidths(session).set(columnIndex, width);
 }
 
 export function getColumnSignature(session: ResultSessionViewModel): string {
@@ -290,6 +300,7 @@ export function syncSessionPresentationState(session: ResultSessionViewModel | u
   const previousColumnSignature = sessionColumnSignatures.get(session.id);
   const nextColumnSignature = getColumnSignature(session);
   if (previousColumnSignature !== nextColumnSignature) {
+    sessionColumnWidths.set(session.id, new Map<number, number>());
     sessionColumnOrders.set(session.id, session.columns.map((_, index) => index));
     sessionColumnSignatures.set(session.id, nextColumnSignature);
     clearSelection(session);

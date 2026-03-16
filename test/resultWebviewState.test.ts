@@ -2,8 +2,10 @@ import { describe, expect, it } from 'vitest';
 
 import {
   buildSelectionText,
+  getColumnWidth,
   getSelection,
   moveColumn,
+  setColumnWidth,
   setSelection,
   syncSessionPresentationState,
 } from '../webview/results/state';
@@ -93,5 +95,17 @@ describe('results webview state', () => {
 
     expect(getSelection(refreshedSession)).toBeUndefined();
     expect(buildSelectionText(refreshedSession)).toBeUndefined();
+  });
+
+  it('scopes column widths to each session', () => {
+    const sessionA = createSession('session-a', [[1, 'Ada']]);
+    const sessionB = createSession('session-b', [[2, 'Grace']]);
+
+    syncSessionPresentationState(sessionA);
+    syncSessionPresentationState(sessionB);
+    setColumnWidth(sessionA, 0, 240);
+
+    expect(getColumnWidth(sessionA, 0)).toBe(240);
+    expect(getColumnWidth(sessionB, 0)).toBe(180);
   });
 });
