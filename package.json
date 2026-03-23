@@ -21,6 +21,9 @@
     "data"
   ],
   "activationEvents": [
+    "onLanguage:sql",
+    "onLanguage:trino",
+    "onLanguage:postgres",
     "onCommand:dbeagle.addConnection",
     "onCommand:dbeagle.connect",
     "onCommand:dbeagle.disconnect",

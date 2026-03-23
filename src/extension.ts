@@ -11,6 +11,7 @@ import { DriverManager } from './managers/driverManager';
 import { ConnectionTreeProvider } from './providers/connectionTreeProvider';
 import { QueryAnnotationCodeLensProvider } from './providers/queryAnnotationCodeLensProvider';
 import { QueryAnnotationGutterDecorator } from './providers/queryAnnotationGutterDecorator';
+import { SqlCompletionProvider } from './providers/sqlCompletionProvider';
 import { initializeNativeBinding } from './native/nativeBinding';
 import { QueryExecutionManager } from './query/executionManager';
 import { ResultViewManager } from './results/resultViewManager';
@@ -38,6 +39,7 @@ export async function activate(context: ExtensionContext): Promise<void> {
     context.workspaceState,
     resultViewManager,
   );
+  const sqlCompletionProvider = new SqlCompletionProvider(connectionManager, driverManager);
   const queryAnnotationCodeLensProvider = new QueryAnnotationCodeLensProvider(queryExecutionManager);
   const queryAnnotationGutterDecorator = new QueryAnnotationGutterDecorator(context, queryExecutionManager);
   const connectionStatusBar = new ConnectionStatusBar(connectionManager, queryExecutionManager);
@@ -46,6 +48,7 @@ export async function activate(context: ExtensionContext): Promise<void> {
   context.subscriptions.push(connectionFormManager);
   context.subscriptions.push(resultViewManager);
   context.subscriptions.push(queryExecutionManager);
+  context.subscriptions.push(sqlCompletionProvider);
   context.subscriptions.push(queryAnnotationCodeLensProvider);
   context.subscriptions.push(queryAnnotationGutterDecorator);
 
@@ -63,6 +66,15 @@ export async function activate(context: ExtensionContext): Promise<void> {
         { language: 'postgres' },
       ],
       queryAnnotationCodeLensProvider,
+    ),
+    languages.registerCompletionItemProvider(
+      [
+        { language: 'sql' },
+        { language: 'trino' },
+        { language: 'postgres' },
+      ],
+      sqlCompletionProvider,
+      '.',
     ),
     ...registerCommands(
       connectionManager,

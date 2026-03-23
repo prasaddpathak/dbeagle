@@ -116,6 +116,11 @@ export interface DatabaseDriver {
     catalog: string,
     schema: string,
   ): Promise<readonly TableInfo[]>;
+  getSchemaColumns(
+    connection: DatabaseConnection,
+    catalog: string,
+    schema: string,
+  ): Promise<readonly ColumnInfo[]>;
   getColumns(
     connection: DatabaseConnection,
     catalog: string,

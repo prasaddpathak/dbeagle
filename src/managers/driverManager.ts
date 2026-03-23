@@ -291,6 +291,16 @@ export class DriverManager {
     );
   }
 
+  async getSchemaColumns(
+    connection: StoredConnectionConfig,
+    catalog: string,
+    schema: string,
+  ): Promise<readonly ColumnInfo[]> {
+    return this.withAutoReconnect(connection, async (runtimeConnection, driver) =>
+      driver.getSchemaColumns(runtimeConnection, catalog, schema),
+    );
+  }
+
   async getColumns(
     connection: StoredConnectionConfig,
     catalog: string,
