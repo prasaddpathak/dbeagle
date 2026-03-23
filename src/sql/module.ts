@@ -8,6 +8,17 @@ import type { SqlDialect } from './types';
 interface SqlParserModule {
   parse_sql(sql: string, dialect?: SqlDialect): string;
   completion_context(sql: string, cursorOffset?: number, dialect?: SqlDialect): string;
+  replace_completion_metadata(connectionId: string, metadataJson: string): void;
+  clear_completion_metadata(connectionId?: string): void;
+  complete_with_metadata(
+    connectionId: string,
+    sql: string,
+    cursorOffset?: number,
+    dialect?: SqlDialect,
+    defaultCatalog?: string,
+    defaultSchema?: string,
+    maxItems?: number,
+  ): string;
   check_read_only(sql: string, dialect?: SqlDialect): string;
   format_sql(sql: string, dialect?: SqlDialect): string;
   split_statements(sql: string): string;

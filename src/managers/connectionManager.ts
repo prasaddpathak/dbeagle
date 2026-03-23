@@ -9,6 +9,7 @@ import {
 } from 'vscode';
 
 import { EXTENSION_PREFIX } from '../constants';
+import { normalizeConnectionSchemaSelections } from '../metadata/schemaScope';
 import {
   ConnectionDraft,
   ConnectionPasswordUpdate,
@@ -41,7 +42,12 @@ function sanitizeStoredConnections(value: unknown): StoredConnectionConfig[] {
       return [];
     }
 
-    return [candidate as StoredConnectionConfig];
+    return [
+      {
+        ...candidate,
+        activeSchemas: normalizeConnectionSchemaSelections(candidate.activeSchemas),
+      } as StoredConnectionConfig,
+    ];
   });
 }
 
@@ -94,6 +100,7 @@ export class ConnectionManager {
       port: draft.port,
       catalog: draft.catalog,
       schema: draft.schema,
+      activeSchemas: normalizeConnectionSchemaSelections(draft.activeSchemas),
       user: draft.user,
       ssl: draft.ssl,
       properties: draft.properties,
@@ -134,6 +141,7 @@ export class ConnectionManager {
       port: draft.port,
       catalog: draft.catalog,
       schema: draft.schema,
+      activeSchemas: normalizeConnectionSchemaSelections(draft.activeSchemas) ?? existingConnection.activeSchemas,
       user: draft.user,
       ssl: draft.ssl,
       properties: draft.properties,
@@ -173,6 +181,32 @@ export class ConnectionManager {
     }
 
     this.onDidChangeConnectionsEmitter.fire();
+  }
+
+  async updateConnectionSchemaScope(
+    connectionId: string,
+    activeSchemas: StoredConnectionConfig['activeSchemas'],
+  ): Promise<StoredConnectionConfig> {
+    const existingConnection = this.getConnection(connectionId);
+    if (!existingConnection) {
+      throw new Error(`Connection ${connectionId} was not found.`);
+    }
+
+    const updatedConnection: StoredConnectionConfig = {
+      ...existingConnection,
+      activeSchemas: normalizeConnectionSchemaSelections(activeSchemas),
+    };
+
+    const nextConnections = this.getConnections().map((connection) =>
+      connection.id === connectionId ? updatedConnection : connection,
+    );
+
+    await workspace
+      .getConfiguration(EXTENSION_PREFIX)
+      .update('connections', nextConnections, ConfigurationTarget.Global);
+
+    this.onDidChangeConnectionsEmitter.fire();
+    return updatedConnection;
   }
 
   async setActiveConnection(connectionId: string | undefined): Promise<void> {

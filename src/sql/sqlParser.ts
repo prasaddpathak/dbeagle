@@ -3,6 +3,7 @@ import type {
   FormatSqlResult,
   ParseSqlResult,
   ReadOnlyCheckResult,
+  SqlCompletionResult,
   SqlCompletionContext,
   SqlParserBinding,
   SqlSplitStatement,
@@ -25,6 +26,32 @@ export function initializeSqlParser(): SqlParserBinding {
     parseSql: (sql, dialect = 'trino') => parseResult<ParseSqlResult>(parserModule.parse_sql(sql, dialect)),
     completionContext: (sql, cursorOffset, dialect = 'trino') =>
       parseResult<SqlCompletionContext>(parserModule.completion_context(sql, cursorOffset, dialect)),
+    replaceCompletionMetadata: (connectionId, snapshot) => {
+      parserModule.replace_completion_metadata(connectionId, JSON.stringify(snapshot));
+    },
+    clearCompletionMetadata: (connectionId) => {
+      parserModule.clear_completion_metadata(connectionId);
+    },
+    completeWithMetadata: (
+      connectionId,
+      sql,
+      cursorOffset,
+      dialect = 'trino',
+      defaultCatalog,
+      defaultSchema,
+      maxItems,
+    ) =>
+      parseResult<SqlCompletionResult>(
+        parserModule.complete_with_metadata(
+          connectionId,
+          sql,
+          cursorOffset,
+          dialect,
+          defaultCatalog,
+          defaultSchema,
+          maxItems,
+        ),
+      ),
     checkReadOnly: (sql, dialect = 'trino') =>
       parseResult<ReadOnlyCheckResult>(parserModule.check_read_only(sql, dialect)),
     formatSql: (sql, dialect = 'trino') => parseResult<FormatSqlResult>(parserModule.format_sql(sql, dialect)),

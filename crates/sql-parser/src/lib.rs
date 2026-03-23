@@ -2,16 +2,24 @@ mod complete;
 mod dialect;
 mod error;
 mod format;
+mod metadata;
 mod parse;
 mod split;
 mod validate;
 
 use wasm_bindgen::prelude::*;
 
-pub use complete::{completion_context, CompletionContext};
+pub use complete::{
+    complete_with_metadata, completion_context, CompletionContext, CompletionResult,
+    CompletionSuggestion,
+};
 pub use dialect::SqlDialectName;
 pub use error::{ParserResult, SqlParserError};
 pub use format::{format_sql, FormatSqlResult};
+pub use metadata::{
+    clear_completion_metadata, replace_completion_metadata, CompletionCatalog,
+    CompletionColumn, CompletionMetadataSnapshot, CompletionSchema, CompletionTable, RelationType,
+};
 pub use parse::{parse_sql, ParseSqlResult};
 pub use split::{split_sql_statements, SplitStatement};
 pub use validate::{check_read_only, is_statement_read_only, ReadOnlyCheckResult};
@@ -34,6 +42,44 @@ pub fn completion_context_wasm(
             cursor_offset.unwrap_or(sql.len()),
             dialect,
         ))
+    })
+}
+
+#[wasm_bindgen(js_name = replace_completion_metadata)]
+pub fn replace_completion_metadata_wasm(
+    connection_id: String,
+    metadata_json: String,
+) -> Result<(), JsValue> {
+    replace_completion_metadata(&connection_id, &metadata_json)
+        .map_err(|error| JsValue::from_str(&error.to_string()))
+}
+
+#[wasm_bindgen(js_name = clear_completion_metadata)]
+pub fn clear_completion_metadata_wasm(connection_id: Option<String>) {
+    clear_completion_metadata(connection_id.as_deref());
+}
+
+#[wasm_bindgen(js_name = complete_with_metadata)]
+pub fn complete_with_metadata_wasm(
+    connection_id: String,
+    sql: String,
+    cursor_offset: Option<usize>,
+    dialect: Option<String>,
+    default_catalog: Option<String>,
+    default_schema: Option<String>,
+    max_items: Option<usize>,
+) -> Result<String, JsValue> {
+    execute_to_json(|| {
+        let dialect = SqlDialectName::from_option(dialect.as_deref())?;
+        complete_with_metadata(
+            &connection_id,
+            &sql,
+            cursor_offset.unwrap_or(sql.len()),
+            dialect,
+            default_catalog.as_deref(),
+            default_schema.as_deref(),
+            max_items.unwrap_or(200),
+        )
     })
 }
 

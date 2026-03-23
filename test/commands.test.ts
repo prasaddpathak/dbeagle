@@ -168,6 +168,64 @@ describe('registerCommands', () => {
     expect(connectionFormManager.openDuplicate).toHaveBeenCalledWith(existingConnection);
   });
 
+  it('updates the active schema scope from the schema selection command', async () => {
+    const existingConnection = {
+      id: 'saved-1',
+      name: 'Warehouse',
+      driver: 'trino' as const,
+      host: 'localhost',
+      port: 8080,
+      ssl: true,
+      activeSchemas: [{ catalog: 'sales', schema: 'analytics' }],
+    };
+    const updateConnectionSchemaScope = vi.fn().mockResolvedValue(undefined);
+    const refresh = vi.fn();
+
+    registerCommands(
+      {
+        getConnection: vi.fn().mockReturnValue(existingConnection),
+        updateConnectionSchemaScope,
+      } as unknown as import('../src/managers/connectionManager').ConnectionManager,
+      {
+        getCatalogs: vi.fn().mockResolvedValue([{ name: 'sales' }]),
+        getSchemas: vi.fn().mockResolvedValue([
+          { catalog: 'sales', name: 'analytics' },
+          { catalog: 'sales', name: 'reporting' },
+        ]),
+        getDriverDisplayName: vi.fn().mockReturnValue('Trino'),
+      } as unknown as import('../src/managers/driverManager').DriverManager,
+      {
+        refresh,
+      } as unknown as import('../src/providers/connectionTreeProvider').ConnectionTreeProvider,
+      createConnectionFormManager(),
+      {} as import('../src/native/nativeBinding').NativeBinding,
+      { executeEditorQuery: vi.fn() } as unknown as import('../src/query/executionManager').QueryExecutionManager,
+      createResultViewManager(),
+    );
+
+    showQuickPick
+      .mockResolvedValueOnce([
+        {
+          label: 'reporting',
+          description: 'sales',
+          catalog: 'sales',
+          schema: 'reporting',
+        },
+      ]);
+
+    await registeredCommands.get(COMMANDS.selectSchemas)?.({
+      connectionId: existingConnection.id,
+    });
+
+    expect(updateConnectionSchemaScope).toHaveBeenCalledWith(existingConnection.id, [
+      { catalog: 'sales', schema: 'reporting' },
+    ]);
+    expect(refresh).toHaveBeenCalledWith(existingConnection.id);
+    expect(showInformationMessage).toHaveBeenCalledWith(
+      'Updated Warehouse to use 1 active schema.',
+    );
+  });
+
   it('connects to a selected saved connection and marks it active', async () => {
     const selectedConnection = {
       id: 'saved-1',

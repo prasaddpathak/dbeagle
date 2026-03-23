@@ -81,6 +81,11 @@ describe('ConnectionManager', () => {
         driver: 'trino',
         host: 'zulu.example.com',
         port: 8443,
+        activeSchemas: [
+          { catalog: 'sales', schema: 'analytics' },
+          { catalog: 'sales', schema: 'analytics' },
+          { catalog: '', schema: 'broken' },
+        ],
         ssl: true,
       },
       {
@@ -97,6 +102,7 @@ describe('ConnectionManager', () => {
     const manager = new ConnectionManager(createTestContext());
 
     expect(manager.getConnections().map((connection) => connection.name)).toEqual(['Alpha', 'Zulu']);
+    expect(manager.getConnections()[1]?.activeSchemas).toEqual([{ catalog: 'sales', schema: 'analytics' }]);
 
     const savedConnection = await manager.saveConnection({
       name: 'Beta',
@@ -113,5 +119,32 @@ describe('ConnectionManager', () => {
       'top-secret',
     );
     expect(manager.getConnections().map((connection) => connection.name)).toEqual(['Alpha', 'Beta', 'Zulu']);
+  });
+
+  it('updates the active schema scope for an existing connection', async () => {
+    storedConnections.value = [
+      {
+        id: 'a',
+        name: 'Alpha',
+        driver: 'trino',
+        host: 'alpha.example.com',
+        port: 8080,
+        ssl: false,
+      },
+    ];
+
+    const { ConnectionManager } = await import('../src/managers/connectionManager');
+    const manager = new ConnectionManager(createTestContext());
+
+    await manager.updateConnectionSchemaScope('a', [
+      { catalog: 'sales', schema: 'analytics' },
+      { catalog: 'sales', schema: 'analytics' },
+      { catalog: 'sales', schema: 'reporting' },
+    ]);
+
+    expect(manager.getConnection('a')?.activeSchemas).toEqual([
+      { catalog: 'sales', schema: 'analytics' },
+      { catalog: 'sales', schema: 'reporting' },
+    ]);
   });
 });

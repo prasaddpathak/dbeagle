@@ -196,6 +196,39 @@ describe('ConnectionTreeProvider', () => {
     );
   });
 
+  it('filters catalogs and schemas to the active connection schema scope', async () => {
+    const scopedConnection = {
+      id: 'saved-1',
+      name: 'Warehouse',
+      driver: 'trino' as const,
+      host: 'localhost',
+      port: 8080,
+      ssl: true,
+      activeSchemas: [{ catalog: 'sales', schema: 'reporting' }],
+    };
+    const connectionManager = createConnectionManager({
+      getConnections: vi.fn().mockReturnValue([scopedConnection]),
+      getConnection: vi.fn().mockReturnValue(scopedConnection),
+      getActiveConnection: vi.fn().mockReturnValue(scopedConnection),
+      isActiveConnection: vi.fn().mockReturnValue(true),
+    });
+    const driverManager = createDriverManager({
+      getCatalogs: vi.fn().mockResolvedValue([{ name: 'sales' }, { name: 'operations' }]),
+      getSchemas: vi.fn().mockResolvedValue([
+        { catalog: 'sales', name: 'analytics' },
+        { catalog: 'sales', name: 'reporting' },
+      ]),
+    });
+    const provider = new ConnectionTreeProvider(connectionManager, driverManager);
+
+    const [connectionItem] = await provider.getChildren();
+    const catalogItems = await provider.getChildren(connectionItem);
+    const schemaItems = await provider.getChildren(catalogItems[0]);
+
+    expect(catalogItems.map((item) => item.label)).toEqual(['sales']);
+    expect(schemaItems.map((item) => item.label)).toEqual(['reporting']);
+  });
+
   it('retries metadata loading after a failed expansion', async () => {
     const connectionManager = createConnectionManager();
     const getCatalogs = vi
