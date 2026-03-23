@@ -5,6 +5,7 @@ import type { ConnectionManager } from '../managers/connectionManager';
 import type { DriverManager } from '../managers/driverManager';
 import type { StoredConnectionConfig } from '../types/connections';
 
+// Keep metadata warm across short authoring bursts without pinning stale catalog data for too long.
 const METADATA_CACHE_TTL_MS = 5 * 60 * 1000;
 
 interface CacheEntry<T> {
@@ -125,7 +126,10 @@ export class SqlCompletionMetadataService extends Disposable {
       return existing.promise;
     }
 
-    const promise = load().catch(() => []);
+    const promise = load().catch((error: unknown) => {
+      console.warn(`DBeagle: metadata load failed for ${key}.`, error);
+      return [];
+    });
     cache.set(key, {
       expiresAt: now + METADATA_CACHE_TTL_MS,
       promise,

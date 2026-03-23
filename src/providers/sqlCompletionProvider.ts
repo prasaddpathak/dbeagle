@@ -20,6 +20,7 @@ import type { StoredConnectionConfig } from '../types/connections';
 import { SqlCompletionMetadataService } from './sqlCompletionMetadata';
 
 const COMPLETION_CONTEXT_DEBOUNCE_MS = 60;
+// Cap the list so one large schema does not flood the VS Code completion widget.
 const MAX_COMPLETION_ITEMS = 200;
 const SUPPORTED_SQL_LANGUAGE_IDS = new Set(['sql', 'trino', 'postgres']);
 const SIMPLE_IDENTIFIER_PATTERN = /^[a-z_][a-z0-9_$]*$/u;
@@ -328,9 +329,18 @@ function createDocumentation(value: string): MarkdownString {
   return new MarkdownString(value);
 }
 
-function createFallbackContext(sql: string, cursorOffset: number): SqlCompletionContext {
+function resolveCompletionDialect(_document: TextDocument): SqlDialect {
+  // DBeagle only ships a Trino runtime today; editor language ids are treated as grammar choices.
+  return 'trino';
+}
+
+function createFallbackContext(
+  sql: string,
+  cursorOffset: number,
+  dialect: SqlDialect,
+): SqlCompletionContext {
   return {
-    dialect: 'trino',
+    dialect,
     cursorOffset,
     currentWord: extractCurrentWord(sql, cursorOffset),
     clause: 'unknown',
@@ -374,9 +384,10 @@ export class SqlCompletionProvider extends Disposable implements CompletionItemP
 
     const sql = document.getText();
     const cursorOffset = document.offsetAt(position);
+    const dialect = resolveCompletionDialect(document);
     const completionContext =
-      (await this.contextResolver.resolve(document.uri.toString(), sql, cursorOffset, 'trino', token)) ??
-      createFallbackContext(sql, cursorOffset);
+      (await this.contextResolver.resolve(document.uri.toString(), sql, cursorOffset, dialect, token)) ??
+      createFallbackContext(sql, cursorOffset, dialect);
 
     if (token.isCancellationRequested || completionContext.withinString || completionContext.withinQuotedIdentifier) {
       return undefined;
@@ -414,9 +425,14 @@ export class SqlCompletionProvider extends Disposable implements CompletionItemP
       }
     }
 
+    const sortedItems = [...items.values()].sort((left, right) =>
+      this.toSortValue(left).localeCompare(this.toSortValue(right)),
+    );
+    const isIncomplete = sortedItems.length > MAX_COMPLETION_ITEMS;
+
     return new CompletionList(
-      [...items.values()].slice(0, MAX_COMPLETION_ITEMS),
-      false,
+      sortedItems.slice(0, MAX_COMPLETION_ITEMS),
+      isIncomplete,
     );
   }
 
@@ -808,5 +824,9 @@ export class SqlCompletionProvider extends Disposable implements CompletionItemP
           ? '1'
           : '2';
     return `${groupPrefix}:${value.toLocaleLowerCase()}`;
+  }
+
+  private toSortValue(item: CompletionItem): string {
+    return item.sortText ?? (typeof item.label === 'string' ? item.label : item.label.label);
   }
 }

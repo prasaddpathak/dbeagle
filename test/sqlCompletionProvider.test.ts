@@ -227,13 +227,17 @@ function createCompletionContext(
 }
 
 describe('SqlCompletionProvider', () => {
+  let consoleWarnSpy: ReturnType<typeof vi.spyOn>;
+
   beforeEach(() => {
     vi.useFakeTimers();
     sqlParserMocks.completionContext.mockReset();
+    consoleWarnSpy = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
   });
 
   afterEach(() => {
     vi.useRealTimers();
+    consoleWarnSpy.mockRestore();
   });
 
   it('returns debounced keyword completions', async () => {
@@ -408,5 +412,70 @@ describe('SqlCompletionProvider', () => {
     expect((orderIdItem?.documentation as { value?: string } | undefined)?.value).toContain(
       'sales.analytics.orders.order_id',
     );
+  });
+
+  it('logs metadata load failures while falling back to empty suggestions', async () => {
+    const driverManager = createDriverManager({
+      getTables: vi.fn().mockRejectedValue(new Error('metadata outage')),
+    });
+    const provider = new SqlCompletionProvider(createConnectionManager(), driverManager);
+    sqlParserMocks.completionContext.mockReturnValue(
+      createCompletionContext({
+        cursorOffset: 17,
+        currentWord: 'ord',
+        expectsRelation: true,
+        suggestionKinds: ['table', 'view'],
+      }),
+    );
+
+    const request = provider.provideCompletionItems(
+      createDocument('SELECT * FROM ord'),
+      new vscodeMocks.Position(0, 17),
+      createCancellationToken() as unknown as import('vscode').CancellationToken,
+    );
+
+    await vi.advanceTimersByTimeAsync(60);
+    const result = await request;
+
+    expect(consoleWarnSpy).toHaveBeenCalledWith(
+      expect.stringContaining('metadata load failed'),
+      expect.any(Error),
+    );
+    expect(result?.items).toEqual([]);
+  });
+
+  it('marks oversized completion lists as incomplete after sorting metadata first', async () => {
+    const driverManager = createDriverManager({
+      getTables: vi.fn().mockResolvedValue(
+        Array.from({ length: 250 }, (_, index) => ({
+          catalog: 'sales',
+          schema: 'analytics',
+          name: `table_${String(index).padStart(3, '0')}`,
+          type: 'table' as const,
+        })),
+      ),
+    });
+    const provider = new SqlCompletionProvider(createConnectionManager(), driverManager);
+    sqlParserMocks.completionContext.mockReturnValue(
+      createCompletionContext({
+        cursorOffset: 14,
+        currentWord: '',
+        expectsRelation: true,
+        suggestionKinds: ['keyword', 'table', 'view'],
+      }),
+    );
+
+    const request = provider.provideCompletionItems(
+      createDocument('SELECT * FROM '),
+      new vscodeMocks.Position(0, 14),
+      createCancellationToken() as unknown as import('vscode').CancellationToken,
+    );
+
+    await vi.advanceTimersByTimeAsync(60);
+    const result = await request;
+
+    expect(result?.isIncomplete).toBe(true);
+    expect(result?.items).toHaveLength(200);
+    expect(result?.items[0]?.label).toBe('table_000');
   });
 });
