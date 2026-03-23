@@ -13,6 +13,7 @@ use crate::{
     split::split_sql_statements,
 };
 
+const COMPLETION_PLACEHOLDER_IDENTIFIER: &str = "dbeagle_completion";
 const SQL_KEYWORDS: &[&str] = &[
     "SELECT",
     "FROM",
@@ -1101,9 +1102,12 @@ fn extract_identifier_reference(
 }
 
 fn create_completion_placeholder_sql(sql: &str, cursor_offset: usize) -> String {
+    // Retry parsing with a harmless identifier inserted at the cursor so alias analysis
+    // can still work while the user is mid-token and the raw SQL is temporarily invalid.
     format!(
-        "{}dbeagle_completion{}",
+        "{}{}{}",
         &sql[..cursor_offset.min(sql.len())],
+        COMPLETION_PLACEHOLDER_IDENTIFIER,
         &sql[cursor_offset.min(sql.len())..]
     )
 }

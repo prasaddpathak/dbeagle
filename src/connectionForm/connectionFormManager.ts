@@ -280,6 +280,8 @@ export class ConnectionFormManager implements Disposable {
     const parsed = this.parseFormValues(session, message.form);
     const draft = {
       ...parsed.draft,
+      // Schema scope is managed through the dedicated Select Active Schemas flow.
+      // Preserve the source scope on edit/duplicate and start unscoped on create.
       activeSchemas: session.options.sourceConnection?.activeSchemas,
     };
 

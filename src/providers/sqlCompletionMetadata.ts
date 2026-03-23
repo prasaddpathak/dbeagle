@@ -168,6 +168,8 @@ export class SqlCompletionMetadataService extends Disposable {
       existingState.includesColumns &&
       !includeColumns
     ) {
+      // A table-only request arrived after we already synced a richer column snapshot
+      // for the same scope. Keep the richer snapshot in WASM instead of downgrading it.
       return {
         catalog: existingState.catalog,
         schema: existingState.schema,
@@ -321,6 +323,8 @@ export class SqlCompletionMetadataService extends Disposable {
           .then(resolve);
       }, METADATA_FETCH_DEBOUNCE_MS);
     });
+    // Cache the pending promise immediately so callers that arrive before the debounce
+    // timer fires still reuse the same in-flight load instead of scheduling another one.
     cache.set(key, {
       expiresAt: now + METADATA_CACHE_TTL_MS,
       promise,

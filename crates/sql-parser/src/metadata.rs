@@ -165,6 +165,8 @@ impl CompletionMetadataIndex {
     }
 }
 
+// The parser crate is hosted inside a single-threaded WASM runtime today, so a thread-local
+// store keeps per-connection completion metadata without pulling mutexes into the hot path.
 thread_local! {
     static COMPLETION_METADATA_STORE: RefCell<HashMap<String, CompletionMetadataIndex>> = RefCell::new(HashMap::new());
 }

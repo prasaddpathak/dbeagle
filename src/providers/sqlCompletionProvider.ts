@@ -26,6 +26,8 @@ const COMPLETION_CONTEXT_DEBOUNCE_MS = 60;
 const MAX_COMPLETION_ITEMS = 200;
 const SUPPORTED_SQL_LANGUAGE_IDS = new Set(['sql', 'trino', 'postgres']);
 const IDENTIFIER_CHARACTER_PATTERN = /[A-Za-z0-9_$]/u;
+// This sentinel is only used for keyword/function completions when no active connection
+// exists; we never sync metadata into WASM for it.
 const NO_CONNECTION_COMPLETION_ID = '__dbeagle_no_connection__';
 
 interface PendingContextRequest {

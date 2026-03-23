@@ -50,6 +50,8 @@ export function isSchemaInConnectionScope(
   catalog: string,
   schema: string,
 ): boolean {
+  // No explicit schema selection means the connection should continue to expose
+  // every schema, which matches the "leave everything unchecked" UX.
   if (!hasConnectionSchemaScope(connection)) {
     return true;
   }
