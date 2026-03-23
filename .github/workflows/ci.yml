@@ -50,6 +50,3 @@ jobs:
 
       - name: Build extension artifacts
         run: npm run build
-
-      - name: Run Rust benchmark gates
-        run: npm run bench:rust

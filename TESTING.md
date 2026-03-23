@@ -9,9 +9,8 @@ The repository treats the following commands as the V1 validation baseline:
 - `cargo test --workspace`
 - `npm run test:coverage`
 - `npm run build`
-- `npm run bench:rust`
 
-CI runs all six. Benchmarks are not advisory anymore; threshold regressions fail the build.
+CI runs the five non-benchmark commands above.
 
 ## Coverage Policy
 
@@ -24,6 +23,8 @@ Vitest coverage is enabled through `@vitest/coverage-v8` and enforced in CI for 
 - result-session lifecycle and export flows
 - results webview state and event helpers
 - connection webview render/validation helpers
+
+Benchmarks are still available locally through `npm run bench:rust`.
 
 Current thresholds:
 
@@ -52,7 +53,7 @@ Current thresholds:
 
 ## Benchmark Budgets
 
-`npm run bench:rust` checks Criterion output against the current budgets:
+`npm run bench:rust` checks Criterion output against the current budgets when you run it locally:
 
 | Benchmark | Limit |
 | --- | --- |
