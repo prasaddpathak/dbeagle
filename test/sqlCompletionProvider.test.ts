@@ -78,7 +78,10 @@ vi.mock('vscode', () => ({
 }));
 
 const sqlParserMocks = vi.hoisted(() => ({
+  clearCompletionMetadata: vi.fn(),
+  completeWithMetadata: vi.fn(),
   completionContext: vi.fn(),
+  replaceCompletionMetadata: vi.fn(),
 }));
 
 vi.mock('../src/sql/sqlParser', () => ({
@@ -132,7 +135,7 @@ function createDocument(text: string, languageId = 'sql') {
 
 function createCancellationToken() {
   const listeners = new Set<() => void>();
-  const token = {
+  return {
     isCancellationRequested: false,
     onCancellationRequested: (listener: () => void) => {
       listeners.add(listener);
@@ -143,8 +146,6 @@ function createCancellationToken() {
       };
     },
   };
-
-  return token;
 }
 
 function createActiveConnection() {
@@ -161,10 +162,11 @@ function createActiveConnection() {
 }
 
 function createConnectionManager(
-  activeConnection: ReturnType<typeof createActiveConnection> | undefined = createActiveConnection(),
+  activeConnection?: ReturnType<typeof createActiveConnection>,
 ) {
+  const resolvedConnection = arguments.length === 0 ? createActiveConnection() : activeConnection;
   return {
-    getActiveConnection: vi.fn().mockReturnValue(activeConnection),
+    getActiveConnection: vi.fn().mockReturnValue(resolvedConnection),
     onDidChangeConnections: vi.fn(() => ({
       dispose: vi.fn(),
     })),
@@ -226,12 +228,29 @@ function createCompletionContext(
   };
 }
 
+function createCompletionResult(
+  items: readonly import('../src/sql/types').SqlCompletionCandidate[],
+  isIncomplete = false,
+): import('../src/sql/types').SqlCompletionResult {
+  return {
+    items,
+    isIncomplete,
+  };
+}
+
+async function advanceCompletionTimers() {
+  await vi.advanceTimersByTimeAsync(180);
+}
+
 describe('SqlCompletionProvider', () => {
   let consoleWarnSpy: ReturnType<typeof vi.spyOn>;
 
   beforeEach(() => {
     vi.useFakeTimers();
+    sqlParserMocks.clearCompletionMetadata.mockReset();
+    sqlParserMocks.completeWithMetadata.mockReset().mockReturnValue(createCompletionResult([]));
     sqlParserMocks.completionContext.mockReset();
+    sqlParserMocks.replaceCompletionMetadata.mockReset();
     consoleWarnSpy = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
   });
 
@@ -240,7 +259,7 @@ describe('SqlCompletionProvider', () => {
     consoleWarnSpy.mockRestore();
   });
 
-  it('returns debounced keyword completions', async () => {
+  it('returns debounced keyword completions without syncing metadata', async () => {
     const provider = new SqlCompletionProvider(createConnectionManager(undefined), createDriverManager());
     sqlParserMocks.completionContext.mockReturnValue(
       createCompletionContext({
@@ -249,6 +268,16 @@ describe('SqlCompletionProvider', () => {
         suggestionKinds: ['keyword'],
       }),
     );
+    sqlParserMocks.completeWithMetadata.mockReturnValue(
+      createCompletionResult([
+        {
+          kind: 'keyword',
+          label: 'SELECT',
+          insertText: 'SELECT',
+          sortText: '2:select',
+        },
+      ]),
+    );
 
     const request = provider.provideCompletionItems(
       createDocument('sel'),
@@ -256,52 +285,43 @@ describe('SqlCompletionProvider', () => {
       createCancellationToken() as unknown as import('vscode').CancellationToken,
     );
 
-    await vi.advanceTimersByTimeAsync(60);
+    await advanceCompletionTimers();
     const result = await request;
 
     expect(sqlParserMocks.completionContext).toHaveBeenCalledTimes(1);
+    expect(sqlParserMocks.replaceCompletionMetadata).not.toHaveBeenCalled();
+    expect(sqlParserMocks.completeWithMetadata).toHaveBeenCalledWith(
+      '__dbeagle_no_connection__',
+      'sel',
+      3,
+      'trino',
+      undefined,
+      undefined,
+      200,
+    );
     expect(result?.items.map((item) => item.label)).toContain('SELECT');
   });
 
-  it('coalesces rapid completion requests into a single parser call', async () => {
-    const provider = new SqlCompletionProvider(createConnectionManager(), createDriverManager());
-    sqlParserMocks.completionContext.mockReturnValue(
-      createCompletionContext({
-        cursorOffset: 18,
-        currentWord: 'ord',
-        expectsRelation: true,
-        suggestionKinds: ['table', 'view'],
-      }),
-    );
-
-    const document = createDocument('SELECT * FROM ord');
-    const firstRequest = provider.provideCompletionItems(
-      document,
-      new vscodeMocks.Position(0, 17),
-      createCancellationToken() as unknown as import('vscode').CancellationToken,
-    );
-    const secondRequest = provider.provideCompletionItems(
-      document,
-      new vscodeMocks.Position(0, 17),
-      createCancellationToken() as unknown as import('vscode').CancellationToken,
-    );
-
-    await vi.advanceTimersByTimeAsync(60);
-    await Promise.all([firstRequest, secondRequest]);
-
-    expect(sqlParserMocks.completionContext).toHaveBeenCalledTimes(1);
-  });
-
-  it('adds table completions from active schema metadata', async () => {
+  it('syncs relation metadata into wasm without loading columns', async () => {
     const driverManager = createDriverManager();
     const provider = new SqlCompletionProvider(createConnectionManager(), driverManager);
     sqlParserMocks.completionContext.mockReturnValue(
       createCompletionContext({
-        cursorOffset: 18,
+        cursorOffset: 17,
         currentWord: 'ord',
         expectsRelation: true,
         suggestionKinds: ['table', 'view'],
       }),
+    );
+    sqlParserMocks.completeWithMetadata.mockReturnValue(
+      createCompletionResult([
+        {
+          kind: 'table',
+          label: 'orders',
+          insertText: 'orders',
+          sortText: '0:orders',
+        },
+      ]),
     );
 
     const request = provider.provideCompletionItems(
@@ -310,7 +330,7 @@ describe('SqlCompletionProvider', () => {
       createCancellationToken() as unknown as import('vscode').CancellationToken,
     );
 
-    await vi.advanceTimersByTimeAsync(60);
+    await advanceCompletionTimers();
     const result = await request;
 
     expect(driverManager.getTables).toHaveBeenCalledWith(
@@ -318,79 +338,51 @@ describe('SqlCompletionProvider', () => {
       'sales',
       'analytics',
     );
-    expect(result?.items.map((item) => item.label)).toContain('orders');
-  });
-
-  it('adds qualified schema and table completions after dots', async () => {
-    const driverManager = createDriverManager({
-      getTables: vi.fn().mockImplementation(
-        async (_connection: unknown, _catalog: string, schema: string) =>
-          schema === 'analytics'
-            ? [
-                {
-                    catalog: 'sales',
-                    schema: 'analytics',
-                    name: 'orders',
-                    type: 'table' as const,
-                  },
-              ]
-            : [],
-      ),
+    expect(driverManager.getSchemaColumns).not.toHaveBeenCalled();
+    expect(sqlParserMocks.replaceCompletionMetadata).toHaveBeenCalledWith('connection-1', {
+      catalogs: [{ name: 'sales' }],
+      schemas: [{ catalog: 'sales', name: 'analytics' }],
+      tables: [{ catalog: 'sales', schema: 'analytics', name: 'orders', type: 'table' }],
+      columns: [],
     });
-    const provider = new SqlCompletionProvider(createConnectionManager(), driverManager);
-
-    sqlParserMocks.completionContext.mockReturnValueOnce(
-      createCompletionContext({
-        cursorOffset: 20,
-        currentWord: '',
-        expectsRelation: true,
-        suggestionKinds: ['catalog', 'schema', 'table', 'view'],
-      }),
-    );
-    const schemaRequest = provider.provideCompletionItems(
-      createDocument('SELECT * FROM sales.'),
-      new vscodeMocks.Position(0, 20),
-      createCancellationToken() as unknown as import('vscode').CancellationToken,
-    );
-
-    await vi.advanceTimersByTimeAsync(60);
-    const schemaResult = await schemaRequest;
-
-    sqlParserMocks.completionContext.mockReturnValueOnce(
-      createCompletionContext({
-        cursorOffset: 30,
-        currentWord: '',
-        expectsRelation: true,
-        suggestionKinds: ['catalog', 'schema', 'table', 'view'],
-      }),
-    );
-    const tableRequest = provider.provideCompletionItems(
-      createDocument('SELECT * FROM sales.analytics.'),
-      new vscodeMocks.Position(0, 30),
-      createCancellationToken() as unknown as import('vscode').CancellationToken,
-    );
-
-    await vi.advanceTimersByTimeAsync(60);
-    const tableResult = await tableRequest;
-
-    expect(driverManager.getSchemas).toHaveBeenCalledWith(
-      expect.objectContaining({ id: 'connection-1' }),
+    expect(sqlParserMocks.completeWithMetadata).toHaveBeenCalledWith(
+      'connection-1',
+      'SELECT * FROM ord',
+      17,
+      'trino',
       'sales',
+      'analytics',
+      200,
     );
-    expect(schemaResult?.items.map((item) => item.label)).toContain('analytics');
-    expect(tableResult?.items.map((item) => item.label)).toContain('orders');
+    expect(result?.items.map((item) => item.label)).toEqual(['orders']);
   });
 
-  it('shows column details from schema metadata for qualified table access', async () => {
+  it('loads scoped columns before asking wasm for column completions', async () => {
     const driverManager = createDriverManager();
     const provider = new SqlCompletionProvider(createConnectionManager(), driverManager);
     sqlParserMocks.completionContext.mockReturnValue(
       createCompletionContext({
         cursorOffset: 14,
         currentWord: '',
+        expectsIdentifier: true,
         expectsColumn: true,
         suggestionKinds: ['column', 'function', 'keyword'],
       }),
+    );
+    sqlParserMocks.completeWithMetadata.mockReturnValue(
+      createCompletionResult(
+        [
+          {
+            kind: 'column',
+            label: 'order_id',
+            detail: 'orders • bigint',
+            documentation: 'Column `sales.analytics.orders.order_id`',
+            insertText: 'order_id',
+            sortText: '0:order_id:orders',
+          },
+        ],
+        true,
+      ),
     );
 
     const request = provider.provideCompletionItems(
@@ -399,22 +391,64 @@ describe('SqlCompletionProvider', () => {
       createCancellationToken() as unknown as import('vscode').CancellationToken,
     );
 
-    await vi.advanceTimersByTimeAsync(60);
+    await advanceCompletionTimers();
     const result = await request;
-    const orderIdItem = result?.items.find((item) => item.label === 'order_id');
+    const item = result?.items[0];
 
     expect(driverManager.getSchemaColumns).toHaveBeenCalledWith(
       expect.objectContaining({ id: 'connection-1' }),
       'sales',
       'analytics',
     );
-    expect(orderIdItem?.detail).toBe('orders • bigint');
-    expect((orderIdItem?.documentation as { value?: string } | undefined)?.value).toContain(
+    expect(sqlParserMocks.replaceCompletionMetadata).toHaveBeenCalledWith(
+      'connection-1',
+      expect.objectContaining({
+        columns: [
+          expect.objectContaining({ name: 'order_id' }),
+          expect.objectContaining({ name: 'created_at' }),
+        ],
+      }),
+    );
+    expect(result?.isIncomplete).toBe(true);
+    expect(item?.detail).toBe('orders • bigint');
+    expect((item?.documentation as { value?: string } | undefined)?.value).toContain(
       'sales.analytics.orders.order_id',
     );
   });
 
-  it('logs metadata load failures while falling back to empty suggestions', async () => {
+  it('reuses one pending metadata sync across rapid completion requests', async () => {
+    const driverManager = createDriverManager();
+    const provider = new SqlCompletionProvider(createConnectionManager(), driverManager);
+    sqlParserMocks.completionContext.mockReturnValue(
+      createCompletionContext({
+        cursorOffset: 14,
+        currentWord: '',
+        expectsRelation: true,
+        suggestionKinds: ['table', 'view'],
+      }),
+    );
+
+    const document = createDocument('SELECT * FROM ');
+    const firstRequest = provider.provideCompletionItems(
+      document,
+      new vscodeMocks.Position(0, 14),
+      createCancellationToken() as unknown as import('vscode').CancellationToken,
+    );
+    const secondRequest = provider.provideCompletionItems(
+      document,
+      new vscodeMocks.Position(0, 14),
+      createCancellationToken() as unknown as import('vscode').CancellationToken,
+    );
+
+    await advanceCompletionTimers();
+    await Promise.all([firstRequest, secondRequest]);
+
+    expect(sqlParserMocks.completionContext).toHaveBeenCalledTimes(1);
+    expect(driverManager.getTables).toHaveBeenCalledTimes(1);
+    expect(sqlParserMocks.replaceCompletionMetadata).toHaveBeenCalledTimes(1);
+  });
+
+  it('logs metadata load failures while syncing an empty snapshot', async () => {
     const driverManager = createDriverManager({
       getTables: vi.fn().mockRejectedValue(new Error('metadata outage')),
     });
@@ -434,35 +468,71 @@ describe('SqlCompletionProvider', () => {
       createCancellationToken() as unknown as import('vscode').CancellationToken,
     );
 
-    await vi.advanceTimersByTimeAsync(60);
+    await advanceCompletionTimers();
     const result = await request;
 
     expect(consoleWarnSpy).toHaveBeenCalledWith(
       expect.stringContaining('metadata load failed'),
       expect.any(Error),
     );
+    expect(sqlParserMocks.replaceCompletionMetadata).toHaveBeenCalledWith(
+      'connection-1',
+      expect.objectContaining({
+        tables: [],
+      }),
+    );
     expect(result?.items).toEqual([]);
   });
 
-  it('marks oversized completion lists as incomplete after sorting metadata first', async () => {
+  it('filters synced metadata to the selected schema scope', async () => {
+    const scopedConnection = {
+      ...createActiveConnection(),
+      schema: undefined,
+      activeSchemas: [{ catalog: 'sales', schema: 'reporting' }],
+    };
     const driverManager = createDriverManager({
-      getTables: vi.fn().mockResolvedValue(
-        Array.from({ length: 250 }, (_, index) => ({
-          catalog: 'sales',
-          schema: 'analytics',
-          name: `table_${String(index).padStart(3, '0')}`,
-          type: 'table' as const,
-        })),
+      getSchemas: vi.fn().mockResolvedValue([
+        { catalog: 'sales', name: 'analytics' },
+        { catalog: 'sales', name: 'reporting' },
+      ]),
+      getTables: vi.fn().mockImplementation(async (_connection: unknown, _catalog: string, schema: string) =>
+        schema === 'reporting'
+          ? [
+              {
+                catalog: 'sales',
+                schema: 'reporting',
+                name: 'daily_rollup',
+                type: 'view' as const,
+              },
+            ]
+          : [
+              {
+                catalog: 'sales',
+                schema: 'analytics',
+                name: 'orders',
+                type: 'table' as const,
+              },
+            ],
       ),
     });
-    const provider = new SqlCompletionProvider(createConnectionManager(), driverManager);
+    const provider = new SqlCompletionProvider(createConnectionManager(scopedConnection), driverManager);
     sqlParserMocks.completionContext.mockReturnValue(
       createCompletionContext({
         cursorOffset: 14,
         currentWord: '',
         expectsRelation: true,
-        suggestionKinds: ['keyword', 'table', 'view'],
+        suggestionKinds: ['table', 'view'],
       }),
+    );
+    sqlParserMocks.completeWithMetadata.mockReturnValue(
+      createCompletionResult([
+        {
+          kind: 'view',
+          label: 'daily_rollup',
+          insertText: 'daily_rollup',
+          sortText: '0:daily_rollup',
+        },
+      ]),
     );
 
     const request = provider.provideCompletionItems(
@@ -471,11 +541,29 @@ describe('SqlCompletionProvider', () => {
       createCancellationToken() as unknown as import('vscode').CancellationToken,
     );
 
-    await vi.advanceTimersByTimeAsync(60);
+    await advanceCompletionTimers();
     const result = await request;
 
-    expect(result?.isIncomplete).toBe(true);
-    expect(result?.items).toHaveLength(200);
-    expect(result?.items[0]?.label).toBe('table_000');
+    expect(driverManager.getTables).toHaveBeenCalledWith(
+      expect.objectContaining({ id: 'connection-1' }),
+      'sales',
+      'reporting',
+    );
+    expect(sqlParserMocks.replaceCompletionMetadata).toHaveBeenCalledWith('connection-1', {
+      catalogs: [{ name: 'sales' }],
+      schemas: [{ catalog: 'sales', name: 'reporting' }],
+      tables: [{ catalog: 'sales', schema: 'reporting', name: 'daily_rollup', type: 'view' }],
+      columns: [],
+    });
+    expect(sqlParserMocks.completeWithMetadata).toHaveBeenCalledWith(
+      'connection-1',
+      'SELECT * FROM ',
+      14,
+      'trino',
+      'sales',
+      'reporting',
+      200,
+    );
+    expect(result?.items.map((item) => item.label)).toEqual(['daily_rollup']);
   });
 });

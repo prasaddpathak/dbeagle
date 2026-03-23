@@ -16,6 +16,7 @@ import type {
   TableInfo,
 } from '../drivers/interfaces';
 import { getDriverDisplayName } from '../drivers/interfaces';
+import { normalizeConnectionSchemaSelections } from '../metadata/schemaScope';
 import { ConnectionManager } from './connectionManager';
 import type { StoredConnectionConfig } from '../types/connections';
 
@@ -65,6 +66,7 @@ function getConnectionSignature(connection: ConnectionConfig): string {
     port: connection.port,
     catalog: connection.catalog,
     schema: connection.schema,
+    activeSchemas: normalizeConnectionSchemaSelections(connection.activeSchemas),
     user: connection.user,
     password: connection.password,
     ssl: connection.ssl,

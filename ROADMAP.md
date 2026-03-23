@@ -168,15 +168,17 @@ All tasks are intentionally reset to unchecked so this document can serve as a c
 
 ### 2.2 Context-Aware Metadata Scope
 
-- [ ] Suggest tables after `FROM` and `JOIN`
-- [ ] Suggest columns after `SELECT`, `WHERE`, and `ON`
-- [ ] Suggest children after `.`
-- [ ] Avoid suggestions after `AS`
-- [ ] Track aliases from the parsed AST
-- [ ] Debounce metadata fetches
-- [ ] Let users select the schemas that are active for a connection
-- [ ] Only show selected schemas in the connection tree and related metadata surfaces
+- [x] Suggest tables after `FROM` and `JOIN`
+- [x] Suggest columns after `SELECT`, `WHERE`, and `ON`
+- [x] Suggest children after `.`
+- [x] Avoid suggestions after `AS`
+- [x] Track aliases from the parsed AST
+- [x] Debounce metadata fetches
+- [x] Let users select the schemas that are active for a connection
+- [x] Only show selected schemas in the connection tree and related metadata surfaces
 - [ ] Reuse schema selection in autocomplete, hover, search, and introspection flows
+
+Note: SQL completion context and candidate generation now run in the WASM parser crate; TypeScript keeps scoped metadata snapshots warm, syncs them into WASM, and maps the returned suggestions into VS Code items. Autocomplete plus the current connection-tree/introspection paths honor the saved schema scope; hover and metadata-search reuse stay open until those surfaces land in later phases.
 
 ### 2.3 Hover + Query Outline
 

@@ -8,6 +8,7 @@ export const COMMANDS = {
   editConnection: 'dbeagle.editConnection',
   removeConnection: 'dbeagle.removeConnection',
   duplicateConnection: 'dbeagle.duplicateConnection',
+  selectSchemas: 'dbeagle.selectSchemas',
   previewTable: 'dbeagle.previewTable',
   runQuery: 'dbeagle.runQuery',
   refreshSchema: 'dbeagle.refreshSchema',

@@ -30,6 +30,7 @@
     "onCommand:dbeagle.editConnection",
     "onCommand:dbeagle.removeConnection",
     "onCommand:dbeagle.duplicateConnection",
+    "onCommand:dbeagle.selectSchemas",
     "onCommand:dbeagle.detachResults",
     "onCommand:dbeagle.focusResults",
     "onCommand:dbeagle.runQuery",
@@ -81,6 +82,13 @@
         "shortTitle": "Duplicate",
         "category": "DBeagle",
         "icon": "$(copy)"
+      },
+      {
+        "command": "dbeagle.selectSchemas",
+        "title": "Select Active Schemas",
+        "shortTitle": "Schemas",
+        "category": "DBeagle",
+        "icon": "$(list-selection)"
       },
       {
         "command": "dbeagle.detachResults",
@@ -287,6 +295,11 @@
           "group": "navigation"
         },
         {
+          "command": "dbeagle.selectSchemas",
+          "when": "view == dbeagle.connections",
+          "group": "navigation"
+        },
+        {
           "command": "dbeagle.refreshSchema",
           "when": "view == dbeagle.connections",
           "group": "navigation"
@@ -344,24 +357,34 @@
           "group": "navigation"
         },
         {
-          "command": "dbeagle.refreshSchema",
+          "command": "dbeagle.selectSchemas",
+          "when": "view == dbeagle.connections && viewItem == dbeagle.connection.saved",
+          "group": "navigation@1"
+        },
+        {
+          "command": "dbeagle.selectSchemas",
           "when": "view == dbeagle.connections && viewItem == dbeagle.connection.active",
           "group": "navigation@1"
         },
         {
           "command": "dbeagle.refreshSchema",
+          "when": "view == dbeagle.connections && viewItem == dbeagle.connection.active",
+          "group": "navigation@2"
+        },
+        {
+          "command": "dbeagle.refreshSchema",
           "when": "view == dbeagle.connections && viewItem == dbeagle.catalog",
-          "group": "navigation@1"
+          "group": "navigation@2"
         },
         {
           "command": "dbeagle.refreshSchema",
           "when": "view == dbeagle.connections && viewItem == dbeagle.schema",
-          "group": "navigation@1"
+          "group": "navigation@2"
         },
         {
           "command": "dbeagle.refreshSchema",
           "when": "view == dbeagle.connections && (viewItem == dbeagle.table || viewItem == dbeagle.view)",
-          "group": "navigation@1"
+          "group": "navigation@2"
         },
         {
           "command": "dbeagle.previewTable",

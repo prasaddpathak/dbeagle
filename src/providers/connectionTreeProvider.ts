@@ -10,6 +10,11 @@ import { COMMANDS } from '../constants';
 import { ConnectionManager } from '../managers/connectionManager';
 import { DriverManager } from '../managers/driverManager';
 import {
+  filterCatalogsByConnectionScope,
+  filterSchemasByConnectionScope,
+  hasConnectionSchemaScope,
+} from '../metadata/schemaScope';
+import {
   buildIdentifierPath,
   ConnectionTreeItem,
   type ConnectionTreeItemState,
@@ -174,6 +179,7 @@ export class ConnectionTreeProvider implements TreeDataProvider<ConnectionTreeIt
     }
 
     const catalogs = await this.driverManager.getCatalogs(connection);
+    const visibleCatalogs = filterCatalogsByConnectionScope(connection, catalogs);
     if (catalogs.length === 0) {
       return [
         createMessageItem(
@@ -185,21 +191,49 @@ export class ConnectionTreeProvider implements TreeDataProvider<ConnectionTreeIt
       ];
     }
 
-    return catalogs.map((catalog) => createCatalogItem(connection.id, catalog, connection.catalog));
+    if (visibleCatalogs.length === 0 && hasConnectionSchemaScope(connection)) {
+      return [
+        createMessageItem(
+          `${connectionId}:empty-scoped-catalogs`,
+          'No active schemas selected',
+          'Update the active schema scope for this connection to browse metadata again.',
+          'info',
+          {
+            command: COMMANDS.selectSchemas,
+            title: 'Select Active Schemas',
+            arguments: [{ connectionId: connection.id }],
+          },
+        ),
+      ];
+    }
+
+    return visibleCatalogs.map((catalog) => createCatalogItem(connection.id, catalog, connection.catalog));
   }
 
   private async loadCatalogChildren(element: ConnectionTreeItem): Promise<readonly ConnectionTreeItemState[]> {
     const connection = this.getRequiredConnection(element.connectionId);
     const catalog = getRequiredValue(element.catalog, 'catalog');
-    const schemas = await this.driverManager.getSchemas(connection, catalog);
+    const schemas = filterSchemasByConnectionScope(
+      connection,
+      await this.driverManager.getSchemas(connection, catalog),
+    );
 
     if (schemas.length === 0) {
       return [
         createMessageItem(
           `${connection.id}:${buildIdentifierPath(catalog)}:empty-schemas`,
-          'No schemas returned',
-          `${catalog} did not return any schemas.`,
+          hasConnectionSchemaScope(connection) ? 'No active schemas in this catalog' : 'No schemas returned',
+          hasConnectionSchemaScope(connection)
+            ? `${catalog} does not contain any schemas in the active connection scope.`
+            : `${catalog} did not return any schemas.`,
           'info',
+          hasConnectionSchemaScope(connection)
+            ? {
+                command: COMMANDS.selectSchemas,
+                title: 'Select Active Schemas',
+                arguments: [{ connectionId: connection.id }],
+              }
+            : undefined,
         ),
       ];
     }

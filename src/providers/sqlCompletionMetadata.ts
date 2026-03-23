@@ -3,14 +3,67 @@ import { Disposable } from 'vscode';
 import type { CatalogInfo, ColumnInfo, SchemaInfo, TableInfo } from '../drivers/interfaces';
 import type { ConnectionManager } from '../managers/connectionManager';
 import type { DriverManager } from '../managers/driverManager';
+import {
+  filterCatalogsByConnectionScope,
+  filterSchemasByConnectionScope,
+  hasConnectionSchemaScope,
+  isSchemaInConnectionScope,
+} from '../metadata/schemaScope';
+import type { SqlCompletionMetadataSnapshot, SqlParserBinding } from '../sql/types';
 import type { StoredConnectionConfig } from '../types/connections';
 
-// Keep metadata warm across short authoring bursts without pinning stale catalog data for too long.
 const METADATA_CACHE_TTL_MS = 5 * 60 * 1000;
+const METADATA_FETCH_DEBOUNCE_MS = 25;
 
 interface CacheEntry<T> {
   readonly expiresAt: number;
   readonly promise: Promise<readonly T[]>;
+}
+
+interface MetadataSyncOptions {
+  readonly includeColumns: boolean;
+}
+
+interface CompletionMetadataDefaults {
+  readonly catalog?: string;
+  readonly schema?: string;
+}
+
+interface SyncedSnapshotState extends CompletionMetadataDefaults {
+  readonly scopeKey: string;
+  readonly includesColumns: boolean;
+}
+
+interface PendingSnapshotSync {
+  readonly scopeKey: string;
+  readonly includesColumns: boolean;
+  readonly promise: Promise<CompletionMetadataDefaults>;
+}
+
+function buildScopeKey(connection: StoredConnectionConfig): string {
+  const activeSchemas = [...(connection.activeSchemas ?? [])]
+    .sort((left, right) => {
+      const catalogComparison = left.catalog.localeCompare(right.catalog);
+      return catalogComparison !== 0 ? catalogComparison : left.schema.localeCompare(right.schema);
+    })
+    .map((selection) => `${selection.catalog}.${selection.schema}`)
+    .join('|');
+
+  return JSON.stringify({
+    activeSchemas,
+    catalog: connection.catalog,
+    schema: connection.schema,
+  });
+}
+
+function isCatalogInConnectionScope(
+  connection: Pick<StoredConnectionConfig, 'activeSchemas'>,
+  catalog: string,
+): boolean {
+  return (
+    !hasConnectionSchemaScope(connection) ||
+    connection.activeSchemas?.some((selection) => selection.catalog === catalog) === true
+  );
 }
 
 export class SqlCompletionMetadataService extends Disposable {
@@ -18,10 +71,14 @@ export class SqlCompletionMetadataService extends Disposable {
   private readonly schemasCache = new Map<string, CacheEntry<SchemaInfo>>();
   private readonly tablesCache = new Map<string, CacheEntry<TableInfo>>();
   private readonly schemaColumnsCache = new Map<string, CacheEntry<ColumnInfo>>();
+  private readonly syncedSnapshotState = new Map<string, SyncedSnapshotState>();
+  private readonly pendingSnapshotSyncs = new Map<string, PendingSnapshotSync>();
+  private metadataGeneration = 0;
 
   constructor(
     private readonly connectionManager: ConnectionManager,
     private readonly driverManager: DriverManager,
+    private readonly parser: SqlParserBinding,
   ) {
     const connectionChangeDisposable = connectionManager.onDidChangeConnections(() => {
       this.clear();
@@ -38,17 +95,164 @@ export class SqlCompletionMetadataService extends Disposable {
   }
 
   clear(): void {
+    this.metadataGeneration += 1;
     this.catalogsCache.clear();
     this.schemasCache.clear();
     this.tablesCache.clear();
     this.schemaColumnsCache.clear();
+    this.syncedSnapshotState.clear();
+    this.pendingSnapshotSyncs.clear();
+    this.parser.clearCompletionMetadata();
   }
 
-  async getCatalogs(connection: StoredConnectionConfig): Promise<readonly CatalogInfo[]> {
-    return this.getCachedList(this.catalogsCache, connection.id, () => this.driverManager.getCatalogs(connection));
+  async ensureCompletionMetadata(
+    connection: StoredConnectionConfig,
+    options: MetadataSyncOptions,
+  ): Promise<CompletionMetadataDefaults> {
+    const scopeKey = buildScopeKey(connection);
+    const syncedState = this.syncedSnapshotState.get(connection.id);
+    if (
+      syncedState &&
+      syncedState.scopeKey === scopeKey &&
+      (syncedState.includesColumns || !options.includeColumns)
+    ) {
+      return {
+        catalog: syncedState.catalog,
+        schema: syncedState.schema,
+      };
+    }
+
+    const pendingSync = this.pendingSnapshotSyncs.get(connection.id);
+    if (
+      pendingSync &&
+      pendingSync.scopeKey === scopeKey &&
+      (pendingSync.includesColumns || !options.includeColumns)
+    ) {
+      return pendingSync.promise;
+    }
+
+    const syncPromise = this.syncCompletionMetadata(connection, scopeKey, options.includeColumns);
+    this.pendingSnapshotSyncs.set(connection.id, {
+      scopeKey,
+      includesColumns: options.includeColumns,
+      promise: syncPromise,
+    });
+
+    void syncPromise.finally(() => {
+      const pending = this.pendingSnapshotSyncs.get(connection.id);
+      if (pending?.promise === syncPromise) {
+        this.pendingSnapshotSyncs.delete(connection.id);
+      }
+    });
+
+    return syncPromise;
   }
 
-  async getSchemas(
+  private async syncCompletionMetadata(
+    connection: StoredConnectionConfig,
+    scopeKey: string,
+    includeColumns: boolean,
+  ): Promise<CompletionMetadataDefaults> {
+    const generation = this.metadataGeneration;
+    const snapshot = await this.buildSnapshot(connection, includeColumns);
+    const defaults = this.resolveDefaultsFromSnapshot(connection, snapshot);
+
+    if (generation !== this.metadataGeneration) {
+      return defaults;
+    }
+
+    const existingState = this.syncedSnapshotState.get(connection.id);
+    if (
+      existingState &&
+      existingState.scopeKey === scopeKey &&
+      existingState.includesColumns &&
+      !includeColumns
+    ) {
+      // A table-only request arrived after we already synced a richer column snapshot
+      // for the same scope. Keep the richer snapshot in WASM instead of downgrading it.
+      return {
+        catalog: existingState.catalog,
+        schema: existingState.schema,
+      };
+    }
+
+    this.parser.replaceCompletionMetadata(connection.id, snapshot);
+    this.syncedSnapshotState.set(connection.id, {
+      scopeKey,
+      includesColumns: includeColumns,
+      ...defaults,
+    });
+
+    return defaults;
+  }
+
+  private async buildSnapshot(
+    connection: StoredConnectionConfig,
+    includeColumns: boolean,
+  ): Promise<SqlCompletionMetadataSnapshot> {
+    const catalogs = await this.getCatalogs(connection);
+    const schemaGroups = await Promise.all(
+      catalogs.map((catalog) => this.getSchemas(connection, catalog.name)),
+    );
+    const schemas = schemaGroups.flat();
+    const tableGroups = await Promise.all(
+      schemas.map((schema) => this.getTables(connection, schema.catalog, schema.name)),
+    );
+    const columnGroups = includeColumns
+      ? await Promise.all(
+          schemas.map((schema) => this.getSchemaColumns(connection, schema.catalog, schema.name)),
+        )
+      : [];
+
+    return {
+      catalogs,
+      schemas,
+      tables: tableGroups.flat(),
+      columns: columnGroups.flat(),
+    };
+  }
+
+  private resolveDefaultsFromSnapshot(
+    connection: StoredConnectionConfig,
+    snapshot: SqlCompletionMetadataSnapshot,
+  ): CompletionMetadataDefaults {
+    const catalog =
+      connection.catalog &&
+      isCatalogInConnectionScope(connection, connection.catalog) &&
+      snapshot.catalogs.some((catalogEntry) => catalogEntry.name === connection.catalog)
+        ? connection.catalog
+        : snapshot.catalogs.length === 1
+          ? snapshot.catalogs[0]?.name
+          : undefined;
+
+    if (!catalog) {
+      return {};
+    }
+
+    const schemas = snapshot.schemas.filter((schema) => schema.catalog === catalog);
+    const schema =
+      connection.schema &&
+      isSchemaInConnectionScope(connection, catalog, connection.schema) &&
+      schemas.some((schemaEntry) => schemaEntry.name === connection.schema)
+        ? connection.schema
+        : schemas.length === 1
+          ? schemas[0]?.name
+          : undefined;
+
+    return {
+      catalog,
+      schema,
+    };
+  }
+
+  private async getCatalogs(connection: StoredConnectionConfig): Promise<readonly CatalogInfo[]> {
+    const catalogs = await this.getCachedList(this.catalogsCache, connection.id, () =>
+      this.driverManager.getCatalogs(connection),
+    );
+    return filterCatalogsByConnectionScope(connection, catalogs);
+  }
+
+  private async getSchemas(
     connection: StoredConnectionConfig,
     catalog: string,
   ): Promise<readonly SchemaInfo[]> {
@@ -56,17 +260,22 @@ export class SqlCompletionMetadataService extends Disposable {
       return [];
     }
 
-    return this.getCachedList(this.schemasCache, `${connection.id}:${catalog}`, () =>
+    const schemas = await this.getCachedList(this.schemasCache, `${connection.id}:${catalog}`, () =>
       this.driverManager.getSchemas(connection, catalog),
     );
+    return filterSchemasByConnectionScope(connection, schemas);
   }
 
-  async getTables(
+  private async getTables(
     connection: StoredConnectionConfig,
     catalog: string,
     schema: string,
   ): Promise<readonly TableInfo[]> {
     if (catalog.trim().length === 0 || schema.trim().length === 0) {
+      return [];
+    }
+
+    if (!isSchemaInConnectionScope(connection, catalog, schema)) {
       return [];
     }
 
@@ -75,19 +284,7 @@ export class SqlCompletionMetadataService extends Disposable {
     );
   }
 
-  async getTablesAcrossCatalog(
-    connection: StoredConnectionConfig,
-    catalog: string,
-  ): Promise<readonly TableInfo[]> {
-    const schemas = await this.getSchemas(connection, catalog);
-    const tableGroups = await Promise.all(
-      schemas.map((schema) => this.getTables(connection, catalog, schema.name)),
-    );
-
-    return tableGroups.flat();
-  }
-
-  async getSchemaColumns(
+  private async getSchemaColumns(
     connection: StoredConnectionConfig,
     catalog: string,
     schema: string,
@@ -96,23 +293,13 @@ export class SqlCompletionMetadataService extends Disposable {
       return [];
     }
 
-    return this.getCachedList(this.schemaColumnsCache, `${connection.id}:${catalog}:${schema}`, () =>
-      this.driverManager.getSchemaColumns(connection, catalog, schema),
-    );
-  }
-
-  async getColumnsForTable(
-    connection: StoredConnectionConfig,
-    catalog: string,
-    schema: string,
-    table: string,
-  ): Promise<readonly ColumnInfo[]> {
-    if (table.trim().length === 0) {
+    if (!isSchemaInConnectionScope(connection, catalog, schema)) {
       return [];
     }
 
-    const schemaColumns = await this.getSchemaColumns(connection, catalog, schema);
-    return schemaColumns.filter((column) => column.table === table);
+    return this.getCachedList(this.schemaColumnsCache, `${connection.id}:${catalog}:${schema}`, () =>
+      this.driverManager.getSchemaColumns(connection, catalog, schema),
+    );
   }
 
   private getCachedList<T>(
@@ -126,10 +313,18 @@ export class SqlCompletionMetadataService extends Disposable {
       return existing.promise;
     }
 
-    const promise = load().catch((error: unknown) => {
-      console.warn(`DBeagle: metadata load failed for ${key}.`, error);
-      return [];
+    const promise = new Promise<readonly T[]>((resolve) => {
+      setTimeout(() => {
+        void load()
+          .catch((error: unknown) => {
+            console.warn(`DBeagle: metadata load failed for ${key}.`, error);
+            return [];
+          })
+          .then(resolve);
+      }, METADATA_FETCH_DEBOUNCE_MS);
     });
+    // Cache the pending promise immediately so callers that arrive before the debounce
+    // timer fires still reuse the same in-flight load instead of scheduling another one.
     cache.set(key, {
       expiresAt: now + METADATA_CACHE_TTL_MS,
       promise,

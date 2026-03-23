@@ -1,5 +1,10 @@
 export type ConnectionDriverId = 'trino';
 
+export interface ConnectionSchemaSelection {
+  readonly catalog: string;
+  readonly schema: string;
+}
+
 export interface StoredConnectionConfig {
   readonly id: string;
   readonly name: string;
@@ -8,6 +13,7 @@ export interface StoredConnectionConfig {
   readonly port: number;
   readonly catalog?: string;
   readonly schema?: string;
+  readonly activeSchemas?: readonly ConnectionSchemaSelection[];
   readonly user?: string;
   readonly ssl: boolean;
   readonly properties?: Record<string, string>;
@@ -22,6 +28,7 @@ export interface ConnectionDraft {
   readonly port: number;
   readonly catalog?: string;
   readonly schema?: string;
+  readonly activeSchemas?: readonly ConnectionSchemaSelection[];
   readonly user?: string;
   readonly password?: string;
   readonly ssl: boolean;

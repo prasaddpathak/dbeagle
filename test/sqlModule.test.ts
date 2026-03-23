@@ -34,6 +34,9 @@ describe('sql parser module loader', () => {
       default: {
         parse_sql: vi.fn(),
         completion_context: vi.fn(),
+        replace_completion_metadata: vi.fn(),
+        clear_completion_metadata: vi.fn(),
+        complete_with_metadata: vi.fn(),
         check_read_only: vi.fn(),
         format_sql: vi.fn(),
         split_statements: vi.fn(),

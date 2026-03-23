@@ -40,6 +40,45 @@ export interface SqlCompletionContext {
   readonly suggestionKinds: readonly string[];
 }
 
+export interface SqlCompletionMetadataSnapshot {
+  readonly catalogs: readonly {
+    readonly name: string;
+  }[];
+  readonly schemas: readonly {
+    readonly catalog: string;
+    readonly name: string;
+  }[];
+  readonly tables: readonly {
+    readonly catalog: string;
+    readonly schema: string;
+    readonly name: string;
+    readonly type: 'table' | 'view';
+  }[];
+  readonly columns: readonly {
+    readonly catalog: string;
+    readonly schema: string;
+    readonly table: string;
+    readonly name: string;
+    readonly type: string;
+    readonly nullable?: boolean;
+  }[];
+}
+
+export interface SqlCompletionCandidate {
+  readonly label: string;
+  readonly kind: 'keyword' | 'function' | 'catalog' | 'schema' | 'table' | 'view' | 'column';
+  readonly detail?: string;
+  readonly documentation?: string;
+  readonly insertText: string;
+  readonly filterText?: string;
+  readonly sortText: string;
+}
+
+export interface SqlCompletionResult {
+  readonly items: readonly SqlCompletionCandidate[];
+  readonly isIncomplete: boolean;
+}
+
 export interface ReadOnlyStatementCheck {
   readonly index: number;
   readonly statementType: string;
@@ -63,6 +102,20 @@ export interface FormatSqlResult {
 export interface SqlParserBinding {
   readonly parseSql: (sql: string, dialect?: SqlDialect) => ParseSqlResult;
   readonly completionContext: (sql: string, cursorOffset?: number, dialect?: SqlDialect) => SqlCompletionContext;
+  readonly replaceCompletionMetadata: (
+    connectionId: string,
+    snapshot: SqlCompletionMetadataSnapshot,
+  ) => void;
+  readonly clearCompletionMetadata: (connectionId?: string) => void;
+  readonly completeWithMetadata: (
+    connectionId: string,
+    sql: string,
+    cursorOffset?: number,
+    dialect?: SqlDialect,
+    defaultCatalog?: string,
+    defaultSchema?: string,
+    maxItems?: number,
+  ) => SqlCompletionResult;
   readonly checkReadOnly: (sql: string, dialect?: SqlDialect) => ReadOnlyCheckResult;
   readonly formatSql: (sql: string, dialect?: SqlDialect) => FormatSqlResult;
   readonly splitStatements: (sql: string) => readonly SqlSplitStatement[];

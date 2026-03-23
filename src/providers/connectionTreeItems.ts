@@ -8,6 +8,7 @@ import {
 import { COMMANDS } from '../constants';
 import type { CatalogInfo, ColumnInfo, SchemaInfo, TableInfo } from '../drivers/interfaces';
 import type { ConnectionManager } from '../managers/connectionManager';
+import { describeConnectionSchemaScope } from '../metadata/schemaScope';
 import { buildConnectCommandArguments } from '../commandHandlers/helpers';
 
 export type ConnectionTreeItemKind =
@@ -61,12 +62,18 @@ export function formatConnectionDescription(
 ): string {
   const location = `${connection.host}:${connection.port}`;
   const databaseContext = [connection.catalog, connection.schema].filter(Boolean).join('.');
+  const schemaScope = describeConnectionSchemaScope(connection);
 
-  if (!databaseContext) {
+  if (!databaseContext && !schemaScope) {
     return isActive ? `${location} • Connected` : location;
   }
 
-  return isActive ? `${location} • ${databaseContext} • Connected` : `${location} • ${databaseContext}`;
+  const descriptionParts = [location, databaseContext, schemaScope].filter(Boolean);
+  if (isActive) {
+    descriptionParts.push('Connected');
+  }
+
+  return descriptionParts.join(' • ');
 }
 
 export class ConnectionTreeItem extends TreeItem {

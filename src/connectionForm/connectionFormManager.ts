@@ -278,12 +278,18 @@ export class ConnectionFormManager implements Disposable {
     message: ConnectionFormRunActionMessage,
   ): Promise<ActionResult> {
     const parsed = this.parseFormValues(session, message.form);
+    const draft = {
+      ...parsed.draft,
+      // Schema scope is managed through the dedicated Select Active Schemas flow.
+      // Preserve the source scope on edit/duplicate and start unscoped on create.
+      activeSchemas: session.options.sourceConnection?.activeSchemas,
+    };
 
     if (message.action === 'test') {
       const testResult = await this.verifyConnection(
         toConnectionConfig(
           session.options.sourceConnection?.id ?? randomUUID(),
-          parsed.draft,
+          draft,
           parsed.resolvedPassword,
         ),
         'testing',
@@ -296,7 +302,7 @@ export class ConnectionFormManager implements Disposable {
     const verificationResult = await this.verifyConnection(
       toConnectionConfig(
         session.options.sourceConnection?.id ?? randomUUID(),
-        parsed.draft,
+        draft,
         parsed.resolvedPassword,
       ),
       message.action === 'saveAndConnect' ? 'saving and connecting' : 'saving',
@@ -310,7 +316,7 @@ export class ConnectionFormManager implements Disposable {
     if (session.options.mode === 'edit' && session.options.sourceConnection) {
       connection = await this.connectionManager.updateConnection(
         session.options.sourceConnection.id,
-        parsed.draft,
+        draft,
         parsed.passwordUpdate,
       );
       await this.driverManager.disconnect(session.options.sourceConnection);
@@ -318,7 +324,7 @@ export class ConnectionFormManager implements Disposable {
       const password =
         parsed.passwordUpdate.kind === 'set' ? parsed.passwordUpdate.value : parsed.resolvedPassword;
       connection = await this.connectionManager.saveConnection({
-        ...parsed.draft,
+        ...draft,
         password,
       });
     }
