@@ -1,14 +1,87 @@
-# DBeagle
+<p align="center">
+  <img src="resources/logo/Logo%20svg.svg" alt="DBeagle logo" width="220" />
+</p>
 
-DBeagle is a read-only VS Code extension for Trino with a TypeScript extension host, a Rust native result engine, and a Rust/WASM SQL parser.
+<h1 align="center">DBeagle</h1>
 
-## What V1 Includes
+<p align="center"><strong>Fast, read-only SQL exploration in VS Code.</strong></p>
 
-- Trino connection management with passwords in VS Code secrets
-- read-only query execution from SQL editors
-- streamed result sessions with paging, filtering, search, charting, and export
-- enforced `dbeagle.resultGrid.maxRows` truncation instead of silent over-ingest
-- exact platform binary and parser bundle loading with no compatibility fallbacks
+<p align="center">Built for developers and data engineers who need safer production access and responsive large-result exploration without leaving the editor.</p>
+
+DBeagle is a focused SQL explorer for people who already live in VS Code. It is designed for quick inspection of production or warehouse data, not database administration. The goal is simple: connect fast, query safely, explore large results smoothly, and stay close to your code.
+
+## Why DBeagle
+
+Most database tools force an awkward tradeoff:
+
+- lightweight editor extensions often feel slow or flimsy once result sets grow
+- heavyweight desktop clients are overkill for quick exploration
+- write-capable tools add risk and UI complexity when all you need is safe inspection
+- switching away from VS Code breaks the flow between code, queries, and investigation
+
+DBeagle is built around that gap.
+
+- Read-only by design: the intended workflow is exploration, and mutating SQL is blocked by default.
+- Focused interface: fewer admin surfaces, less clutter, and a clearer mental model.
+- Built for large results: streamed ingestion and a native result engine keep the grid responsive.
+- VS Code-native: query from the editor, inspect results nearby, and keep the workflow in one place.
+
+## Who It's For
+
+DBeagle is built first for:
+
+- data engineers
+- analytics engineers
+- backend developers
+
+More specifically, it is for people who already work in VS Code and regularly need to inspect real data without reaching for a heavyweight database client.
+
+## What DBeagle Does Today
+
+The current product scope is intentionally narrow and focused:
+
+- Trino-first connection management with secure credential storage
+- SQL execution from the active editor or selection
+- read-only query validation before execution
+- streamed result ingestion with paging, search, filtering, sorting, and export
+- table previews from the connection tree
+- result views that stay attached to the editor or detach into their own panel
+- charting for finalized result sets
+- query cancellation, execution timing, and diagnostics
+
+## What DBeagle Is Not
+
+DBeagle is deliberately not trying to be:
+
+- a database admin tool
+- a general-purpose write client
+- a BI dashboard
+- a full DBA IDE
+
+That constraint is part of the product, not a missing feature. The goal is a safer, faster, more focused query surface for day-to-day exploration.
+
+## Why It Stays Responsive
+
+The architecture exists to support the product promise, not the other way around.
+
+- TypeScript handles the VS Code extension host, connection flows, and editor integration.
+- Rust handles performance-critical result operations such as ingest, paging, filtering, sorting, chart shaping, and export.
+- A Rust-based SQL parser compiled to WebAssembly handles splitting, read-only checks, completion context, and formatting support.
+
+This hybrid design keeps the extension lightweight while moving hot-path data work out of the UI-sensitive JavaScript layer.
+
+If you want the implementation details, see [DESIGN.md](./DESIGN.md).
+
+## Current Scope
+
+V1 is intentionally constrained:
+
+- one shipped driver: Trino
+- parser dialects focused on `trino` and `ansi`
+- read-only exploration over administration
+- one primary result surface: grid first, charts after finalization
+
+That narrow scope is what makes the positioning and product behavior coherent.
 
 ## Development
 
@@ -22,10 +95,22 @@ npm run build
 npm run bench:rust
 ```
 
+For reproducible local Trino checks:
+
+- `npm run test:local:trino:up`
+- `npm run test:local:trino:seed`
+- `npm run test:local:trino:down`
+
+See [TESTING.md](./TESTING.md) for validation policy and benchmark budgets.
+
 ## Packaging
 
 - `npm run package:vsix -- --target <target> --output <path>`
 - CI validates every change.
-- The release workflow packages platform-specific VSIX artifacts from tagged builds.
+- Tagged releases package platform-specific VSIX artifacts.
 
-See [DESIGN.md](./DESIGN.md) for architecture and [TESTING.md](./TESTING.md) for validation policy.
+## Roadmap
+
+The roadmap is intentionally focused on deepening the core workflow before broadening the surface area.
+
+See [ROADMAP.md](./ROADMAP.md) for the planned sequence.

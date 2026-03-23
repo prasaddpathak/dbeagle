@@ -1,11 +1,372 @@
-# DBeagle Backlog
+# DBeagle Roadmap
 
-This file only tracks work that is intentionally out of V1.
+All tasks are intentionally reset to unchecked so this document can serve as a clean planning baseline.
 
-## Post-V1 Candidates
+## Phase 1: Foundation + Rust Core + Trino (MVP)
 
-- broaden release packaging to additional architectures once the CI runners and packaging flow are pinned
-- add more driver implementations after the Trino-first surface is stable
-- expand SQL completion and hover features once metadata flows are finalized
-- add saved query/snippet workflows once editor execution patterns settle
-- evaluate richer result presentation features such as reusable chart presets or lightweight aggregates
+### 1.1 Extension Scaffold + Build System
+
+- [x] Initialize the VS Code extension with TypeScript
+- [x] Configure esbuild bundling for the extension host and webview entry points
+- [x] Set up `package.json` contribution points
+- [x] Add commands for connect, disconnect, run query, and refresh schema
+- [x] Add keybindings, including Ctrl/Cmd+Enter for query execution
+- [x] Add configuration settings
+- [x] Set up lazy activation events
+
+### 1.2 Rust Native Core (napi-rs)
+
+- [x] Initialize the Cargo workspace with the `native/` crate
+- [x] Configure napi-rs with `@napi-rs/cli`
+- [x] Implement `ResultStore` as columnar in-memory storage
+- [x] Add a streaming builder or append/finalize path so results can materialize incrementally
+- [x] Add page retrieval, counting, export, aggregate, and search APIs
+- [x] Use MessagePack between JS and Rust
+- [x] Use Rayon for parallel sort/filter
+- [x] Add release and debug native build scripts
+- [x] Add the TypeScript native binding wrapper
+- [x] Fail loudly if the native module cannot load
+
+### 1.3 SQL Parser (WASM - sqlparser-rs)
+
+- [x] Initialize `crates/sql-parser/` with `wasm-pack`
+- [x] Wrap `sqlparser-rs` for ANSI SQL and Trino/Presto dialects
+- [x] Expose `parse_sql`, `completion_context`, `check_read_only`, `format_sql`, and `split_statements`
+- [x] Bundle the `.wasm` output with the extension
+- [x] Keep the parser crate platform-independent
+
+### 1.4 CI/CD + Cross-Compilation
+
+- [ ] Add GitHub Actions CI for lint, typecheck, Rust tests, Rust benchmarks, and Vitest
+- [ ] Add a release workflow with cross-compilation targets for macOS, Linux, and Windows
+- [ ] Package platform-specific VSIX builds in CI
+- [ ] Build the WASM parser once and include it in all VSIX artifacts
+- [x] Use a performance-oriented Cargo release profile
+- [ ] Gate pull requests on benchmark regressions
+- [ ] Publish platform-specific VSIXs to the VS Code Marketplace
+
+### 1.5 Driver Abstraction Layer
+
+- [x] Define the `DatabaseDriver` interface
+- [x] Define connection, result, and result-page types
+- [x] Separate small bounded queries from streamed user queries
+- [x] Keep the driver layer read-only
+- [x] Ensure raw driver rows feed directly into Rust after retrieval
+
+### 1.6 Trino Driver Implementation
+
+- [x] Implement the Trino driver using `trino-client`
+- [x] Support HTTP and HTTPS connections
+- [x] Support basic auth, no auth, and custom headers
+- [x] Stream query results with async iteration
+- [x] Support query cancellation
+- [x] Add schema introspection through `information_schema`
+- [x] Add connection health checks
+- [x] Reuse connections with HTTP keep-alive
+- [x] Support configurable query timeouts
+
+### 1.7 Connection Manager
+
+- [x] Store connection configs in VS Code settings
+- [x] Store passwords in `ExtensionContext.secrets`
+- [x] Support add, edit, remove, and duplicate connection flows
+- [x] Test connections before saving
+- [x] Track active connection state
+- [x] Auto-reconnect on transient failures
+- [x] Emit connection status events for UI updates
+
+### 1.8 Connection Tree View (Sidebar)
+
+- [x] Implement `TreeDataProvider` with lazy child loading
+- [x] Support nodes for connection, catalog, schema, table/view, and column
+- [x] Add context menus by node type
+- [x] Add distinct icons for node type and connection state
+- [x] Show inline data types on column nodes
+- [x] Support click-to-preview for tables with `SELECT * ... LIMIT 100`
+
+### 1.9 Query Execution
+
+- [x] Run SQL from the active editor
+- [x] Run selected text when a selection exists
+- [x] Support multi-statement execution through WASM splitting
+- [x] Validate read-only SQL before execution
+- [x] Show progress during execution
+- [x] Support query cancellation
+- [x] Display execution time
+- [x] Highlight parse and execution errors with line/column information
+- [x] Record query history metadata
+- [ ] Use the planned pipeline:
+  - [x] Validate SQL for read-only safety
+  - [x] Create a streaming Rust result builder
+  - [x] Stream pages from the driver directly into Rust
+  - [x] Render the first page as soon as `pageSize` rows are materialized
+  - [x] Keep the result view in a visible streaming state with live progress and cancel support
+  - [ ] Finalize the store on completion, then enable full sort/filter/export/charting actions
+
+### 1.10 Result View (Editor-Adjacent Grid)
+
+- [x] Register a bottom-panel `WebviewViewProvider`
+- [x] Maintain per-editor result state
+- [x] Add a detach flow into a `WebviewPanel`
+- [x] Treat the panel as an editor-adjacent result surface, not literal inline editor content
+- [x] Show tabular results
+- [x] Show a clear streaming / partial-results state while the query is still materializing
+- [x] Show data-type-aware column headers
+- [x] Add page-based navigation
+- [x] Add column sorting
+- [x] Add per-column filtering
+- [x] Add column resizing
+- [x] Add copy support
+- [x] Add distinct NULL styling
+- [x] Show row count and execution time
+- [x] Export current results as CSV and JSON
+- [x] Support keyboard navigation
+- [x] Add in-result search
+
+### 1.11 Basic Charting
+
+- [x] Add a chart/grid toggle
+- [x] Auto-detect chart-friendly columns
+- [x] Support bar, line, pie, and scatter charts
+- [x] Use `Chart.js` for MVP chart rendering
+- [x] Feed charts with aggregated or otherwise bounded data from Rust
+- [x] Let users map X and Y columns
+- [x] Export charts as PNG
+- [x] Respect VS Code themes
+- [x] Use Rust aggregations as the chart data source
+- [x] Enable full chart interactions only after the query result has finalized
+
+### 1.12 Status Bar
+
+- [x] Show the active connection
+- [x] Show the configured default catalog and schema context
+- [x] Support click-to-switch active connection
+- [x] Show query execution state
+
+### 1.13 Connection Form (Webview)
+
+- [x] Add a clean form for connection configuration
+- [x] Support name, host, port, catalog, schema, user, password, and SSL fields
+- [x] Add a test-connection action
+- [x] Add save and save-and-connect flows
+- [x] Keep driver selection limited to Trino in Phase 1
+- [x] Add advanced headers, properties, and timeout configuration
+
+## Phase 2: Query Authoring + Core UX
+
+### 2.1 SQL Autocomplete + Hinting (WASM-Powered)
+
+- [ ] Register a `CompletionItemProvider` for SQL
+- [ ] Use debounced calls to `completion_context()`
+- [ ] Add keyword completions
+- [ ] Add Trino-specific function completions
+- [ ] Add table completions from schema metadata
+- [ ] Add column completions from schema metadata
+- [ ] Add schema-qualified completions
+- [ ] Use `.` as the trigger character
+- [ ] Show completion details with data type and table information
+
+### 2.2 Context-Aware Metadata Scope
+
+- [ ] Suggest tables after `FROM` and `JOIN`
+- [ ] Suggest columns after `SELECT`, `WHERE`, and `ON`
+- [ ] Suggest children after `.`
+- [ ] Avoid suggestions after `AS`
+- [ ] Track aliases from the parsed AST
+- [ ] Debounce metadata fetches
+- [ ] Let users select the schemas that are active for a connection
+- [ ] Only show selected schemas in the connection tree and related metadata surfaces
+- [ ] Reuse schema selection in autocomplete, hover, search, and introspection flows
+
+### 2.3 Hover + Query Outline
+
+- [ ] Show table metadata on table hover
+- [ ] Show column metadata on column hover
+- [ ] Show syntax help on keyword hover
+- [ ] Build a Rust-backed outline for statements and CTEs in the active SQL file
+- [ ] Scope the outline to the currently opened file and refresh it as edits land
+- [ ] Surface the outline in the left navigation panel with jump-to-section navigation
+
+### 2.4 SQL Formatting + Scratch Workspace
+
+- [ ] Add SQL pretty-printing through `format_sql()`
+- [ ] Expose formatting as a command
+- [ ] Support formatting on save
+- [ ] Respect user indentation preferences
+- [ ] Keep formatting dialect-aware
+- [ ] Implement scratch SQL files stored outside the current repo and git diff surface
+- [ ] Make scratches reusable across projects while remaining local-first
+- [ ] Add commands to create, reopen, and organize recent scratches
+
+### 2.5 Query History + Reusable Query Assets
+
+- [ ] Add a dedicated query history view
+- [ ] Support saved queries and snippets alongside scratches as reusable query assets
+- [ ] Add parameterized query prompts
+
+### 2.6 Result View Polish
+
+- [ ] Freeze headers and row index during scroll
+
+## Phase 3: Query Intelligence + AI Workflows
+
+### 3.1 Query Plan + Explain Workflows
+
+- [ ] Fetch query plans in database-native form when supported by the active driver
+- [ ] Copy query plans as markdown with enough statement context for AI analysis
+- [ ] Add EXPLAIN and EXPLAIN ANALYZE visualization
+- [ ] Normalize plan capture behind the driver abstraction without hiding DB-specific detail
+
+### 3.2 Metadata Search Across Tables
+
+- [ ] Add Rust-backed quick search for columns across the active database
+- [ ] Respect selected schemas and active connection scope to avoid noisy matches
+- [ ] Return table, schema, and data-type metadata in search results
+- [ ] Keep search interactive on large catalogs by reusing cached metadata where possible
+
+### 3.3 AI-Friendly Result Capture
+
+- [ ] Add single-click copy for top 10 / top 100 rows plus the query text and source file name
+- [ ] Provide markdown-first copy formats that are easy to paste into AI tools
+- [ ] Preserve column names, ordering, truncation markers, and connection context
+- [ ] Keep capture flows read-only and safe for partially streamed results
+
+## Phase 4: Runtime Hardening + Concurrent Sessions
+
+### 4.1 Memory + Performance Guardrails
+
+- [ ] Add memory benchmarks for the Rust result store and streaming pipeline
+- [ ] Benchmark large result materialization, export, chart aggregation, and cancellation paths
+- [ ] Benchmark metadata-cache and search memory usage on large catalogs
+- [ ] Benchmark multi-session memory overhead before broadening concurrent workloads
+- [ ] Gate pull requests on memory regression thresholds once baselines stabilize
+
+### 4.2 Multi-Session / Multi-Connection Runtime
+
+- [ ] Open, maintain, and query against multiple live connections in parallel
+- [ ] Bind execution state, cancellation, results, and status UI to the correct session
+- [ ] Preserve per-session catalog/schema context and reconnect behavior independently
+- [ ] Persist schema-selection profiles without adding noise to other workspaces
+
+### 4.3 Multi-Result Surfaces
+
+- [ ] Support multiple result sets per editor session within the result view
+- [ ] Add multiple result tabs
+
+## Phase 5: Result Exploration + Export
+
+### 5.1 Advanced Result Grid
+
+- [ ] Add virtual scrolling
+- [ ] Add richer numeric and timestamp filters
+- [ ] Add pinned columns
+- [ ] Add result diffing
+- [ ] Add transpose view
+
+### 5.2 Advanced Charting
+
+- [ ] Add histogram and distribution charts
+- [ ] Add heatmaps
+- [ ] Add zoomable time series charts
+- [ ] Add chart annotations and labels
+- [ ] Add multi-series charts
+- [ ] Save chart configurations per query
+
+### 5.3 Data Export
+
+- [ ] Export to CSV, JSON, SQL INSERT, and Excel
+- [ ] Export entire tables without being memory-bound
+- [ ] Copy results as markdown tables
+- [ ] Export charts as SVG and PNG
+- [ ] Add Apache Arrow and Parquet export
+
+## Phase 6: Driver Expansion + Connectivity
+
+### 6.1 PostgreSQL Driver
+
+- [ ] Implement using `pg`
+- [ ] Use `pg.Pool`
+- [ ] Add SSL/TLS support
+- [ ] Add schema introspection via `information_schema` and `pg_catalog`
+
+### 6.2 MySQL Driver
+
+- [ ] Implement using `mysql2`
+- [ ] Add connection pooling
+- [ ] Add SSL support
+- [ ] Add schema introspection via `information_schema`
+
+### 6.3 Additional Drivers
+
+- [ ] Add SQL Server via `tedious`
+- [ ] Add SQLite via `better-sqlite3`
+- [ ] Add ClickHouse via `@clickhouse/client`
+- [ ] Add DuckDB via `duckdb`
+- [ ] Add a generic ODBC connector
+
+### 6.4 Connection Features
+
+- [ ] Add SSH tunnel support
+- [ ] Add connection groups and folders
+- [ ] Support connection config import/export
+- [ ] Support workspace-specific connections
+- [ ] Add Kerberos for Trino
+
+## Implementation Order
+
+```text
+Phase 1 (MVP - Read-Only Trino Explorer with Rust Core):
+1.1  Extension scaffold + esbuild + package.json
+1.2  Rust native core (napi-rs ResultStore, sort, filter)
+1.3  SQL parser WASM (sqlparser-rs, validate, split)
+1.4  CI/CD + cross-compilation pipeline
+1.5  Driver interface definition
+1.6  Trino driver implementation
+1.7  Connection manager + secret storage
+1.8  Connection tree view
+1.9  Query execution
+1.10 Result view
+1.11 Basic charting
+1.12 Status bar
+1.13 Connection form
+
+Phase 2:
+2.1  SQL autocomplete + hinting
+2.2  Context-aware metadata scope
+2.3  Hover + query outline
+2.4  SQL formatting + scratch workspace
+2.5  Query history + reusable query assets
+2.6  Result view polish
+
+Phase 3:
+3.1  Query plan + explain workflows
+3.2  Metadata search across tables
+3.3  AI-friendly result capture
+
+Phase 4:
+4.1  Memory + performance guardrails
+4.2  Multi-session / multi-connection runtime
+4.3  Multi-result surfaces
+
+Phase 5:
+5.1  Advanced result grid
+5.2  Advanced charting
+5.3  Data export
+
+Phase 6:
+6.1  PostgreSQL driver
+6.2  MySQL driver
+6.3  Additional drivers
+6.4  Connection features
+```
+
+## Open Questions / Future Considerations
+
+- Notebook support through a DBeagle notebook format
+- ERD visualization from schema metadata
+- Quick data preview on tree hover
+- Live query-session catalog/schema context tracking after `USE` or equivalent session-changing statements
+- Marketplace release process and changelog automation
+- Degree of read-only enforcement configurability
+- Arrow IPC as an alternative to MessagePack in later phases
+- DuckDB as a local analytical sidecar
