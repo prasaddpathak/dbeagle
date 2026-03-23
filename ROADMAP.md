@@ -156,15 +156,15 @@ All tasks are intentionally reset to unchecked so this document can serve as a c
 
 ### 2.1 SQL Autocomplete + Hinting (WASM-Powered)
 
-- [ ] Register a `CompletionItemProvider` for SQL
-- [ ] Use debounced calls to `completion_context()`
-- [ ] Add keyword completions
-- [ ] Add Trino-specific function completions
-- [ ] Add table completions from schema metadata
-- [ ] Add column completions from schema metadata
-- [ ] Add schema-qualified completions
-- [ ] Use `.` as the trigger character
-- [ ] Show completion details with data type and table information
+- [x] Register a `CompletionItemProvider` for SQL
+- [x] Use debounced calls to `completion_context()`
+- [x] Add keyword completions
+- [x] Add Trino-specific function completions
+- [x] Add table completions from schema metadata
+- [x] Add column completions from schema metadata
+- [x] Add schema-qualified completions
+- [x] Use `.` as the trigger character
+- [x] Show completion details with data type and table information
 
 ### 2.2 Context-Aware Metadata Scope
 

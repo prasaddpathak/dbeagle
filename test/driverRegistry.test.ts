@@ -43,6 +43,7 @@ function createDriver(id: DatabaseDriver['id']): DatabaseDriver {
     getCatalogs: async () => [],
     getSchemas: async () => [],
     getTables: async () => [],
+    getSchemaColumns: async () => [],
     getColumns: async () => [],
   };
 }

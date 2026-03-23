@@ -122,3 +122,48 @@ export async function loadColumns(
     ];
   });
 }
+
+export async function loadSchemaColumns(
+  connection: DatabaseConnection,
+  catalog: string,
+  schema: string,
+  execute: MetadataExecutor,
+): Promise<readonly ColumnInfo[]> {
+  const result = await execute(
+    buildMetadataRequest(
+      connection,
+      `SELECT table_name, column_name, data_type, is_nullable ` +
+        `FROM ${escapeSqlIdentifier(catalog)}.information_schema.columns ` +
+        `WHERE table_schema = '${escapeSqlString(schema)}' ` +
+        `ORDER BY table_name, ordinal_position`,
+    ),
+  );
+
+  return toColumnInfos(result, catalog, schema);
+}
+
+function toColumnInfos(
+  result: QueryResult,
+  catalog: string,
+  schema: string,
+): readonly ColumnInfo[] {
+  return result.rows.flatMap((row) => {
+    const table = typeof row[0] === 'string' ? row[0] : undefined;
+    const name = typeof row[1] === 'string' ? row[1] : undefined;
+    const type = typeof row[2] === 'string' ? row[2] : undefined;
+    if (!table || !name || !type) {
+      return [];
+    }
+
+    return [
+      {
+        catalog,
+        schema,
+        table,
+        name,
+        type,
+        nullable: String(row[3]).toUpperCase() === 'YES',
+      },
+    ];
+  });
+}

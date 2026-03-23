@@ -13,7 +13,7 @@ import type {
   TableInfo,
 } from './interfaces';
 import { executeTrinoQuery, streamTrinoQuery } from './trino/execution';
-import { loadCatalogs, loadColumns, loadSchemas, loadTables } from './trino/metadata';
+import { loadCatalogs, loadColumns, loadSchemaColumns, loadSchemas, loadTables } from './trino/metadata';
 import { buildHealthCheckSuccessMessage, type TrinoRuntimeState } from './trino/shared';
 import {
   createRuntimeState,
@@ -106,6 +106,14 @@ export class TrinoDriver implements DatabaseDriver {
     schema: string,
   ): Promise<readonly TableInfo[]> {
     return loadTables(connection, catalog, schema, (request) => this.execute(connection, request));
+  }
+
+  async getSchemaColumns(
+    connection: DatabaseConnection,
+    catalog: string,
+    schema: string,
+  ): Promise<readonly ColumnInfo[]> {
+    return loadSchemaColumns(connection, catalog, schema, (request) => this.execute(connection, request));
   }
 
   async getColumns(

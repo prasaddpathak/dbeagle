@@ -99,6 +99,7 @@ describe('DriverManager', () => {
       getCatalogs: async () => [],
       getSchemas: async () => [],
       getTables: async () => [],
+      getSchemaColumns: async () => [],
       getColumns: async () => [],
     };
   }
