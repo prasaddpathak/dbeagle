@@ -1,6 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const vscodeMocks = vi.hoisted(() => {
+  const documentChangeListeners = new Set<(event: unknown) => void>();
+
   class Disposable {
     constructor(private readonly disposeCallback: () => void) {}
 
@@ -49,6 +51,9 @@ const vscodeMocks = vi.hoisted(() => {
   }
 
   return {
+    commands: {
+      executeCommand: vi.fn(),
+    },
     CompletionItem,
     CompletionItemKind: {
       Keyword: 14,
@@ -61,13 +66,36 @@ const vscodeMocks = vi.hoisted(() => {
     },
     CompletionList,
     Disposable,
+    documentChangeListeners,
     MarkdownString,
     Position,
     Range,
+    window: {
+      activeTextEditor: undefined as
+        | {
+            readonly document: {
+              readonly uri: { readonly toString: () => string };
+              readonly offsetAt: (position: { line: number; character: number }) => number;
+            };
+            readonly selection: { readonly active: InstanceType<typeof Position> };
+          }
+        | undefined,
+    },
+    workspace: {
+      onDidChangeTextDocument: vi.fn((listener: (event: unknown) => void) => {
+        documentChangeListeners.add(listener);
+        return {
+          dispose: () => {
+            documentChangeListeners.delete(listener);
+          },
+        };
+      }),
+    },
   };
 });
 
 vi.mock('vscode', () => ({
+  commands: vscodeMocks.commands,
   CompletionItem: vscodeMocks.CompletionItem,
   CompletionItemKind: vscodeMocks.CompletionItemKind,
   CompletionList: vscodeMocks.CompletionList,
@@ -75,6 +103,8 @@ vi.mock('vscode', () => ({
   MarkdownString: vscodeMocks.MarkdownString,
   Position: vscodeMocks.Position,
   Range: vscodeMocks.Range,
+  window: vscodeMocks.window,
+  workspace: vscodeMocks.workspace,
 }));
 
 const sqlParserMocks = vi.hoisted(() => ({
@@ -146,6 +176,25 @@ function createCancellationToken() {
       };
     },
   };
+}
+
+async function fireDocumentChange(event: {
+  readonly document: ReturnType<typeof createDocument>;
+  readonly contentChanges: readonly {
+    readonly rangeOffset: number;
+    readonly rangeLength: number;
+    readonly text: string;
+  }[];
+}) {
+  const pending: Promise<unknown>[] = [];
+  for (const listener of vscodeMocks.documentChangeListeners) {
+    const result = listener(event);
+    if (result instanceof Promise) {
+      pending.push(result);
+    }
+  }
+
+  await Promise.all(pending);
 }
 
 function createActiveConnection() {
@@ -247,6 +296,9 @@ describe('SqlCompletionProvider', () => {
 
   beforeEach(() => {
     vi.useFakeTimers();
+    vscodeMocks.commands.executeCommand.mockReset();
+    vscodeMocks.window.activeTextEditor = undefined;
+    vscodeMocks.workspace.onDidChangeTextDocument.mockClear();
     sqlParserMocks.clearCompletionMetadata.mockReset();
     sqlParserMocks.completeWithMetadata.mockReset().mockReturnValue(createCompletionResult([]));
     sqlParserMocks.completionContext.mockReset();
@@ -256,6 +308,8 @@ describe('SqlCompletionProvider', () => {
 
   afterEach(() => {
     vi.useRealTimers();
+    vscodeMocks.documentChangeListeners.clear();
+    vscodeMocks.window.activeTextEditor = undefined;
     consoleWarnSpy.mockRestore();
   });
 
@@ -300,6 +354,229 @@ describe('SqlCompletionProvider', () => {
       200,
     );
     expect(result?.items.map((item) => item.label)).toContain('SELECT');
+  });
+
+  it('auto-triggers suggest when whitespace follows a Phase 2.2 context keyword', async () => {
+    const provider = new SqlCompletionProvider(createConnectionManager(), createDriverManager());
+    const cases = [
+      {
+        text: 'SELECT * FROM ',
+        context: createCompletionContext({
+          cursorOffset: 14,
+          currentWord: '',
+          expectsRelation: true,
+          suggestionKinds: ['table', 'view'],
+        }),
+      },
+      {
+        text: 'SELECT * FROM sales.analytics.orders LEFT JOIN ',
+        context: createCompletionContext({
+          cursorOffset: 47,
+          currentWord: '',
+          expectsRelation: true,
+          suggestionKinds: ['table', 'view'],
+        }),
+      },
+      {
+        text: 'SELECT * FROM sales.analytics.orders WHERE ',
+        context: createCompletionContext({
+          cursorOffset: 43,
+          currentWord: '',
+          expectsColumn: true,
+          suggestionKinds: ['column', 'function', 'keyword'],
+        }),
+      },
+      {
+        text: 'SELECT * FROM sales.analytics.orders CROSS JOIN ',
+        context: createCompletionContext({
+          cursorOffset: 48,
+          currentWord: '',
+          expectsRelation: true,
+          suggestionKinds: ['table', 'view'],
+        }),
+      },
+      {
+        text: 'SELECT * FROM sales.analytics.orders NATURAL JOIN ',
+        context: createCompletionContext({
+          cursorOffset: 50,
+          currentWord: '',
+          expectsRelation: true,
+          suggestionKinds: ['table', 'view'],
+        }),
+      },
+      {
+        text: 'SELECT * FROM sales.analytics.orders FULL OUTER JOIN ',
+        context: createCompletionContext({
+          cursorOffset: 53,
+          currentWord: '',
+          expectsRelation: true,
+          suggestionKinds: ['table', 'view'],
+        }),
+      },
+    ] as const;
+
+    for (const testCase of cases) {
+      sqlParserMocks.completionContext.mockReturnValueOnce(testCase.context);
+      const document = createDocument(testCase.text);
+      const cursor = document.positionAt(testCase.text.length);
+      vscodeMocks.window.activeTextEditor = {
+        document,
+        selection: {
+          active: cursor,
+        },
+      };
+
+      await fireDocumentChange({
+        document,
+        contentChanges: [
+          {
+            rangeOffset: testCase.text.length - 1,
+            rangeLength: 0,
+            text: ' ',
+          },
+        ],
+      });
+    }
+
+    expect(vscodeMocks.commands.executeCommand).toHaveBeenCalledTimes(6);
+    expect(vscodeMocks.commands.executeCommand).toHaveBeenNthCalledWith(1, 'editor.action.triggerSuggest');
+    expect(vscodeMocks.commands.executeCommand).toHaveBeenNthCalledWith(2, 'editor.action.triggerSuggest');
+    expect(vscodeMocks.commands.executeCommand).toHaveBeenNthCalledWith(3, 'editor.action.triggerSuggest');
+    expect(vscodeMocks.commands.executeCommand).toHaveBeenNthCalledWith(4, 'editor.action.triggerSuggest');
+    expect(vscodeMocks.commands.executeCommand).toHaveBeenNthCalledWith(5, 'editor.action.triggerSuggest');
+    expect(vscodeMocks.commands.executeCommand).toHaveBeenNthCalledWith(6, 'editor.action.triggerSuggest');
+    provider.dispose();
+  });
+
+  it('does not auto-trigger suggest after whitespace that follows a completed relation', async () => {
+    const provider = new SqlCompletionProvider(createConnectionManager(), createDriverManager());
+    sqlParserMocks.completionContext.mockReturnValue(
+      createCompletionContext({
+        cursorOffset: 21,
+        currentWord: '',
+        expectsRelation: true,
+        suggestionKinds: ['table', 'view'],
+      }),
+    );
+
+    const document = createDocument('SELECT * FROM orders ');
+    vscodeMocks.window.activeTextEditor = {
+      document,
+      selection: {
+        active: new vscodeMocks.Position(0, 21),
+      },
+    };
+
+    await fireDocumentChange({
+      document,
+      contentChanges: [
+        {
+          rangeOffset: 20,
+          rangeLength: 0,
+          text: ' ',
+        },
+      ],
+    });
+
+    expect(vscodeMocks.commands.executeCommand).not.toHaveBeenCalled();
+    provider.dispose();
+  });
+
+  it('auto-triggers even if the visible selection has not caught up to the text change yet', async () => {
+    const provider = new SqlCompletionProvider(createConnectionManager(), createDriverManager());
+    sqlParserMocks.completionContext.mockReturnValue(
+      createCompletionContext({
+        cursorOffset: 14,
+        currentWord: '',
+        expectsRelation: true,
+        suggestionKinds: ['table', 'view'],
+      }),
+    );
+
+    const document = createDocument('SELECT * FROM ');
+    vscodeMocks.window.activeTextEditor = {
+      document,
+      selection: {
+        active: new vscodeMocks.Position(0, 13),
+      },
+    };
+
+    await fireDocumentChange({
+      document,
+      contentChanges: [
+        {
+          rangeOffset: 13,
+          rangeLength: 0,
+          text: ' ',
+        },
+      ],
+    });
+
+    expect(vscodeMocks.commands.executeCommand).toHaveBeenCalledWith('editor.action.triggerSuggest');
+    provider.dispose();
+  });
+
+  it('auto-triggers after join-condition ON but not for non-join ON contexts', async () => {
+    const provider = new SqlCompletionProvider(createConnectionManager(), createDriverManager());
+    sqlParserMocks.completionContext.mockReturnValueOnce(
+      createCompletionContext({
+        cursorOffset: 49,
+        currentWord: '',
+        expectsColumn: true,
+        suggestionKinds: ['column', 'function', 'keyword'],
+      }),
+    );
+
+    const joinDocument = createDocument('SELECT * FROM sales.analytics.orders LEFT JOIN other ON ');
+    vscodeMocks.window.activeTextEditor = {
+      document: joinDocument,
+      selection: {
+        active: joinDocument.positionAt(joinDocument.getText().length),
+      },
+    };
+
+    await fireDocumentChange({
+      document: joinDocument,
+      contentChanges: [
+        {
+          rangeOffset: joinDocument.getText().length - 1,
+          rangeLength: 0,
+          text: ' ',
+        },
+      ],
+    });
+
+    sqlParserMocks.completionContext.mockReturnValueOnce(
+      createCompletionContext({
+        cursorOffset: 36,
+        currentWord: '',
+        expectsColumn: true,
+        suggestionKinds: ['column', 'function', 'keyword'],
+      }),
+    );
+
+    const nonJoinDocument = createDocument('SELECT rank() OVER (ORDER BY score ON ');
+    vscodeMocks.window.activeTextEditor = {
+      document: nonJoinDocument,
+      selection: {
+        active: nonJoinDocument.positionAt(nonJoinDocument.getText().length),
+      },
+    };
+
+    await fireDocumentChange({
+      document: nonJoinDocument,
+      contentChanges: [
+        {
+          rangeOffset: nonJoinDocument.getText().length - 1,
+          rangeLength: 0,
+          text: ' ',
+        },
+      ],
+    });
+
+    expect(vscodeMocks.commands.executeCommand).toHaveBeenCalledTimes(1);
+    expect(vscodeMocks.commands.executeCommand).toHaveBeenCalledWith('editor.action.triggerSuggest');
+    provider.dispose();
   });
 
   it('syncs relation metadata into wasm without loading columns', async () => {
