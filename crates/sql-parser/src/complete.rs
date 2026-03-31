@@ -1333,6 +1333,45 @@ mod tests {
     }
 
     #[test]
+    fn completes_relations_after_from_or_join_keywords() {
+        clear_completion_metadata(None);
+        replace_completion_metadata(
+            "connection-1",
+            r#"{
+              "catalogs":[{"name":"sales"}],
+              "schemas":[{"catalog":"sales","name":"analytics"}],
+              "tables":[{"catalog":"sales","schema":"analytics","name":"orders","type":"table"}],
+              "columns":[]
+            }"#,
+        )
+        .unwrap();
+
+        let from_result = complete_with_metadata(
+            "connection-1",
+            "SELECT * FROM ",
+            "SELECT * FROM ".len(),
+            SqlDialectName::Trino,
+            Some("sales"),
+            Some("analytics"),
+            200,
+        )
+        .unwrap();
+        let join_result = complete_with_metadata(
+            "connection-1",
+            "SELECT * FROM sales.analytics.orders LEFT JOIN ",
+            "SELECT * FROM sales.analytics.orders LEFT JOIN ".len(),
+            SqlDialectName::Trino,
+            Some("sales"),
+            Some("analytics"),
+            200,
+        )
+        .unwrap();
+
+        assert!(from_result.items.iter().any(|item| item.label == "orders"));
+        assert!(join_result.items.iter().any(|item| item.label == "orders"));
+    }
+
+    #[test]
     fn completes_alias_columns_from_wasm_owned_metadata() {
         clear_completion_metadata(None);
         replace_completion_metadata(
@@ -1353,6 +1392,38 @@ mod tests {
             "connection-1",
             "SELECT o. FROM sales.analytics.orders AS o",
             "SELECT o.".len(),
+            SqlDialectName::Trino,
+            Some("sales"),
+            Some("analytics"),
+            200,
+        )
+        .unwrap();
+
+        assert!(result.items.iter().any(|item| item.label == "order_id"));
+        assert!(result.items.iter().any(|item| item.label == "customer_id"));
+    }
+
+    #[test]
+    fn completes_columns_after_where_keyword() {
+        clear_completion_metadata(None);
+        replace_completion_metadata(
+            "connection-1",
+            r#"{
+              "catalogs":[{"name":"sales"}],
+              "schemas":[{"catalog":"sales","name":"analytics"}],
+              "tables":[{"catalog":"sales","schema":"analytics","name":"orders","type":"table"}],
+              "columns":[
+                {"catalog":"sales","schema":"analytics","table":"orders","name":"order_id","type":"bigint","nullable":false},
+                {"catalog":"sales","schema":"analytics","table":"orders","name":"customer_id","type":"bigint","nullable":false}
+              ]
+            }"#,
+        )
+        .unwrap();
+
+        let result = complete_with_metadata(
+            "connection-1",
+            "SELECT * FROM sales.analytics.orders WHERE ",
+            "SELECT * FROM sales.analytics.orders WHERE ".len(),
             SqlDialectName::Trino,
             Some("sales"),
             Some("analytics"),

@@ -1,4 +1,5 @@
 import {
+  commands,
   CancellationToken,
   CompletionItem,
   CompletionItemKind,
@@ -9,6 +10,9 @@ import {
   Position,
   Range,
   TextDocument,
+  TextDocumentChangeEvent,
+  window,
+  workspace,
 } from 'vscode';
 
 import type { ConnectionManager } from '../managers/connectionManager';
@@ -26,6 +30,8 @@ const COMPLETION_CONTEXT_DEBOUNCE_MS = 60;
 const MAX_COMPLETION_ITEMS = 200;
 const SUPPORTED_SQL_LANGUAGE_IDS = new Set(['sql', 'trino', 'postgres']);
 const IDENTIFIER_CHARACTER_PATTERN = /[A-Za-z0-9_$]/u;
+const AUTO_TRIGGER_CONTEXT_PATTERN =
+  /\b(?:SELECT|FROM|JOIN|LEFT\s+JOIN|RIGHT\s+JOIN|INNER\s+JOIN|FULL\s+JOIN|WHERE|ON)$/iu;
 // This sentinel is only used for keyword/function completions when no active connection
 // exists; we never sync metadata into WASM for it.
 const NO_CONNECTION_COMPLETION_ID = '__dbeagle_no_connection__';
@@ -127,6 +133,14 @@ function resolveCompletionDialect(_document: TextDocument): SqlDialect {
   return 'trino';
 }
 
+function isAutoTriggerWhitespace(text: string): boolean {
+  return text.length > 0 && /^\s+$/u.test(text);
+}
+
+function shouldAutoTriggerContextSuggestions(prefixBeforeChange: string): boolean {
+  return AUTO_TRIGGER_CONTEXT_PATTERN.test(prefixBeforeChange);
+}
+
 function createFallbackContext(
   sql: string,
   cursorOffset: number,
@@ -179,6 +193,7 @@ function toCompletionItemKind(kind: SqlCompletionCandidate['kind']): CompletionI
 }
 
 export class SqlCompletionProvider extends Disposable implements CompletionItemProvider {
+  private readonly documentChangeDisposable: Disposable;
   private readonly metadataService: SqlCompletionMetadataService;
   private readonly contextResolver: DebouncedCompletionContextResolver;
   private readonly parser: SqlParserBinding;
@@ -197,6 +212,14 @@ export class SqlCompletionProvider extends Disposable implements CompletionItemP
     this.metadataService = metadataService;
     this.parser = parser;
     this.contextResolver = new DebouncedCompletionContextResolver(parser);
+    this.documentChangeDisposable = workspace.onDidChangeTextDocument((event) => {
+      void this.handleDocumentChange(event);
+    });
+  }
+
+  override dispose(): void {
+    this.documentChangeDisposable.dispose();
+    super.dispose();
   }
 
   async provideCompletionItems(
@@ -269,5 +292,50 @@ export class SqlCompletionProvider extends Disposable implements CompletionItemP
     item.range = replacementRange;
     item.sortText = candidate.sortText;
     return item;
+  }
+
+  private async handleDocumentChange(event: TextDocumentChangeEvent): Promise<void> {
+    const editor = window.activeTextEditor;
+    if (!editor || editor.document.uri.toString() !== event.document.uri.toString()) {
+      return;
+    }
+
+    if (!isSupportedSqlDocument(event.document) || event.contentChanges.length !== 1) {
+      return;
+    }
+
+    const change = event.contentChanges[0];
+    if (!change || change.rangeLength !== 0 || !isAutoTriggerWhitespace(change.text)) {
+      return;
+    }
+
+    const sql = event.document.getText();
+    const prefixBeforeChange = sql.slice(0, change.rangeOffset);
+    if (!shouldAutoTriggerContextSuggestions(prefixBeforeChange)) {
+      return;
+    }
+
+    let completionContext: SqlCompletionContext;
+    try {
+      completionContext = this.parser.completionContext(
+        sql,
+        change.rangeOffset + change.text.length,
+        resolveCompletionDialect(event.document),
+      );
+    } catch {
+      return;
+    }
+
+    if (
+      completionContext.withinString ||
+      completionContext.withinQuotedIdentifier ||
+      (!completionContext.expectsRelation && !completionContext.expectsColumn)
+    ) {
+      return;
+    }
+
+    // Text change events can arrive before VS Code updates the visible selection, so
+    // triggering directly from the edit context is more reliable than checking the cursor.
+    await commands.executeCommand('editor.action.triggerSuggest');
   }
 }
