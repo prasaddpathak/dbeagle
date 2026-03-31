@@ -186,11 +186,15 @@ async function fireDocumentChange(event: {
     readonly text: string;
   }[];
 }) {
+  const pending: Promise<unknown>[] = [];
   for (const listener of vscodeMocks.documentChangeListeners) {
-    listener(event);
+    const result = listener(event);
+    if (result instanceof Promise) {
+      pending.push(result);
+    }
   }
 
-  await Promise.resolve();
+  await Promise.all(pending);
 }
 
 function createActiveConnection() {
@@ -382,6 +386,33 @@ describe('SqlCompletionProvider', () => {
           suggestionKinds: ['column', 'function', 'keyword'],
         }),
       },
+      {
+        text: 'SELECT * FROM sales.analytics.orders CROSS JOIN ',
+        context: createCompletionContext({
+          cursorOffset: 48,
+          currentWord: '',
+          expectsRelation: true,
+          suggestionKinds: ['table', 'view'],
+        }),
+      },
+      {
+        text: 'SELECT * FROM sales.analytics.orders NATURAL JOIN ',
+        context: createCompletionContext({
+          cursorOffset: 50,
+          currentWord: '',
+          expectsRelation: true,
+          suggestionKinds: ['table', 'view'],
+        }),
+      },
+      {
+        text: 'SELECT * FROM sales.analytics.orders FULL OUTER JOIN ',
+        context: createCompletionContext({
+          cursorOffset: 53,
+          currentWord: '',
+          expectsRelation: true,
+          suggestionKinds: ['table', 'view'],
+        }),
+      },
     ] as const;
 
     for (const testCase of cases) {
@@ -407,10 +438,13 @@ describe('SqlCompletionProvider', () => {
       });
     }
 
-    expect(vscodeMocks.commands.executeCommand).toHaveBeenCalledTimes(3);
+    expect(vscodeMocks.commands.executeCommand).toHaveBeenCalledTimes(6);
     expect(vscodeMocks.commands.executeCommand).toHaveBeenNthCalledWith(1, 'editor.action.triggerSuggest');
     expect(vscodeMocks.commands.executeCommand).toHaveBeenNthCalledWith(2, 'editor.action.triggerSuggest');
     expect(vscodeMocks.commands.executeCommand).toHaveBeenNthCalledWith(3, 'editor.action.triggerSuggest');
+    expect(vscodeMocks.commands.executeCommand).toHaveBeenNthCalledWith(4, 'editor.action.triggerSuggest');
+    expect(vscodeMocks.commands.executeCommand).toHaveBeenNthCalledWith(5, 'editor.action.triggerSuggest');
+    expect(vscodeMocks.commands.executeCommand).toHaveBeenNthCalledWith(6, 'editor.action.triggerSuggest');
     provider.dispose();
   });
 
@@ -478,6 +512,69 @@ describe('SqlCompletionProvider', () => {
       ],
     });
 
+    expect(vscodeMocks.commands.executeCommand).toHaveBeenCalledWith('editor.action.triggerSuggest');
+    provider.dispose();
+  });
+
+  it('auto-triggers after join-condition ON but not for non-join ON contexts', async () => {
+    const provider = new SqlCompletionProvider(createConnectionManager(), createDriverManager());
+    sqlParserMocks.completionContext.mockReturnValueOnce(
+      createCompletionContext({
+        cursorOffset: 49,
+        currentWord: '',
+        expectsColumn: true,
+        suggestionKinds: ['column', 'function', 'keyword'],
+      }),
+    );
+
+    const joinDocument = createDocument('SELECT * FROM sales.analytics.orders LEFT JOIN other ON ');
+    vscodeMocks.window.activeTextEditor = {
+      document: joinDocument,
+      selection: {
+        active: joinDocument.positionAt(joinDocument.getText().length),
+      },
+    };
+
+    await fireDocumentChange({
+      document: joinDocument,
+      contentChanges: [
+        {
+          rangeOffset: joinDocument.getText().length - 1,
+          rangeLength: 0,
+          text: ' ',
+        },
+      ],
+    });
+
+    sqlParserMocks.completionContext.mockReturnValueOnce(
+      createCompletionContext({
+        cursorOffset: 36,
+        currentWord: '',
+        expectsColumn: true,
+        suggestionKinds: ['column', 'function', 'keyword'],
+      }),
+    );
+
+    const nonJoinDocument = createDocument('SELECT rank() OVER (ORDER BY score ON ');
+    vscodeMocks.window.activeTextEditor = {
+      document: nonJoinDocument,
+      selection: {
+        active: nonJoinDocument.positionAt(nonJoinDocument.getText().length),
+      },
+    };
+
+    await fireDocumentChange({
+      document: nonJoinDocument,
+      contentChanges: [
+        {
+          rangeOffset: nonJoinDocument.getText().length - 1,
+          rangeLength: 0,
+          text: ' ',
+        },
+      ],
+    });
+
+    expect(vscodeMocks.commands.executeCommand).toHaveBeenCalledTimes(1);
     expect(vscodeMocks.commands.executeCommand).toHaveBeenCalledWith('editor.action.triggerSuggest');
     provider.dispose();
   });

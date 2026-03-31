@@ -31,7 +31,9 @@ const MAX_COMPLETION_ITEMS = 200;
 const SUPPORTED_SQL_LANGUAGE_IDS = new Set(['sql', 'trino', 'postgres']);
 const IDENTIFIER_CHARACTER_PATTERN = /[A-Za-z0-9_$]/u;
 const AUTO_TRIGGER_CONTEXT_PATTERN =
-  /\b(?:SELECT|FROM|JOIN|LEFT\s+JOIN|RIGHT\s+JOIN|INNER\s+JOIN|FULL\s+JOIN|WHERE|ON)$/iu;
+  /\b(?:SELECT|FROM|JOIN|LEFT\s+JOIN|RIGHT\s+JOIN|INNER\s+JOIN|FULL\s+JOIN|FULL\s+OUTER\s+JOIN|CROSS\s+JOIN|NATURAL\s+JOIN|WHERE)$/iu;
+const JOIN_TRIGGER_PATTERN =
+  /\b(?:JOIN|LEFT\s+JOIN|RIGHT\s+JOIN|INNER\s+JOIN|FULL\s+JOIN|FULL\s+OUTER\s+JOIN|CROSS\s+JOIN|NATURAL\s+JOIN)$/iu;
 // This sentinel is only used for keyword/function completions when no active connection
 // exists; we never sync metadata into WASM for it.
 const NO_CONNECTION_COMPLETION_ID = '__dbeagle_no_connection__';
@@ -138,7 +140,23 @@ function isAutoTriggerWhitespace(text: string): boolean {
 }
 
 function shouldAutoTriggerContextSuggestions(prefixBeforeChange: string): boolean {
-  return AUTO_TRIGGER_CONTEXT_PATTERN.test(prefixBeforeChange);
+  return AUTO_TRIGGER_CONTEXT_PATTERN.test(prefixBeforeChange) || shouldAutoTriggerJoinOn(prefixBeforeChange);
+}
+
+function shouldAutoTriggerJoinOn(prefixBeforeChange: string): boolean {
+  const normalizedPrefix = prefixBeforeChange.replace(/\s+$/u, '');
+  if (!/\bON$/iu.test(normalizedPrefix)) {
+    return false;
+  }
+
+  const currentStatementPrefix = normalizedPrefix.slice(normalizedPrefix.lastIndexOf(';') + 1);
+  const joinMatch = [...currentStatementPrefix.matchAll(/\b(?:JOIN|LEFT\s+JOIN|RIGHT\s+JOIN|INNER\s+JOIN|FULL\s+JOIN|FULL\s+OUTER\s+JOIN|CROSS\s+JOIN|NATURAL\s+JOIN)\b/giu)].pop();
+  if (!joinMatch) {
+    return false;
+  }
+
+  const betweenJoinAndOn = currentStatementPrefix.slice(joinMatch.index ?? 0, currentStatementPrefix.length - 2);
+  return JOIN_TRIGGER_PATTERN.test(joinMatch[0]) && !/\b(?:WHERE|GROUP\s+BY|ORDER\s+BY|HAVING|LIMIT|OFFSET|UNION|INTERSECT|EXCEPT|QUALIFY|WINDOW|OVER)\b/iu.test(betweenJoinAndOn);
 }
 
 function createFallbackContext(
