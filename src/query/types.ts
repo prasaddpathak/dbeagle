@@ -7,7 +7,9 @@ export interface QueryLocation {
 
 export interface QueryExecutionStatementPlan {
   readonly fragment: import('../sql/sqlParser').SqlSplitStatement;
+  readonly templateFragment?: import('../sql/sqlParser').SqlSplitStatement;
   readonly statementType: string;
+  readonly range: Range;
 }
 
 export interface QueryExecutionStatementResult {

@@ -4,7 +4,6 @@ import type { DBeagleConfiguration } from '../config';
 import type { DriverManager } from '../managers/driverManager';
 import type { ResultViewManager } from '../results/resultViewManager';
 import type { StoredConnectionConfig } from '../types/connections';
-import { toStatementRange } from './diagnostics';
 import { statementLabel } from './text';
 import type { QueryExecutionStatementPlan, QueryExecutionStatementResult } from './types';
 
@@ -49,6 +48,7 @@ export async function runStatementExecution(options: {
       editor: options.editor,
       connectionName: options.connection.name,
       sql: statement.fragment.text,
+      templateSql: statement.templateFragment?.text,
       pageSize: options.configuration.resultGridPageSize,
       statementIndex: statement.fragment.index,
       totalStatements: options.statements.length,
@@ -141,7 +141,7 @@ export async function runStatementExecution(options: {
       pageCount,
       executionTimeMs,
       queryId,
-      range: toStatementRange(options.editor.document, options.baseOffset, statement.fragment),
+      range: statement.range,
     });
   }
 

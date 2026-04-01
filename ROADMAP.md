@@ -192,11 +192,11 @@ Note: SQL completion context and candidate generation now run in the WASM parser
 - [x] Make scratches reusable across projects while remaining local-first
 - [x] Add commands to create, reopen, and organize recent scratches
 
-### 2.5 Query History + Reusable Query Assets
+### 2.5 Parameterized Queries
 
-- [ ] Add a dedicated query history view
-- [ ] Support saved queries and snippets alongside scratches as reusable query assets
-- [ ] Add parameterized query prompts
+- [x] Add a dockable parameter view for `$name` SQL placeholders
+- [x] Resolve parameterized queries in memory before execution
+- [ ] Revisit query history and saved query assets after the scratch workflow settles
 
 ### 2.6 Result View Polish
 

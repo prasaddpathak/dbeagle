@@ -87,6 +87,7 @@ export interface ResultSessionViewModel {
   readonly id: string;
   readonly documentLabel: string;
   readonly connectionName: string;
+  readonly sql: string;
   readonly sqlPreview: string;
   readonly statementType: string;
   readonly statementIndex: number;

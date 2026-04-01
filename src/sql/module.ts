@@ -23,6 +23,7 @@ interface SqlParserModule {
   format_sql(sql: string, dialect?: SqlDialect): string;
   split_statements(sql: string): string;
   build_query_outline(sql: string, dialect?: SqlDialect): string;
+  extract_named_parameters(sql: string): string;
 }
 
 const parserRequire = createRequire(__filename);

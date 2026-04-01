@@ -137,6 +137,7 @@ export function buildResultSessionViewModel(options: {
         'Query',
     ),
     connectionName: descriptor.connectionName,
+    sql: descriptor.sql,
     sqlPreview: truncateResultPreview(descriptor.sql, 160),
     statementType: descriptor.statementType,
     statementIndex: descriptor.statementIndex,

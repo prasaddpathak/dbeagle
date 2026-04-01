@@ -120,11 +120,18 @@ export interface SqlParserBinding {
   readonly formatSql: (sql: string, dialect?: SqlDialect) => FormatSqlResult;
   readonly splitStatements: (sql: string) => readonly SqlSplitStatement[];
   readonly buildQueryOutline: (sql: string, dialect?: SqlDialect) => SqlQueryOutline;
+  readonly extractNamedParameters: (sql: string) => readonly SqlNamedParameter[];
 }
 
 export interface SqlOffsetRange {
   readonly start: number;
   readonly end: number;
+}
+
+export interface SqlNamedParameter {
+  readonly name: string;
+  readonly placeholder: string;
+  readonly occurrences: readonly SqlOffsetRange[];
 }
 
 export interface SqlQueryOutline {

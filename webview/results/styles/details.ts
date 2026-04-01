@@ -65,6 +65,20 @@ export const DETAILS_STYLES = `
     letter-spacing: 0.02em;
   }
 
+  .details-label-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+
+  .details-label-row .icon-button {
+    width: 26px;
+    height: 26px;
+    min-width: 26px;
+    min-height: 26px;
+  }
+
   .details-item-wide {
     min-width: 0;
   }

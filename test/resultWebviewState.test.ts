@@ -16,6 +16,7 @@ function createSession(id: string, rows: readonly unknown[][]): ResultSessionVie
     id,
     documentLabel: 'query.sql',
     connectionName: 'Warehouse',
+    sql: 'SELECT id, name FROM users',
     sqlPreview: 'SELECT id, name FROM users',
     statementType: 'query',
     statementIndex: 0,

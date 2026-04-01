@@ -8,7 +8,7 @@ import type { CommandRegistrationDependencies, CommandRegistrations } from './ty
 export function registerQueryCommands(
   dependencies: CommandRegistrationDependencies,
 ): CommandRegistrations {
-  const { connectionManager, queryExecutionManager, resultViewManager } = dependencies;
+  const { connectionManager, queryExecutionManager, queryParametersManager, resultViewManager } = dependencies;
 
   return [
     commands.registerCommand(COMMANDS.runQuery, async () => {
@@ -42,6 +42,18 @@ export function registerQueryCommands(
       }
 
       await window.showErrorMessage(result.message);
+    }),
+    commands.registerCommand(COMMANDS.clearQueryParameters, async () => {
+      const editor = window.activeTextEditor;
+      if (!editor || !isLikelySqlDocument(editor.document)) {
+        await window.showWarningMessage('Open a SQL editor before clearing DBeagle query parameters.');
+        return;
+      }
+
+      await queryParametersManager.clearVisibleParameters(editor);
+    }),
+    commands.registerCommand(COMMANDS.focusParameters, async () => {
+      await queryParametersManager.focusView();
     }),
     commands.registerCommand(COMMANDS.detachResults, async () => {
       await resultViewManager.detachActiveSession(getConfiguration());

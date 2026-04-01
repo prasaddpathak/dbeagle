@@ -198,7 +198,10 @@ function renderDetailsMenu(session: ResultSessionViewModel, detailsMenuOpen: boo
             <span>${escapeHtml(session.errorMessage ?? session.statusMessage)}</span>
           </div>
           <div class="details-item details-item-wide">
-            <span class="details-label">SQL</span>
+            <div class="details-label-row">
+              <span class="details-label">SQL</span>
+              ${renderActionButton('copy-sql', 'copy', 'Copy rendered SQL', !session.sql, false)}
+            </div>
             <code class="details-sql mono">${escapeHtml(session.sqlPreview)}</code>
           </div>
         </div>
