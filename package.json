@@ -33,11 +33,17 @@
     "onCommand:dbeagle.selectSchemas",
     "onCommand:dbeagle.detachResults",
     "onCommand:dbeagle.focusResults",
+    "onCommand:dbeagle.deleteScratch",
+    "onCommand:dbeagle.newScratch",
+    "onCommand:dbeagle.openScratch",
+    "onCommand:dbeagle.renameScratch",
+    "onCommand:dbeagle.revealScratchFolder",
     "onCommand:dbeagle.runQuery",
     "onCommand:dbeagle.refreshSchema",
     "onView:dbeagle.connections",
     "onView:dbeagle.results",
-    "onView:dbeagle.queryOutline"
+    "onView:dbeagle.queryOutline",
+    "onView:dbeagle.scratches"
   ],
   "main": "./dist/extension.js",
   "contributes": {
@@ -132,6 +138,41 @@
         "category": "DBeagle"
       },
       {
+        "command": "dbeagle.deleteScratch",
+        "title": "Delete Scratch",
+        "shortTitle": "Delete Scratch",
+        "category": "DBeagle",
+        "icon": "$(trash)"
+      },
+      {
+        "command": "dbeagle.renameScratch",
+        "title": "Rename Scratch",
+        "shortTitle": "Rename Scratch",
+        "category": "DBeagle",
+        "icon": "$(edit)"
+      },
+      {
+        "command": "dbeagle.newScratch",
+        "title": "New Scratch",
+        "shortTitle": "New Scratch",
+        "category": "DBeagle",
+        "icon": "$(new-file)"
+      },
+      {
+        "command": "dbeagle.openScratch",
+        "title": "Open Scratch",
+        "shortTitle": "Open Scratch",
+        "category": "DBeagle",
+        "icon": "$(go-to-file)"
+      },
+      {
+        "command": "dbeagle.revealScratchFolder",
+        "title": "Reveal Scratch Folder",
+        "shortTitle": "Reveal Folder",
+        "category": "DBeagle",
+        "icon": "$(folder-opened)"
+      },
+      {
         "command": "dbeagle.revealOutlineItem",
         "title": "Reveal Outline Item",
         "shortTitle": "Reveal",
@@ -166,6 +207,10 @@
         {
           "id": "dbeagle.connections",
           "name": "Connections"
+        },
+        {
+          "id": "dbeagle.scratches",
+          "name": "Scratches"
         },
         {
           "id": "dbeagle.queryOutline",
@@ -328,12 +373,37 @@
           "group": "navigation"
         },
         {
+          "command": "dbeagle.newScratch",
+          "when": "view == dbeagle.scratches",
+          "group": "navigation@1"
+        },
+        {
+          "command": "dbeagle.openScratch",
+          "when": "view == dbeagle.scratches",
+          "group": "navigation@2"
+        },
+        {
+          "command": "dbeagle.revealScratchFolder",
+          "when": "view == dbeagle.scratches",
+          "group": "navigation@3"
+        },
+        {
           "command": "dbeagle.expandAllOutline",
           "when": "view == dbeagle.queryOutline",
           "group": "navigation"
         }
       ],
       "view/item/context": [
+        {
+          "command": "dbeagle.renameScratch",
+          "when": "view == dbeagle.scratches && viewItem == dbeagle.scratch",
+          "group": "inline@1"
+        },
+        {
+          "command": "dbeagle.deleteScratch",
+          "when": "view == dbeagle.scratches && viewItem == dbeagle.scratch",
+          "group": "inline@2"
+        },
         {
           "command": "dbeagle.connect",
           "when": "view == dbeagle.connections && viewItem == dbeagle.connection.saved",

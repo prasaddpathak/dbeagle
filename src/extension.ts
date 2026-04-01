@@ -12,11 +12,13 @@ import { ConnectionTreeProvider } from './providers/connectionTreeProvider';
 import { QueryAnnotationCodeLensProvider } from './providers/queryAnnotationCodeLensProvider';
 import { QueryAnnotationGutterDecorator } from './providers/queryAnnotationGutterDecorator';
 import { QueryOutlineProvider, QueryOutlineItemState, revealOutlineItem } from './providers/queryOutlineProvider';
+import { ScratchTreeProvider } from './providers/scratchTreeProvider';
 import { SqlCompletionProvider } from './providers/sqlCompletionProvider';
 import { SqlDocumentSymbolProvider } from './providers/sqlDocumentSymbolProvider';
 import { initializeNativeBinding } from './native/nativeBinding';
 import { QueryExecutionManager } from './query/executionManager';
 import { ResultViewManager } from './results/resultViewManager';
+import { ScratchService } from './scratches/scratchService';
 import { initializeSqlParser } from './sql/sqlParser';
 import { ConnectionStatusBar } from './status/connectionStatusBar';
 
@@ -44,6 +46,8 @@ export async function activate(context: ExtensionContext): Promise<void> {
   );
   const sqlCompletionProvider = new SqlCompletionProvider(connectionManager, driverManager);
   const queryOutlineProvider = new QueryOutlineProvider();
+  const scratchService = new ScratchService(context);
+  const scratchTreeProvider = new ScratchTreeProvider(scratchService);
   const sqlDocumentSymbolProvider = new SqlDocumentSymbolProvider();
   const queryAnnotationCodeLensProvider = new QueryAnnotationCodeLensProvider(queryExecutionManager);
   const queryAnnotationGutterDecorator = new QueryAnnotationGutterDecorator(context, queryExecutionManager);
@@ -55,6 +59,8 @@ export async function activate(context: ExtensionContext): Promise<void> {
   context.subscriptions.push(queryExecutionManager);
   context.subscriptions.push(sqlCompletionProvider);
   context.subscriptions.push(queryOutlineProvider);
+  context.subscriptions.push(scratchService);
+  context.subscriptions.push(scratchTreeProvider);
   context.subscriptions.push(queryAnnotationCodeLensProvider);
   context.subscriptions.push(queryAnnotationGutterDecorator);
 
@@ -66,6 +72,7 @@ export async function activate(context: ExtensionContext): Promise<void> {
 
   context.subscriptions.push(
     window.registerTreeDataProvider(VIEW_IDS.connections, connectionTreeProvider),
+    window.registerTreeDataProvider(VIEW_IDS.scratches, scratchTreeProvider),
     window.registerWebviewViewProvider(VIEW_IDS.results, resultViewManager, {
       webviewOptions: {
         retainContextWhenHidden: true,
@@ -116,6 +123,7 @@ export async function activate(context: ExtensionContext): Promise<void> {
       nativeBinding,
       queryExecutionManager,
       resultViewManager,
+      scratchService,
     ),
   );
 

@@ -186,16 +186,11 @@ Note: SQL completion context and candidate generation now run in the WASM parser
 - [x] Scope the outline to the currently opened file and refresh it as edits land
 - [x] Surface the outline in the left navigation panel with jump-to-section navigation
 
-### 2.4 SQL Formatting + Scratch Workspace
+### 2.4 SQL Scratch Workspace
 
-- [ ] Add SQL pretty-printing through `format_sql()`
-- [ ] Expose formatting as a command
-- [ ] Support formatting on save
-- [ ] Respect user indentation preferences
-- [ ] Keep formatting dialect-aware
-- [ ] Implement scratch SQL files stored outside the current repo and git diff surface
-- [ ] Make scratches reusable across projects while remaining local-first
-- [ ] Add commands to create, reopen, and organize recent scratches
+- [x] Implement scratch SQL files stored outside the current repo and git diff surface
+- [x] Make scratches reusable across projects while remaining local-first
+- [x] Add commands to create, reopen, and organize recent scratches
 
 ### 2.5 Query History + Reusable Query Assets
 
