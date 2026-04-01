@@ -13,6 +13,7 @@ export function registerCommands(
   connectionFormManager: CommandRegistrationDependencies['connectionFormManager'],
   _nativeBinding: NativeBinding,
   queryExecutionManager: CommandRegistrationDependencies['queryExecutionManager'],
+  queryParametersManager: CommandRegistrationDependencies['queryParametersManager'],
   resultViewManager: CommandRegistrationDependencies['resultViewManager'],
   scratchService: ScratchService,
 ) {
@@ -22,6 +23,7 @@ export function registerCommands(
     connectionTreeProvider,
     connectionFormManager,
     queryExecutionManager,
+    queryParametersManager,
     resultViewManager,
     scratchService,
   };

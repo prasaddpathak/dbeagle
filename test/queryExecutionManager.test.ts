@@ -146,6 +146,7 @@ function createDocument(text: string) {
 
   return {
     languageId: 'sql',
+    version: 1,
     uri: {
       toString: () => 'file:///query.sql',
     },
@@ -176,6 +177,13 @@ function createEditor(
 
 function createManager(overrides: {
   stream?: (sql: string) => AsyncIterable<import('../src/drivers/interfaces').QueryResultPage>;
+  resolveExecutableInput?: (
+    editor: {
+      document: ReturnType<typeof createDocument>;
+      selection: { start: { line: number; character: number }; end: { line: number; character: number } };
+    },
+    configuration: { executeOnSelection: boolean },
+  ) => Promise<import('../src/query/queryParametersManager').QueryParametersResolveResult>;
 } = {}) {
   const streamSqls: string[] = [];
   const cancel = vi.fn();
@@ -233,6 +241,51 @@ function createManager(overrides: {
     createdSessions.push(session);
     return session;
   });
+  const queryParametersManager = {
+    resolveExecutableInput: vi.fn(async (editor, configuration) => {
+      if (overrides.resolveExecutableInput) {
+        return overrides.resolveExecutableInput(
+          editor as never,
+          configuration as never,
+        );
+      }
+
+      const selectedText = editor.document.getText(editor.selection);
+      const input =
+        configuration.executeOnSelection && selectedText.trim().length > 0
+          ? {
+              sql: selectedText,
+              selectionUsed: true,
+              baseOffset: editor.document.offsetAt(editor.selection.start),
+            }
+          : editor.document.getText().trim().length > 0
+            ? {
+                sql: editor.document.getText(),
+                selectionUsed: false,
+                baseOffset: 0,
+              }
+            : undefined;
+
+      if (!input) {
+        return {
+          kind: 'noSql',
+          message: 'There is no SQL to run in the active editor.',
+        } as const;
+      }
+
+      return {
+        kind: 'resolved',
+        fields: [],
+        input: {
+          ...input,
+          templateSql: input.sql,
+          hasParameters: false,
+          parameterNames: [],
+        },
+      } as const;
+    }),
+    focusView: vi.fn().mockResolvedValue(undefined),
+  } as unknown as import('../src/query/queryParametersManager').QueryParametersManager;
 
   return {
     manager: new QueryExecutionManager(
@@ -241,9 +294,11 @@ function createManager(overrides: {
       {
         createSession,
       } as unknown as import('../src/results/resultViewManager').ResultViewManager,
+      queryParametersManager,
     ),
     driverManager,
     historyState,
+    queryParametersManager,
     createStreamQueryRequest,
     streamSqls,
     cancel,
@@ -719,6 +774,144 @@ describe('QueryExecutionManager', () => {
     expect(diagnostic.range.end.character).toBe(6);
   });
 
+  it('evaluates read-only safety against resolved SQL when parameters are present', async () => {
+    const resolvedSql = 'SELECT 1; DELETE FROM users';
+    const templateSql = 'SELECT $raw_sql';
+
+    sqlParserMocks.splitStatements.mockImplementation((sql: string) => {
+      if (sql === templateSql) {
+        return [
+          {
+            index: 0,
+            text: templateSql,
+            startOffset: 0,
+            endOffset: templateSql.length,
+            terminated: false,
+          },
+        ];
+      }
+
+      return [
+        {
+          index: 0,
+          text: 'SELECT 1',
+          startOffset: 0,
+          endOffset: 8,
+          terminated: true,
+        },
+        {
+          index: 1,
+          text: 'DELETE FROM users',
+          startOffset: 10,
+          endOffset: 27,
+          terminated: false,
+        },
+      ];
+    });
+    sqlParserMocks.parseSql.mockReturnValue({
+      statements: [{ statementType: 'query' }, { statementType: 'delete' }],
+    });
+    sqlParserMocks.checkReadOnly.mockReturnValue({
+      readOnly: false,
+      statements: [
+        { index: 0, readOnly: true },
+        { index: 1, readOnly: false, reason: 'Mutating SQL is blocked while DBeagle is read-only.' },
+      ],
+    });
+
+    const { driverManager, manager } = createManager({
+      resolveExecutableInput: async () => ({
+        kind: 'resolved',
+        fields: [],
+        input: {
+          sql: resolvedSql,
+          templateSql,
+          selectionUsed: false,
+          baseOffset: 0,
+          hasParameters: true,
+          parameterNames: ['raw_sql'],
+        },
+      }),
+    });
+    const editor = createEditor(templateSql);
+
+    const result = await manager.executeEditorQuery(editor as never, connection, {
+      executeOnSelection: true,
+      resultGridPageSize: 1000,
+      queryTimeoutSeconds: 300,
+      blockMutations: true,
+      resultGridMaxRows: 100000,
+      resultGridDefaultView: 'grid',
+      resultGridDetachPosition: 'beside',
+      chartDefaultType: 'bar',
+      chartRespectTheme: true,
+      nativeThreads: 0,
+    });
+
+    expect(result.outcome).toBe('failed');
+    expect(sqlParserMocks.checkReadOnly).toHaveBeenCalledWith(resolvedSql, 'trino');
+    expect(driverManager.stream).not.toHaveBeenCalled();
+  });
+
+  it('passes resolved SQL into result sessions while keeping template SQL available', async () => {
+    const resolvedSql = 'SELECT 42';
+    const templateSql = 'SELECT $value';
+
+    sqlParserMocks.splitStatements.mockImplementation((sql: string) => [
+      {
+        index: 0,
+        text: sql,
+        startOffset: 0,
+        endOffset: sql.length,
+        terminated: false,
+      },
+    ]);
+    sqlParserMocks.parseSql.mockReturnValue({
+      statements: [{ statementType: 'query' }],
+    });
+    sqlParserMocks.checkReadOnly.mockReturnValue({
+      readOnly: true,
+      statements: [{ index: 0, readOnly: true }],
+    });
+
+    const { createSession, manager } = createManager({
+      resolveExecutableInput: async () => ({
+        kind: 'resolved',
+        fields: [],
+        input: {
+          sql: resolvedSql,
+          templateSql,
+          selectionUsed: false,
+          baseOffset: 0,
+          hasParameters: true,
+          parameterNames: ['value'],
+        },
+      }),
+    });
+    const editor = createEditor(templateSql);
+
+    const result = await manager.executeEditorQuery(editor as never, connection, {
+      executeOnSelection: true,
+      resultGridPageSize: 1000,
+      queryTimeoutSeconds: 300,
+      blockMutations: true,
+      resultGridMaxRows: 100000,
+      resultGridDefaultView: 'grid',
+      resultGridDetachPosition: 'beside',
+      chartDefaultType: 'bar',
+      chartRespectTheme: true,
+      nativeThreads: 0,
+    });
+
+    expect(result.outcome).toBe('success');
+    expect(createSession).toHaveBeenCalledWith(
+      expect.objectContaining({
+        sql: resolvedSql,
+        templateSql,
+      }),
+    );
+  });
+
   it('emits execution state changes while a query is running', async () => {
     let releaseStream = () => undefined;
     const streamGate = new Promise<void>((resolve) => {
@@ -794,6 +987,7 @@ describe('QueryExecutionManager', () => {
       chartRespectTheme: true,
       nativeThreads: 0,
     });
+    await Promise.resolve();
 
     expect(manager.getExecutionState()).toEqual({
       activeExecutionCount: 1,

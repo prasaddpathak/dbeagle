@@ -36,6 +36,14 @@ const builds = [
     globalName: 'DBeagleConnectionApp',
     outfile: 'dist/webview/connection.js',
   },
+  {
+    ...shared,
+    entryPoints: ['webview/parameters/index.ts'],
+    platform: 'browser',
+    format: 'iife',
+    globalName: 'DBeagleParametersApp',
+    outfile: 'dist/webview/parameters.js',
+  },
 ];
 
 async function run() {

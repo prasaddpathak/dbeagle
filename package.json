@@ -34,13 +34,16 @@
     "onCommand:dbeagle.detachResults",
     "onCommand:dbeagle.focusResults",
     "onCommand:dbeagle.deleteScratch",
+    "onCommand:dbeagle.clearQueryParameters",
     "onCommand:dbeagle.newScratch",
+    "onCommand:dbeagle.focusParameters",
     "onCommand:dbeagle.openScratch",
     "onCommand:dbeagle.renameScratch",
     "onCommand:dbeagle.revealScratchFolder",
     "onCommand:dbeagle.runQuery",
     "onCommand:dbeagle.refreshSchema",
     "onView:dbeagle.connections",
+    "onView:dbeagle.parameters",
     "onView:dbeagle.results",
     "onView:dbeagle.queryOutline",
     "onView:dbeagle.scratches"
@@ -138,6 +141,19 @@
         "category": "DBeagle"
       },
       {
+        "command": "dbeagle.focusParameters",
+        "title": "Focus Parameters",
+        "shortTitle": "Parameters",
+        "category": "DBeagle"
+      },
+      {
+        "command": "dbeagle.clearQueryParameters",
+        "title": "Reset Visible Query Parameters",
+        "shortTitle": "Reset Parameters",
+        "category": "DBeagle",
+        "icon": "$(clear-all)"
+      },
+      {
         "command": "dbeagle.deleteScratch",
         "title": "Delete Scratch",
         "shortTitle": "Delete Scratch",
@@ -211,6 +227,11 @@
         {
           "id": "dbeagle.scratches",
           "name": "Scratches"
+        },
+        {
+          "id": "dbeagle.parameters",
+          "name": "Parameters",
+          "type": "webview"
         },
         {
           "id": "dbeagle.queryOutline",
@@ -391,6 +412,11 @@
           "command": "dbeagle.expandAllOutline",
           "when": "view == dbeagle.queryOutline",
           "group": "navigation"
+        },
+        {
+          "command": "dbeagle.clearQueryParameters",
+          "when": "view == dbeagle.parameters",
+          "group": "navigation@1"
         }
       ],
       "view/item/context": [

@@ -92,6 +92,12 @@ export function resolveButtonMessage(
     return { type: 'copyError' };
   }
 
+  if (button.id === 'copy-sql') {
+    return session.sql
+      ? { type: 'copyText', text: session.sql, label: 'Copied the rendered SQL.' }
+      : undefined;
+  }
+
   if (button.id === 'rerun-query') {
     return { type: 'rerunQuery' };
   }

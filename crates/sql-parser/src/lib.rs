@@ -4,6 +4,7 @@ mod error;
 mod format;
 mod metadata;
 mod outline;
+mod parameters;
 mod parse;
 mod split;
 mod validate;
@@ -22,6 +23,7 @@ pub use metadata::{
     CompletionColumn, CompletionMetadataSnapshot, CompletionSchema, CompletionTable, RelationType,
 };
 pub use outline::{build_query_outline, OutlineNode, OutlineRange, OutlineStatement, QueryOutline};
+pub use parameters::{extract_named_parameters, NamedParameter, NamedParameterOccurrence};
 pub use parse::{parse_sql, ParseSqlResult};
 pub use split::{split_sql_statements, SplitStatement};
 pub use validate::{check_read_only, is_statement_read_only, ReadOnlyCheckResult};
@@ -106,6 +108,11 @@ pub fn build_query_outline_wasm(sql: String, dialect: Option<String>) -> Result<
         let dialect = SqlDialectName::from_option(dialect.as_deref())?;
         Ok(build_query_outline(&sql, dialect))
     })
+}
+
+#[wasm_bindgen(js_name = extract_named_parameters)]
+pub fn extract_named_parameters_wasm(sql: String) -> Result<String, JsValue> {
+    execute_to_json(|| Ok(extract_named_parameters(&sql)))
 }
 
 fn execute_to_json<T: serde::Serialize>(

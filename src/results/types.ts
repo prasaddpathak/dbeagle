@@ -8,6 +8,7 @@ export interface ResultSessionDescriptor {
   readonly editor: TextEditor;
   readonly connectionName: string;
   readonly sql: string;
+  readonly templateSql?: string;
   readonly pageSize: number;
   readonly statementIndex: number;
   readonly totalStatements: number;
@@ -67,6 +68,7 @@ export interface ResultSessionViewModel {
   readonly id: string;
   readonly documentLabel: string;
   readonly connectionName: string;
+  readonly sql: string;
   readonly sqlPreview: string;
   readonly statementType: string;
   readonly statementIndex: number;

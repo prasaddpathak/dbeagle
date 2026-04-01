@@ -5,6 +5,7 @@ import type { ConnectionManager } from '../managers/connectionManager';
 import type { DriverManager } from '../managers/driverManager';
 import type { ConnectionTreeProvider } from '../providers/connectionTreeProvider';
 import type { QueryExecutionManager } from '../query/executionManager';
+import type { QueryParametersManager } from '../query/queryParametersManager';
 import type { ResultViewManager } from '../results/resultViewManager';
 import type { ScratchService } from '../scratches/scratchService';
 
@@ -32,6 +33,7 @@ export interface CommandRegistrationDependencies {
   readonly connectionTreeProvider: ConnectionTreeProvider;
   readonly connectionFormManager: ConnectionFormManager;
   readonly queryExecutionManager: QueryExecutionManager;
+  readonly queryParametersManager: QueryParametersManager;
   readonly resultViewManager: ResultViewManager;
   readonly scratchService: ScratchService;
 }

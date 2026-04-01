@@ -104,6 +104,16 @@ function createResultViewManager() {
   } as unknown as import('../src/results/resultViewManager').ResultViewManager;
 }
 
+function createQueryParametersManager(
+  overrides: Partial<import('../src/query/queryParametersManager').QueryParametersManager> = {},
+) {
+  return {
+    clearVisibleParameters: vi.fn().mockResolvedValue(undefined),
+    focusView: vi.fn().mockResolvedValue(undefined),
+    ...overrides,
+  } as unknown as import('../src/query/queryParametersManager').QueryParametersManager;
+}
+
 function createConnectionFormManager(
   overrides: Partial<import('../src/connectionForm/connectionFormManager').ConnectionFormManager> = {},
 ) {
@@ -156,6 +166,7 @@ describe('registerCommands', () => {
       connectionFormManager,
       {} as import('../src/native/nativeBinding').NativeBinding,
       { executeEditorQuery: vi.fn() } as unknown as import('../src/query/executionManager').QueryExecutionManager,
+      createQueryParametersManager(),
       createResultViewManager(),
       createScratchService(),
     );
@@ -187,6 +198,7 @@ describe('registerCommands', () => {
       connectionFormManager,
       {} as import('../src/native/nativeBinding').NativeBinding,
       { executeEditorQuery: vi.fn() } as unknown as import('../src/query/executionManager').QueryExecutionManager,
+      createQueryParametersManager(),
       createResultViewManager(),
       createScratchService(),
     );
@@ -220,6 +232,7 @@ describe('registerCommands', () => {
       connectionFormManager,
       {} as import('../src/native/nativeBinding').NativeBinding,
       { executeEditorQuery: vi.fn() } as unknown as import('../src/query/executionManager').QueryExecutionManager,
+      createQueryParametersManager(),
       createResultViewManager(),
       createScratchService(),
     );
@@ -263,6 +276,7 @@ describe('registerCommands', () => {
       createConnectionFormManager(),
       {} as import('../src/native/nativeBinding').NativeBinding,
       { executeEditorQuery: vi.fn() } as unknown as import('../src/query/executionManager').QueryExecutionManager,
+      createQueryParametersManager(),
       createResultViewManager(),
       createScratchService(),
     );
@@ -324,6 +338,7 @@ describe('registerCommands', () => {
       connectionFormManager,
       {} as import('../src/native/nativeBinding').NativeBinding,
       { executeEditorQuery: vi.fn() } as unknown as import('../src/query/executionManager').QueryExecutionManager,
+      createQueryParametersManager(),
       createResultViewManager(),
       createScratchService(),
     );
@@ -381,6 +396,7 @@ describe('registerCommands', () => {
       connectionFormManager,
       {} as import('../src/native/nativeBinding').NativeBinding,
       { executeEditorQuery: vi.fn() } as unknown as import('../src/query/executionManager').QueryExecutionManager,
+      createQueryParametersManager(),
       createResultViewManager(),
       createScratchService(),
     );
@@ -422,6 +438,7 @@ describe('registerCommands', () => {
       connectionFormManager,
       {} as import('../src/native/nativeBinding').NativeBinding,
       { executeEditorQuery: vi.fn() } as unknown as import('../src/query/executionManager').QueryExecutionManager,
+      createQueryParametersManager(),
       createResultViewManager(),
       createScratchService(),
     );
@@ -480,6 +497,7 @@ describe('registerCommands', () => {
       connectionFormManager,
       {} as import('../src/native/nativeBinding').NativeBinding,
       { executeEditorQuery: vi.fn() } as unknown as import('../src/query/executionManager').QueryExecutionManager,
+      createQueryParametersManager(),
       createResultViewManager(),
       createScratchService(),
     );
@@ -534,6 +552,7 @@ describe('registerCommands', () => {
       connectionFormManager,
       {} as import('../src/native/nativeBinding').NativeBinding,
       { executeEditorQuery: vi.fn() } as unknown as import('../src/query/executionManager').QueryExecutionManager,
+      createQueryParametersManager(),
       createResultViewManager(),
       createScratchService(),
     );
@@ -579,6 +598,7 @@ describe('registerCommands', () => {
       connectionFormManager,
       {} as import('../src/native/nativeBinding').NativeBinding,
       { executeEditorQuery: vi.fn() } as unknown as import('../src/query/executionManager').QueryExecutionManager,
+      createQueryParametersManager(),
       createResultViewManager(),
       createScratchService(),
     );
@@ -603,6 +623,7 @@ describe('registerCommands', () => {
       createConnectionFormManager(),
       {} as import('../src/native/nativeBinding').NativeBinding,
       { executeEditorQuery: vi.fn() } as unknown as import('../src/query/executionManager').QueryExecutionManager,
+      createQueryParametersManager(),
       createResultViewManager(),
       scratchService,
     );
@@ -636,6 +657,7 @@ describe('registerCommands', () => {
       createConnectionFormManager(),
       {} as import('../src/native/nativeBinding').NativeBinding,
       { executeEditorQuery: vi.fn() } as unknown as import('../src/query/executionManager').QueryExecutionManager,
+      createQueryParametersManager(),
       createResultViewManager(),
       scratchService,
     );
@@ -673,6 +695,7 @@ describe('registerCommands', () => {
       createConnectionFormManager(),
       {} as import('../src/native/nativeBinding').NativeBinding,
       { executeEditorQuery: vi.fn() } as unknown as import('../src/query/executionManager').QueryExecutionManager,
+      createQueryParametersManager(),
       createResultViewManager(),
       scratchService,
     );
@@ -699,6 +722,7 @@ describe('registerCommands', () => {
       createConnectionFormManager(),
       {} as import('../src/native/nativeBinding').NativeBinding,
       { executeEditorQuery: vi.fn() } as unknown as import('../src/query/executionManager').QueryExecutionManager,
+      createQueryParametersManager(),
       createResultViewManager(),
       scratchService,
     );
@@ -752,6 +776,7 @@ describe('registerCommands', () => {
       createConnectionFormManager(),
       {} as import('../src/native/nativeBinding').NativeBinding,
       { executeEditorQuery: vi.fn() } as unknown as import('../src/query/executionManager').QueryExecutionManager,
+      createQueryParametersManager(),
       createResultViewManager(),
       scratchService,
     );

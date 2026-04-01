@@ -14,6 +14,7 @@ function createSession(): ResultSessionViewModel {
     id: 'session-events',
     documentLabel: 'query.sql',
     connectionName: 'Warehouse',
+    sql: 'SELECT id, total FROM orders WHERE total > 10',
     sqlPreview: 'SELECT id, total FROM orders',
     statementType: 'query',
     statementIndex: 0,
@@ -104,6 +105,11 @@ describe('results webview events', () => {
       type: 'copyText',
       text: '1\t9.5\n2\t10.25',
       label: 'Copied the selected grid values.',
+    });
+    expect(resolveButtonMessage(session, { id: 'copy-sql' }, undefined)).toEqual({
+      type: 'copyText',
+      text: 'SELECT id, total FROM orders WHERE total > 10',
+      label: 'Copied the rendered SQL.',
     });
     expect(resolveButtonMessage(session, { id: 'export-json', exportFormat: 'json' }, undefined)).toEqual({
       type: 'export',

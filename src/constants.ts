@@ -14,7 +14,9 @@ export const COMMANDS = {
   refreshSchema: 'dbeagle.refreshSchema',
   focusConnections: 'dbeagle.focusConnections',
   focusResults: 'dbeagle.focusResults',
+  focusParameters: 'dbeagle.focusParameters',
   deleteScratch: 'dbeagle.deleteScratch',
+  clearQueryParameters: 'dbeagle.clearQueryParameters',
   newScratch: 'dbeagle.newScratch',
   openScratch: 'dbeagle.openScratch',
   renameScratch: 'dbeagle.renameScratch',
@@ -26,6 +28,7 @@ export const COMMANDS = {
 export const VIEW_IDS = {
   connections: 'dbeagle.connections',
   results: 'dbeagle.results',
+  parameters: 'dbeagle.parameters',
   queryOutline: 'dbeagle.queryOutline',
   scratches: 'dbeagle.scratches',
 } as const;

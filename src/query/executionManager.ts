@@ -23,6 +23,7 @@ import type { DriverManager } from '../managers/driverManager';
 import type { ResultViewManager } from '../results/resultViewManager';
 import { getSqlParserBinding } from '../sql/sqlParser';
 import { QueryHistoryStore } from './historyStore';
+import type { QueryParametersManager } from './queryParametersManager';
 import {
   extractLocation,
   toDiagnosticRange,
@@ -31,10 +32,7 @@ import {
   toStatementStartRange,
 } from './diagnostics';
 import { isCancelledExecution, runStatementExecution } from './executionRunner';
-import {
-  getActiveSqlInput,
-  formatDuration,
-} from './text';
+import { formatDuration } from './text';
 import type {
   ActiveExecutionDescriptor,
   QueryExecutionAnnotation,
@@ -64,6 +62,7 @@ export class QueryExecutionManager extends Disposable {
     private readonly driverManager: DriverManager,
     historyState: Memento,
     private readonly resultViewManager: ResultViewManager,
+    private readonly queryParametersManager: QueryParametersManager,
   ) {
     const diagnostics = languages.createDiagnosticCollection('dbeagle.query');
     super(() => {
@@ -103,39 +102,59 @@ export class QueryExecutionManager extends Disposable {
     connection: StoredConnectionConfig,
     configuration: DBeagleConfiguration,
   ): Promise<QueryExecutionResult> {
-    const input = getActiveSqlInput(editor, configuration.executeOnSelection);
-    if (!input) {
+    const parameterResolution = await this.queryParametersManager.resolveExecutableInput(editor, configuration);
+    if (parameterResolution.kind === 'noSql') {
       return {
         outcome: 'failed',
-        message: 'There is no SQL to run in the active editor.',
+        message: parameterResolution.message,
       };
     }
+
+    if (parameterResolution.kind === 'blocked') {
+      return {
+        outcome: 'failed',
+        message: parameterResolution.message,
+      };
+    }
+
+    const input = parameterResolution.input;
 
     this.clearDiagnostics(editor.document.uri);
     this.clearExecutionAnnotations(editor.document.uri);
 
     const startedAt = new Date().toISOString();
     const parser = getSqlParserBinding();
+    const inputRange = this.toInputRange(editor.document, input);
     let statements: QueryExecutionStatementPlan[];
 
     try {
       const splitStatements = parser.splitStatements(input.sql);
       const parsedSql = parser.parseSql(input.sql, 'trino');
+      const templateStatements = input.hasParameters ? parser.splitStatements(input.templateSql) : splitStatements;
+      const canUseStatementRanges = templateStatements.length === splitStatements.length;
+
       statements = splitStatements.map((statement) => ({
         fragment: statement,
+        templateFragment: canUseStatementRanges ? templateStatements[statement.index] : undefined,
         statementType: parsedSql.statements[statement.index]?.statementType ?? 'query',
+        range:
+          canUseStatementRanges && templateStatements[statement.index]
+            ? toStatementRange(editor.document, input.baseOffset, templateStatements[statement.index])
+            : inputRange,
       }));
     } catch (error) {
       const message = error instanceof Error ? error.message : 'The SQL could not be parsed.';
       this.setDiagnostic(
         editor.document,
-        toDiagnosticRange(
-          editor.document,
-          input.baseOffset,
-          input.sql,
-          extractLocation(error),
-          new Range(editor.document.positionAt(input.baseOffset), editor.document.positionAt(input.baseOffset + input.sql.length)),
-        ),
+        input.hasParameters
+          ? inputRange
+          : toDiagnosticRange(
+              editor.document,
+              input.baseOffset,
+              input.sql,
+              extractLocation(error),
+              inputRange,
+            ),
         message,
       );
       await this.history.record({
@@ -146,7 +165,7 @@ export class QueryExecutionManager extends Disposable {
         selectionUsed: input.selectionUsed,
         statementCount: 0,
         statementTypes: [],
-        sourceLength: input.sql.length,
+        sourceLength: input.templateSql.length,
         outcome: 'failed',
         startedAt,
         completedAt: new Date().toISOString(),
@@ -171,18 +190,13 @@ export class QueryExecutionManager extends Disposable {
       const readOnlyCheck = parser.checkReadOnly(input.sql, 'trino');
       const blockedStatement = readOnlyCheck.statements.find((statement) => !statement.readOnly);
       if (blockedStatement) {
-        const blockedFragment = statements[blockedStatement.index]?.fragment;
+        const blockedPlan = statements[blockedStatement.index];
         const message =
           blockedStatement.reason ?? 'Mutating SQL is blocked while DBeagle is read-only.';
 
         this.setDiagnostic(
           editor.document,
-          blockedFragment
-            ? toStatementRange(editor.document, input.baseOffset, blockedFragment)
-            : new Range(
-                editor.document.positionAt(input.baseOffset),
-                editor.document.positionAt(input.baseOffset + input.sql.length),
-              ),
+          blockedPlan?.range ?? inputRange,
           message,
         );
 
@@ -194,7 +208,7 @@ export class QueryExecutionManager extends Disposable {
           selectionUsed: input.selectionUsed,
           statementCount: statements.length,
           statementTypes: statements.map((statement) => statement.statementType),
-          sourceLength: input.sql.length,
+          sourceLength: input.templateSql.length,
           outcome: 'failed',
           startedAt,
           completedAt: new Date().toISOString(),
@@ -255,33 +269,30 @@ export class QueryExecutionManager extends Disposable {
       } catch (error) {
         const message = error instanceof Error ? error.message : 'The query execution failed.';
         const lastStatement = statements[statementResults.length] ?? statements[statements.length - 1];
-        const fallbackRange = lastStatement
-          ? toStatementRange(editor.document, input.baseOffset, lastStatement.fragment)
-          : new Range(
-              editor.document.positionAt(input.baseOffset),
-              editor.document.positionAt(input.baseOffset + input.sql.length),
-            );
+        const fallbackRange = lastStatement?.range ?? inputRange;
 
         if (!(abortController.signal.aborted || message.toLowerCase().includes('cancelled'))) {
           this.setDiagnostic(
             editor.document,
-            toDiagnosticRange(
-              editor.document,
-              input.baseOffset + (lastStatement?.fragment.startOffset ?? 0),
-              lastStatement?.fragment.text ?? input.sql,
-              extractLocation(error),
-              fallbackRange,
-            ),
+            input.hasParameters
+              ? fallbackRange
+              : toDiagnosticRange(
+                  editor.document,
+                  input.baseOffset + (lastStatement?.fragment.startOffset ?? 0),
+                  lastStatement?.fragment.text ?? input.sql,
+                  extractLocation(error),
+                  fallbackRange,
+                ),
             message,
           );
         }
         this.setExecutionAnnotations(
           editor.document.uri,
           lastStatement
-            ? [
+              ? [
                 this.createAnnotation(
                   isCancelledExecution(abortController.signal.aborted, message) ? 'cancelled' : 'failed',
-                  toStatementStartRange(toStatementRange(editor.document, input.baseOffset, lastStatement.fragment)),
+                  toStatementStartRange(lastStatement.range),
                   isCancelledExecution(abortController.signal.aborted, message) ? 'Cancelled' : '✕ Failed',
                   isCancelledExecution(abortController.signal.aborted, message)
                     ? `Cancelled on ${connection.name}.`
@@ -298,7 +309,7 @@ export class QueryExecutionManager extends Disposable {
           selectionUsed: input.selectionUsed,
           statementCount: statements.length,
           statementTypes: statements.map((statement) => statement.statementType),
-          sourceLength: input.sql.length,
+          sourceLength: input.templateSql.length,
           outcome: isCancelledExecution(abortController.signal.aborted, message) ? 'cancelled' : 'failed',
           startedAt,
           completedAt: new Date().toISOString(),
@@ -355,7 +366,7 @@ export class QueryExecutionManager extends Disposable {
         selectionUsed: input.selectionUsed,
         statementCount: statements.length,
         statementTypes: statements.map((statement) => statement.statementType),
-        sourceLength: input.sql.length,
+        sourceLength: input.templateSql.length,
         outcome: 'success',
         startedAt,
         completedAt: new Date().toISOString(),
@@ -414,6 +425,13 @@ export class QueryExecutionManager extends Disposable {
     this.diagnostics.set(document.uri, [
       new Diagnostic(range, message, DiagnosticSeverity.Error),
     ]);
+  }
+
+  private toInputRange(document: TextDocument, input: { readonly baseOffset: number; readonly templateSql: string }): Range {
+    return new Range(
+      document.positionAt(input.baseOffset),
+      document.positionAt(input.baseOffset + input.templateSql.length),
+    );
   }
 
   private startExecution(connectionName: string, statementCount: number): string {

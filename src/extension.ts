@@ -1,4 +1,4 @@
-import { commands, ExtensionContext, languages, TreeView, window } from 'vscode';
+import { commands, ExtensionContext, TreeView, languages, window } from 'vscode';
 
 import { ConnectionFormManager } from './connectionForm/connectionFormManager';
 import { getConfiguration } from './config';
@@ -17,6 +17,7 @@ import { SqlCompletionProvider } from './providers/sqlCompletionProvider';
 import { SqlDocumentSymbolProvider } from './providers/sqlDocumentSymbolProvider';
 import { initializeNativeBinding } from './native/nativeBinding';
 import { QueryExecutionManager } from './query/executionManager';
+import { QueryParametersManager } from './query/queryParametersManager';
 import { ResultViewManager } from './results/resultViewManager';
 import { ScratchService } from './scratches/scratchService';
 import { initializeSqlParser } from './sql/sqlParser';
@@ -39,10 +40,12 @@ export async function activate(context: ExtensionContext): Promise<void> {
     connectionTreeProvider,
   );
   const resultViewManager = new ResultViewManager(context, nativeBinding, getConfiguration);
+  const queryParametersManager = new QueryParametersManager(context, getConfiguration);
   const queryExecutionManager = new QueryExecutionManager(
     driverManager,
     context.workspaceState,
     resultViewManager,
+    queryParametersManager,
   );
   const sqlCompletionProvider = new SqlCompletionProvider(connectionManager, driverManager);
   const queryOutlineProvider = new QueryOutlineProvider();
@@ -56,6 +59,7 @@ export async function activate(context: ExtensionContext): Promise<void> {
   context.subscriptions.push(connectionStatusBar);
   context.subscriptions.push(connectionFormManager);
   context.subscriptions.push(resultViewManager);
+  context.subscriptions.push(queryParametersManager);
   context.subscriptions.push(queryExecutionManager);
   context.subscriptions.push(sqlCompletionProvider);
   context.subscriptions.push(queryOutlineProvider);
@@ -73,6 +77,11 @@ export async function activate(context: ExtensionContext): Promise<void> {
   context.subscriptions.push(
     window.registerTreeDataProvider(VIEW_IDS.connections, connectionTreeProvider),
     window.registerTreeDataProvider(VIEW_IDS.scratches, scratchTreeProvider),
+    window.registerWebviewViewProvider(VIEW_IDS.parameters, queryParametersManager, {
+      webviewOptions: {
+        retainContextWhenHidden: true,
+      },
+    }),
     window.registerWebviewViewProvider(VIEW_IDS.results, resultViewManager, {
       webviewOptions: {
         retainContextWhenHidden: true,
@@ -122,6 +131,7 @@ export async function activate(context: ExtensionContext): Promise<void> {
       connectionFormManager,
       nativeBinding,
       queryExecutionManager,
+      queryParametersManager,
       resultViewManager,
       scratchService,
     ),
