@@ -22,6 +22,7 @@ interface SqlParserModule {
   check_read_only(sql: string, dialect?: SqlDialect): string;
   format_sql(sql: string, dialect?: SqlDialect): string;
   split_statements(sql: string): string;
+  build_query_outline(sql: string, dialect?: SqlDialect): string;
 }
 
 const parserRequire = createRequire(__filename);

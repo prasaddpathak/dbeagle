@@ -14,9 +14,12 @@ export const COMMANDS = {
   refreshSchema: 'dbeagle.refreshSchema',
   focusConnections: 'dbeagle.focusConnections',
   focusResults: 'dbeagle.focusResults',
+  revealOutlineItem: 'dbeagle.revealOutlineItem',
+  expandAllOutline: 'dbeagle.expandAllOutline',
 } as const;
 
 export const VIEW_IDS = {
   connections: 'dbeagle.connections',
   results: 'dbeagle.results',
+  queryOutline: 'dbeagle.queryOutline',
 } as const;

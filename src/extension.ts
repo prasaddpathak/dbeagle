@@ -1,9 +1,9 @@
-import { ExtensionContext, languages, window } from 'vscode';
+import { commands, ExtensionContext, languages, TreeView, window } from 'vscode';
 
 import { ConnectionFormManager } from './connectionForm/connectionFormManager';
 import { getConfiguration } from './config';
 import { registerCommands } from './commands';
-import { VIEW_IDS } from './constants';
+import { COMMANDS, VIEW_IDS } from './constants';
 import { DriverRegistry } from './drivers/registry';
 import { TrinoDriver } from './drivers/trinoDriver';
 import { ConnectionManager } from './managers/connectionManager';
@@ -11,16 +11,19 @@ import { DriverManager } from './managers/driverManager';
 import { ConnectionTreeProvider } from './providers/connectionTreeProvider';
 import { QueryAnnotationCodeLensProvider } from './providers/queryAnnotationCodeLensProvider';
 import { QueryAnnotationGutterDecorator } from './providers/queryAnnotationGutterDecorator';
+import { QueryOutlineProvider, QueryOutlineItemState, revealOutlineItem } from './providers/queryOutlineProvider';
 import { SqlCompletionProvider } from './providers/sqlCompletionProvider';
+import { SqlDocumentSymbolProvider } from './providers/sqlDocumentSymbolProvider';
 import { initializeNativeBinding } from './native/nativeBinding';
 import { QueryExecutionManager } from './query/executionManager';
 import { ResultViewManager } from './results/resultViewManager';
 import { initializeSqlParser } from './sql/sqlParser';
 import { ConnectionStatusBar } from './status/connectionStatusBar';
 
+let queryOutlineTreeView: TreeView<QueryOutlineItemState> | undefined;
+
 export async function activate(context: ExtensionContext): Promise<void> {
   const configuration = getConfiguration();
-  // Load and cache the shared native binding up front so later phases can reuse it.
   const nativeBinding = initializeNativeBinding(configuration.nativeThreads);
   initializeSqlParser();
   const connectionManager = new ConnectionManager(context);
@@ -40,6 +43,8 @@ export async function activate(context: ExtensionContext): Promise<void> {
     resultViewManager,
   );
   const sqlCompletionProvider = new SqlCompletionProvider(connectionManager, driverManager);
+  const queryOutlineProvider = new QueryOutlineProvider();
+  const sqlDocumentSymbolProvider = new SqlDocumentSymbolProvider();
   const queryAnnotationCodeLensProvider = new QueryAnnotationCodeLensProvider(queryExecutionManager);
   const queryAnnotationGutterDecorator = new QueryAnnotationGutterDecorator(context, queryExecutionManager);
   const connectionStatusBar = new ConnectionStatusBar(connectionManager, queryExecutionManager);
@@ -49,8 +54,15 @@ export async function activate(context: ExtensionContext): Promise<void> {
   context.subscriptions.push(resultViewManager);
   context.subscriptions.push(queryExecutionManager);
   context.subscriptions.push(sqlCompletionProvider);
+  context.subscriptions.push(queryOutlineProvider);
   context.subscriptions.push(queryAnnotationCodeLensProvider);
   context.subscriptions.push(queryAnnotationGutterDecorator);
+
+  queryOutlineTreeView = window.createTreeView(VIEW_IDS.queryOutline, {
+    treeDataProvider: queryOutlineProvider,
+    showCollapseAll: true,
+  });
+  context.subscriptions.push(queryOutlineTreeView);
 
   context.subscriptions.push(
     window.registerTreeDataProvider(VIEW_IDS.connections, connectionTreeProvider),
@@ -76,6 +88,26 @@ export async function activate(context: ExtensionContext): Promise<void> {
       sqlCompletionProvider,
       '.',
     ),
+    languages.registerDocumentSymbolProvider(
+      [
+        { language: 'sql' },
+        { language: 'trino' },
+        { language: 'postgres' },
+      ],
+      sqlDocumentSymbolProvider,
+    ),
+    commands.registerCommand(COMMANDS.revealOutlineItem, (args: { range: { start: number; end: number } }) => {
+      revealOutlineItem(args.range);
+    }),
+    commands.registerCommand(COMMANDS.expandAllOutline, async () => {
+      if (!queryOutlineTreeView) {
+        return;
+      }
+      const rootItems = await queryOutlineProvider.getChildren();
+      for (const item of rootItems) {
+        await queryOutlineTreeView.reveal(item, { expand: 99, focus: false, select: false });
+      }
+    }),
     ...registerCommands(
       connectionManager,
       driverManager,
@@ -93,5 +125,4 @@ export async function activate(context: ExtensionContext): Promise<void> {
 }
 
 export function deactivate(): void {
-  // No resources to release yet. This stays explicit so the shutdown path is easy to extend.
 }
