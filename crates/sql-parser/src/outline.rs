@@ -1,4 +1,4 @@
-use std::ops::ControlFlow;
+use std::{collections::HashSet, ops::ControlFlow};
 
 use serde::Serialize;
 use sqlparser::{
@@ -48,36 +48,62 @@ pub struct OutlineRange {
 
 struct RangeFinder<'a> {
     sql: &'a str,
+    start_offset: usize,
     scan_offset: usize,
     end_offset: usize,
+    used_starts: HashSet<usize>,
 }
 
 impl<'a> RangeFinder<'a> {
     fn new(sql: &'a str, start_offset: usize, end_offset: usize) -> Self {
         Self {
             sql,
+            start_offset,
             scan_offset: start_offset,
             end_offset,
+            used_starts: HashSet::new(),
         }
     }
 
     fn next_range_for(&mut self, identifier: &str) -> OutlineRange {
-        if let Some(range) =
-            find_identifier_range(self.sql, self.scan_offset, self.end_offset, identifier)
+        if let Some(range) = self.find_unused_range(identifier, self.scan_offset, self.end_offset)
         {
-            self.scan_offset = range.end;
-            return range;
+            return self.record_range(range);
         }
 
-        if let Some(range) = find_identifier_range(self.sql, 0, self.end_offset, identifier) {
-            self.scan_offset = range.end;
-            return range;
+        if let Some(range) = self.find_unused_range(identifier, self.start_offset, self.scan_offset)
+        {
+            return self.record_range(range);
         }
 
         OutlineRange {
             start: self.scan_offset.min(self.end_offset),
             end: (self.scan_offset + identifier.len()).min(self.end_offset),
         }
+    }
+
+    fn find_unused_range(
+        &self,
+        identifier: &str,
+        start_offset: usize,
+        end_offset: usize,
+    ) -> Option<OutlineRange> {
+        let mut scan_offset = start_offset;
+        while let Some(range) = find_identifier_range(self.sql, scan_offset, end_offset, identifier)
+        {
+            if !self.used_starts.contains(&range.start) {
+                return Some(range);
+            }
+            scan_offset = range.end;
+        }
+
+        None
+    }
+
+    fn record_range(&mut self, range: OutlineRange) -> OutlineRange {
+        self.used_starts.insert(range.start);
+        self.scan_offset = self.scan_offset.max(range.end);
+        range
     }
 }
 
@@ -244,7 +270,7 @@ fn get_statement_type(statement: &Statement) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{build_query_outline, OutlineNode};
+    use super::{build_query_outline, OutlineNode, RangeFinder};
 
     #[test]
     fn builds_outline_for_single_select() {
@@ -330,5 +356,21 @@ mod tests {
             }
             _ => panic!("Expected customer_stats CTE"),
         }
+    }
+
+    #[test]
+    fn range_finder_uses_next_duplicate_match_when_falling_back() {
+        let sql = "orders JOIN orders";
+        let mut range_finder = RangeFinder::new(sql, 0, sql.len());
+
+        let first = range_finder.next_range_for("orders");
+        assert_eq!(first.start, 0);
+        assert_eq!(first.end, 6);
+
+        range_finder.scan_offset = sql.len();
+
+        let second = range_finder.next_range_for("orders");
+        assert_eq!(second.start, 12);
+        assert_eq!(second.end, 18);
     }
 }

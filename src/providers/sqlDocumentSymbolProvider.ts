@@ -29,6 +29,10 @@ export class SqlDocumentSymbolProvider implements DocumentSymbolProvider {
       const symbols: DocumentSymbol[] = [];
 
       for (const statement of outline.statements) {
+        if (token.isCancellationRequested) {
+          return null;
+        }
+
         const stmtRange = new Range(
           document.positionAt(statement.range.start),
           document.positionAt(statement.range.end),
@@ -37,7 +41,11 @@ export class SqlDocumentSymbolProvider implements DocumentSymbolProvider {
         const stmtSymbol = new DocumentSymbol(statement.statementType, '', SymbolKind.Namespace, stmtRange, stmtRange);
 
         for (const child of statement.children) {
-          const childSymbol = this.createSymbol(document, child, stmtRange);
+          if (token.isCancellationRequested) {
+            return null;
+          }
+
+          const childSymbol = this.createSymbol(document, child, token);
           if (childSymbol) {
             stmtSymbol.children.push(childSymbol);
           }
@@ -55,21 +63,27 @@ export class SqlDocumentSymbolProvider implements DocumentSymbolProvider {
   private createSymbol(
     document: TextDocument,
     node: SqlOutlineNode,
-    _parentRange: Range,
+    token: CancellationToken,
   ): DocumentSymbol | null {
+    if (token.isCancellationRequested) {
+      return null;
+    }
+
     if (node.kind === 'cte') {
       const range = new Range(
         document.positionAt(node.range.start),
         document.positionAt(node.range.end),
       );
-      const symbol = new DocumentSymbol(node.name || 'CTE', '', SymbolKind.Module, range, range);
+      const symbol = new DocumentSymbol(node.name, '', SymbolKind.Module, range, range);
 
-      if (node.children) {
-        for (const child of node.children) {
-          const childSymbol = this.createSymbol(document, child, range);
-          if (childSymbol) {
-            symbol.children.push(childSymbol);
-          }
+      for (const child of node.children) {
+        if (token.isCancellationRequested) {
+          return null;
+        }
+
+        const childSymbol = this.createSymbol(document, child, token);
+        if (childSymbol) {
+          symbol.children.push(childSymbol);
         }
       }
 
