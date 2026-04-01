@@ -1,8 +1,10 @@
 import { registerConnectionCommands } from './commandHandlers/connection';
 import { registerQueryCommands } from './commandHandlers/query';
+import { registerScratchCommands } from './commandHandlers/scratch';
 import { registerSchemaCommands } from './commandHandlers/schema';
 import type { CommandRegistrationDependencies } from './commandHandlers/types';
 import type { NativeBinding } from './native/nativeBinding';
+import type { ScratchService } from './scratches/scratchService';
 
 export function registerCommands(
   connectionManager: CommandRegistrationDependencies['connectionManager'],
@@ -12,6 +14,7 @@ export function registerCommands(
   _nativeBinding: NativeBinding,
   queryExecutionManager: CommandRegistrationDependencies['queryExecutionManager'],
   resultViewManager: CommandRegistrationDependencies['resultViewManager'],
+  scratchService: ScratchService,
 ) {
   const dependencies: CommandRegistrationDependencies = {
     connectionManager,
@@ -20,11 +23,13 @@ export function registerCommands(
     connectionFormManager,
     queryExecutionManager,
     resultViewManager,
+    scratchService,
   };
 
   return [
     ...registerConnectionCommands(dependencies),
     ...registerQueryCommands(dependencies),
+    ...registerScratchCommands(dependencies),
     ...registerSchemaCommands(dependencies),
   ];
 }

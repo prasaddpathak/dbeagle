@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const vscodeMocks = vi.hoisted(() => ({
   registeredCommands: new Map<string, (...args: unknown[]) => Promise<unknown>>(),
+  showInputBox: vi.fn(),
   showQuickPick: vi.fn(),
   showInformationMessage: vi.fn(),
   showErrorMessage: vi.fn(),
@@ -19,6 +20,7 @@ const vscodeMocks = vi.hoisted(() => ({
 
 const {
   registeredCommands,
+  showInputBox,
   showQuickPick,
   showInformationMessage,
   showErrorMessage,
@@ -28,6 +30,35 @@ const {
 } = vscodeMocks;
 
 vi.mock('vscode', () => ({
+  Disposable: class Disposable {
+    constructor(private readonly disposeCallback: () => void) {}
+
+    dispose(): void {
+      this.disposeCallback();
+    }
+  },
+  EventEmitter: class EventEmitter<T> {
+    private readonly listeners = new Set<(event: T) => void>();
+
+    readonly event = (listener: (event: T) => void) => {
+      this.listeners.add(listener);
+      return {
+        dispose: () => {
+          this.listeners.delete(listener);
+        },
+      };
+    };
+
+    fire(event: T): void {
+      for (const listener of this.listeners) {
+        listener(event);
+      }
+    }
+
+    dispose(): void {
+      this.listeners.clear();
+    }
+  },
   commands: {
     registerCommand: vi.fn((command: string, handler: (...args: unknown[]) => Promise<unknown>) => {
       vscodeMocks.registeredCommands.set(command, handler);
@@ -37,11 +68,20 @@ vi.mock('vscode', () => ({
     }),
     executeCommand: vscodeMocks.executeCommand,
   },
+  Uri: {
+    file: (fsPath: string) => ({
+      scheme: 'file',
+      fsPath,
+      path: fsPath,
+      toString: () => `file://${fsPath}`,
+    }),
+  },
   ProgressLocation: {
     Notification: 15,
   },
   window: {
     activeTextEditor: undefined,
+    showInputBox: vscodeMocks.showInputBox,
     showQuickPick: vscodeMocks.showQuickPick,
     showInformationMessage: vscodeMocks.showInformationMessage,
     showErrorMessage: vscodeMocks.showErrorMessage,
@@ -75,9 +115,29 @@ function createConnectionFormManager(
   } as unknown as import('../src/connectionForm/connectionFormManager').ConnectionFormManager;
 }
 
+function createScratchService(
+  overrides: Partial<import('../src/scratches/scratchService').ScratchService> = {},
+) {
+  return {
+    createScratch: vi.fn().mockResolvedValue(undefined),
+    deleteScratch: vi.fn().mockResolvedValue(undefined),
+    openScratch: vi.fn().mockResolvedValue(undefined),
+    listScratches: vi.fn().mockResolvedValue([]),
+    renameScratch: vi.fn().mockResolvedValue({
+      scheme: 'file',
+      fsPath: '/scratch/renamed.sql',
+      path: '/scratch/renamed.sql',
+      toString: () => 'file:///scratch/renamed.sql',
+    }),
+    revealScratchFolder: vi.fn().mockResolvedValue(undefined),
+    ...overrides,
+  } as unknown as import('../src/scratches/scratchService').ScratchService;
+}
+
 describe('registerCommands', () => {
   beforeEach(() => {
     registeredCommands.clear();
+    showInputBox.mockReset();
     showQuickPick.mockReset();
     showInformationMessage.mockReset();
     showErrorMessage.mockReset();
@@ -97,6 +157,7 @@ describe('registerCommands', () => {
       {} as import('../src/native/nativeBinding').NativeBinding,
       { executeEditorQuery: vi.fn() } as unknown as import('../src/query/executionManager').QueryExecutionManager,
       createResultViewManager(),
+      createScratchService(),
     );
 
     await registeredCommands.get(COMMANDS.addConnection)?.();
@@ -127,6 +188,7 @@ describe('registerCommands', () => {
       {} as import('../src/native/nativeBinding').NativeBinding,
       { executeEditorQuery: vi.fn() } as unknown as import('../src/query/executionManager').QueryExecutionManager,
       createResultViewManager(),
+      createScratchService(),
     );
 
     await registeredCommands.get(COMMANDS.editConnection)?.({
@@ -159,6 +221,7 @@ describe('registerCommands', () => {
       {} as import('../src/native/nativeBinding').NativeBinding,
       { executeEditorQuery: vi.fn() } as unknown as import('../src/query/executionManager').QueryExecutionManager,
       createResultViewManager(),
+      createScratchService(),
     );
 
     await registeredCommands.get(COMMANDS.duplicateConnection)?.({
@@ -201,6 +264,7 @@ describe('registerCommands', () => {
       {} as import('../src/native/nativeBinding').NativeBinding,
       { executeEditorQuery: vi.fn() } as unknown as import('../src/query/executionManager').QueryExecutionManager,
       createResultViewManager(),
+      createScratchService(),
     );
 
     showQuickPick
@@ -261,6 +325,7 @@ describe('registerCommands', () => {
       {} as import('../src/native/nativeBinding').NativeBinding,
       { executeEditorQuery: vi.fn() } as unknown as import('../src/query/executionManager').QueryExecutionManager,
       createResultViewManager(),
+      createScratchService(),
     );
 
     showQuickPick.mockResolvedValueOnce({
@@ -317,6 +382,7 @@ describe('registerCommands', () => {
       {} as import('../src/native/nativeBinding').NativeBinding,
       { executeEditorQuery: vi.fn() } as unknown as import('../src/query/executionManager').QueryExecutionManager,
       createResultViewManager(),
+      createScratchService(),
     );
 
     showQuickPick.mockResolvedValueOnce({
@@ -357,6 +423,7 @@ describe('registerCommands', () => {
       {} as import('../src/native/nativeBinding').NativeBinding,
       { executeEditorQuery: vi.fn() } as unknown as import('../src/query/executionManager').QueryExecutionManager,
       createResultViewManager(),
+      createScratchService(),
     );
 
     await registeredCommands.get(COMMANDS.connect)?.();
@@ -414,6 +481,7 @@ describe('registerCommands', () => {
       {} as import('../src/native/nativeBinding').NativeBinding,
       { executeEditorQuery: vi.fn() } as unknown as import('../src/query/executionManager').QueryExecutionManager,
       createResultViewManager(),
+      createScratchService(),
     );
 
     await registeredCommands.get(COMMANDS.previewTable)?.({
@@ -467,6 +535,7 @@ describe('registerCommands', () => {
       {} as import('../src/native/nativeBinding').NativeBinding,
       { executeEditorQuery: vi.fn() } as unknown as import('../src/query/executionManager').QueryExecutionManager,
       createResultViewManager(),
+      createScratchService(),
     );
 
     await registeredCommands.get(COMMANDS.previewTable)?.({
@@ -511,6 +580,7 @@ describe('registerCommands', () => {
       {} as import('../src/native/nativeBinding').NativeBinding,
       { executeEditorQuery: vi.fn() } as unknown as import('../src/query/executionManager').QueryExecutionManager,
       createResultViewManager(),
+      createScratchService(),
     );
 
     await registeredCommands.get(COMMANDS.refreshSchema)?.({
@@ -521,5 +591,183 @@ describe('registerCommands', () => {
     expect(showInformationMessage).toHaveBeenCalledWith(
       'Connect to Warehouse before refreshing its schema.',
     );
+  });
+
+  it('creates a new scratch from the command surface', async () => {
+    const scratchService = createScratchService();
+
+    registerCommands(
+      {} as unknown as import('../src/managers/connectionManager').ConnectionManager,
+      {} as unknown as import('../src/managers/driverManager').DriverManager,
+      {} as unknown as import('../src/providers/connectionTreeProvider').ConnectionTreeProvider,
+      createConnectionFormManager(),
+      {} as import('../src/native/nativeBinding').NativeBinding,
+      { executeEditorQuery: vi.fn() } as unknown as import('../src/query/executionManager').QueryExecutionManager,
+      createResultViewManager(),
+      scratchService,
+    );
+
+    await registeredCommands.get(COMMANDS.newScratch)?.();
+
+    expect(scratchService.createScratch).toHaveBeenCalledWith();
+  });
+
+  it('reopens a selected scratch from the quick pick', async () => {
+    const scratch = {
+      fileName: 'scratch-20260331-101530.sql',
+      relativePath: 'scratch-20260331-101530.sql',
+      modifiedAt: '2026-03-31T10:15:30.000Z',
+      lastOpenedAt: '2026-03-31T10:16:00.000Z',
+      uri: {
+        scheme: 'file',
+        fsPath: '/scratch/scratch-20260331-101530.sql',
+        path: '/scratch/scratch-20260331-101530.sql',
+        toString: () => 'file:///scratch/scratch-20260331-101530.sql',
+      },
+    };
+    const scratchService = createScratchService({
+      listScratches: vi.fn().mockResolvedValue([scratch]),
+    });
+
+    registerCommands(
+      {} as unknown as import('../src/managers/connectionManager').ConnectionManager,
+      {} as unknown as import('../src/managers/driverManager').DriverManager,
+      {} as unknown as import('../src/providers/connectionTreeProvider').ConnectionTreeProvider,
+      createConnectionFormManager(),
+      {} as import('../src/native/nativeBinding').NativeBinding,
+      { executeEditorQuery: vi.fn() } as unknown as import('../src/query/executionManager').QueryExecutionManager,
+      createResultViewManager(),
+      scratchService,
+    );
+
+    showQuickPick.mockResolvedValueOnce({
+      label: scratch.fileName,
+      description: 'Opened 2026-03-31 10:16',
+      detail: scratch.uri.fsPath,
+      scratch,
+    });
+
+    await registeredCommands.get(COMMANDS.openScratch)?.();
+
+    expect(showQuickPick).toHaveBeenCalledWith(
+      expect.arrayContaining([
+        expect.objectContaining({
+          label: scratch.fileName,
+          scratch,
+        }),
+      ]),
+      expect.objectContaining({
+        title: 'Open a DBeagle scratch',
+      }),
+    );
+    expect(scratchService.openScratch).toHaveBeenCalledWith(scratch.uri);
+  });
+
+  it('reveals the scratch folder from the command surface', async () => {
+    const scratchService = createScratchService();
+
+    registerCommands(
+      {} as unknown as import('../src/managers/connectionManager').ConnectionManager,
+      {} as unknown as import('../src/managers/driverManager').DriverManager,
+      {} as unknown as import('../src/providers/connectionTreeProvider').ConnectionTreeProvider,
+      createConnectionFormManager(),
+      {} as import('../src/native/nativeBinding').NativeBinding,
+      { executeEditorQuery: vi.fn() } as unknown as import('../src/query/executionManager').QueryExecutionManager,
+      createResultViewManager(),
+      scratchService,
+    );
+
+    await registeredCommands.get(COMMANDS.revealScratchFolder)?.();
+
+    expect(scratchService.revealScratchFolder).toHaveBeenCalledWith();
+  });
+
+  it('deletes a scratch from a tree-item selection after confirmation', async () => {
+    const scratchUri = {
+      scheme: 'file',
+      fsPath: '/scratch/scratch-20260331-101530.sql',
+      path: '/scratch/scratch-20260331-101530.sql',
+      toString: () => 'file:///scratch/scratch-20260331-101530.sql',
+    };
+    const scratchService = createScratchService();
+    showWarningMessage.mockResolvedValueOnce('Delete');
+
+    registerCommands(
+      {} as unknown as import('../src/managers/connectionManager').ConnectionManager,
+      {} as unknown as import('../src/managers/driverManager').DriverManager,
+      {} as unknown as import('../src/providers/connectionTreeProvider').ConnectionTreeProvider,
+      createConnectionFormManager(),
+      {} as import('../src/native/nativeBinding').NativeBinding,
+      { executeEditorQuery: vi.fn() } as unknown as import('../src/query/executionManager').QueryExecutionManager,
+      createResultViewManager(),
+      scratchService,
+    );
+
+    await registeredCommands.get(COMMANDS.deleteScratch)?.({
+      resourceUri: scratchUri,
+    });
+
+    expect(showWarningMessage).toHaveBeenCalledWith(
+      'Delete the scratch scratch-20260331-101530.sql?',
+      { modal: true },
+      'Delete',
+    );
+    expect(scratchService.deleteScratch).toHaveBeenCalledWith(
+      expect.objectContaining({
+        fsPath: scratchUri.fsPath,
+      }),
+    );
+    expect(showInformationMessage).toHaveBeenCalledWith('Deleted scratch scratch-20260331-101530.sql.');
+  });
+
+  it('renames a scratch from a tree-item selection', async () => {
+    const scratch = {
+      fileName: 'scratch-20260331-101530.sql',
+      relativePath: 'scratch-20260331-101530.sql',
+      modifiedAt: '2026-03-31T10:15:30.000Z',
+      lastOpenedAt: '2026-03-31T10:16:00.000Z',
+      uri: {
+        scheme: 'file',
+        fsPath: '/scratch/scratch-20260331-101530.sql',
+        path: '/scratch/scratch-20260331-101530.sql',
+        toString: () => 'file:///scratch/scratch-20260331-101530.sql',
+      },
+    };
+    const renamedUri = {
+      scheme: 'file',
+      fsPath: '/scratch/weekly-check.sql',
+      path: '/scratch/weekly-check.sql',
+      toString: () => 'file:///scratch/weekly-check.sql',
+    };
+    const scratchService = createScratchService({
+      listScratches: vi.fn().mockResolvedValue([scratch]),
+      renameScratch: vi.fn().mockResolvedValue(renamedUri),
+    });
+    showInputBox.mockResolvedValueOnce('weekly-check');
+
+    registerCommands(
+      {} as unknown as import('../src/managers/connectionManager').ConnectionManager,
+      {} as unknown as import('../src/managers/driverManager').DriverManager,
+      {} as unknown as import('../src/providers/connectionTreeProvider').ConnectionTreeProvider,
+      createConnectionFormManager(),
+      {} as import('../src/native/nativeBinding').NativeBinding,
+      { executeEditorQuery: vi.fn() } as unknown as import('../src/query/executionManager').QueryExecutionManager,
+      createResultViewManager(),
+      scratchService,
+    );
+
+    await registeredCommands.get(COMMANDS.renameScratch)?.({
+      resourceUri: scratch.uri,
+    });
+
+    expect(showInputBox).toHaveBeenCalledWith(
+      expect.objectContaining({
+        title: 'Rename a DBeagle scratch',
+        value: 'scratch-20260331-101530',
+      }),
+    );
+    expect(scratchService.renameScratch).toHaveBeenCalledWith(scratch.uri, 'weekly-check');
+    expect(scratchService.openScratch).toHaveBeenCalledWith(renamedUri);
+    expect(showInformationMessage).toHaveBeenCalledWith('Renamed scratch to weekly-check.sql.');
   });
 });

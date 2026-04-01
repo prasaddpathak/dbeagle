@@ -6,6 +6,7 @@ import type { DriverManager } from '../managers/driverManager';
 import type { ConnectionTreeProvider } from '../providers/connectionTreeProvider';
 import type { QueryExecutionManager } from '../query/executionManager';
 import type { ResultViewManager } from '../results/resultViewManager';
+import type { ScratchService } from '../scratches/scratchService';
 
 export interface ConnectionSelectionArg {
   readonly connectionId: string;
@@ -21,6 +22,10 @@ export interface TablePreviewArg extends ConnectionSelectionArg {
   readonly table: string;
 }
 
+export interface ScratchSelectionArg {
+  readonly scratchPath: string;
+}
+
 export interface CommandRegistrationDependencies {
   readonly connectionManager: ConnectionManager;
   readonly driverManager: DriverManager;
@@ -28,6 +33,7 @@ export interface CommandRegistrationDependencies {
   readonly connectionFormManager: ConnectionFormManager;
   readonly queryExecutionManager: QueryExecutionManager;
   readonly resultViewManager: ResultViewManager;
+  readonly scratchService: ScratchService;
 }
 
 export type CommandRegistrations = readonly Disposable[];

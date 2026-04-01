@@ -14,6 +14,11 @@ export const COMMANDS = {
   refreshSchema: 'dbeagle.refreshSchema',
   focusConnections: 'dbeagle.focusConnections',
   focusResults: 'dbeagle.focusResults',
+  deleteScratch: 'dbeagle.deleteScratch',
+  newScratch: 'dbeagle.newScratch',
+  openScratch: 'dbeagle.openScratch',
+  renameScratch: 'dbeagle.renameScratch',
+  revealScratchFolder: 'dbeagle.revealScratchFolder',
   revealOutlineItem: 'dbeagle.revealOutlineItem',
   expandAllOutline: 'dbeagle.expandAllOutline',
 } as const;
@@ -22,4 +27,5 @@ export const VIEW_IDS = {
   connections: 'dbeagle.connections',
   results: 'dbeagle.results',
   queryOutline: 'dbeagle.queryOutline',
+  scratches: 'dbeagle.scratches',
 } as const;
