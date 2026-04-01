@@ -149,9 +149,10 @@ function renderParameterRow(parameter: QueryParametersViewParameter): string {
           ${renderTypeOption(parameter.valueType, 'number', 'Number')}
           ${renderTypeOption(parameter.valueType, 'boolean', 'Bool')}
           ${renderTypeOption(parameter.valueType, 'rawSql', 'Raw')}
-        </select>
+          </select>
+        </div>
       </div>
-      </div>
+      ${parameter.valueType === 'rawSql' ? '<div class="parameter-note">Unsafe: inserted verbatim with no escaping.</div>' : ''}
       ${parameter.validationMessage ? `<div class="error-text">${escapeHtml(parameter.validationMessage)}</div>` : ''}
     </div>
   `;
@@ -398,6 +399,14 @@ const styles = `
     padding-left: 1px;
     color: var(--vscode-errorForeground);
     font-size: 12px;
+    line-height: 1.3;
+    margin-top: -1px;
+  }
+
+  .parameter-note {
+    padding-left: 1px;
+    color: var(--vscode-descriptionForeground);
+    font-size: 11px;
     line-height: 1.3;
     margin-top: -1px;
   }

@@ -142,7 +142,7 @@ export class QueryParametersManager extends Disposable implements WebviewViewPro
       }
     });
 
-    void this.publishState();
+    this.publishStateSafely();
   }
 
   async focusView(): Promise<void> {
@@ -286,7 +286,7 @@ export class QueryParametersManager extends Disposable implements WebviewViewPro
     if (scope.editor.document.uri.scheme !== 'untitled') {
       this.schedulePersist();
     }
-    void this.publishState();
+    this.publishStateSafely();
   }
 
   private scheduleDocumentRefresh(): void {
@@ -315,12 +315,12 @@ export class QueryParametersManager extends Disposable implements WebviewViewPro
     const activeEditor = window.activeTextEditor;
     if (!activeEditor || !isLikelySqlDocument(activeEditor.document)) {
       this.currentScope = undefined;
-      void this.publishState();
+      this.publishStateSafely();
       return;
     }
 
     this.currentScope = this.getScopeForEditor(activeEditor);
-    void this.publishState();
+    this.publishStateSafely();
   }
 
   private getScopeForEditor(editor: TextEditor, input = getActiveSqlInput(editor, this.getConfiguration().executeOnSelection)): ActiveParameterScope | undefined {
@@ -366,6 +366,12 @@ export class QueryParametersManager extends Disposable implements WebviewViewPro
       state: this.buildViewState(),
     };
     await this.webviewView.webview.postMessage(payload);
+  }
+
+  private publishStateSafely(): void {
+    this.publishState().catch((error: unknown) => {
+      console.error('DBeagle: Failed to publish query parameter state.', error);
+    });
   }
 
   private buildViewState(): QueryParametersViewState {
