@@ -282,4 +282,33 @@ describe('ScratchService', () => {
       'weekly-check.sql': '2026-03-31T08:00:00.000Z',
     });
   });
+
+  it('renaming a scratch to the same name is a no-op', async () => {
+    const globalStoragePath = await mkdtemp(path.join(os.tmpdir(), 'dbeagle-scratch-service-'));
+    tempDirectories.push(globalStoragePath);
+    await mkdir(path.join(globalStoragePath, 'scratches'), { recursive: true });
+    const scratchPath = path.join(globalStoragePath, 'scratches', 'same-name.sql');
+    await writeFile(scratchPath, 'select 1');
+
+    const { context, readMetadata } = createContext(globalStoragePath, {
+      'same-name.sql': '2026-03-31T08:00:00.000Z',
+    });
+    const service = new ScratchService(context);
+
+    const renamedUri = await service.renameScratch(
+      {
+        scheme: 'file',
+        fsPath: scratchPath,
+        path: scratchPath,
+        toString: () => `file://${scratchPath}`,
+      } as import('vscode').Uri,
+      'same-name',
+    );
+
+    expect(renamedUri.fsPath).toBe(scratchPath);
+    expect((await stat(scratchPath)).isFile()).toBe(true);
+    expect(readMetadata()).toEqual({
+      'same-name.sql': '2026-03-31T08:00:00.000Z',
+    });
+  });
 });

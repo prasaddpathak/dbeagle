@@ -1,4 +1,4 @@
-import { basename } from 'node:path';
+import { basename, isAbsolute } from 'node:path';
 
 import { commands, Uri, window } from 'vscode';
 
@@ -195,27 +195,13 @@ function resolveScratchUri(value: unknown): Uri | undefined {
     readonly uri?: { readonly fsPath?: unknown; readonly path?: unknown; readonly scheme?: unknown };
   };
 
-  if (typeof candidate.resourceUri?.fsPath === 'string') {
-    return Uri.file(candidate.resourceUri.fsPath);
-  }
-
-  if (typeof candidate.uri?.fsPath === 'string') {
-    return Uri.file(candidate.uri.fsPath);
-  }
-
-  if (typeof candidate.fsPath === 'string') {
-    return Uri.file(candidate.fsPath);
-  }
-
-  if (typeof candidate.resourceUri?.path === 'string') {
-    return Uri.file(candidate.resourceUri.path);
-  }
-
-  if (typeof candidate.uri?.path === 'string') {
-    return Uri.file(candidate.uri.path);
-  }
-
-  return undefined;
+  return (
+    toAbsoluteFileUri(candidate.resourceUri?.fsPath) ??
+    toAbsoluteFileUri(candidate.uri?.fsPath) ??
+    toAbsoluteFileUri(candidate.fsPath) ??
+    toAbsoluteFileUri(candidate.resourceUri?.path) ??
+    toAbsoluteFileUri(candidate.uri?.path)
+  );
 }
 
 function isScratchSelectionArg(value: unknown): value is ScratchSelectionArg {
@@ -224,8 +210,17 @@ function isScratchSelectionArg(value: unknown): value is ScratchSelectionArg {
     typeof value === 'object' &&
     'scratchPath' in value &&
     typeof (value as { scratchPath?: unknown }).scratchPath === 'string' &&
+    isAbsolute((value as { scratchPath: string }).scratchPath) &&
     basename((value as { scratchPath: string }).scratchPath).length > 0
   );
+}
+
+function toAbsoluteFileUri(value: unknown): Uri | undefined {
+  if (typeof value !== 'string' || !isAbsolute(value)) {
+    return undefined;
+  }
+
+  return Uri.file(value);
 }
 
 function trimSqlExtension(fileName: string): string {
