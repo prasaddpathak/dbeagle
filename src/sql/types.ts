@@ -119,4 +119,24 @@ export interface SqlParserBinding {
   readonly checkReadOnly: (sql: string, dialect?: SqlDialect) => ReadOnlyCheckResult;
   readonly formatSql: (sql: string, dialect?: SqlDialect) => FormatSqlResult;
   readonly splitStatements: (sql: string) => readonly SqlSplitStatement[];
+  readonly buildQueryOutline: (sql: string, dialect?: SqlDialect) => SqlQueryOutline;
 }
+
+export interface SqlOffsetRange {
+  readonly start: number;
+  readonly end: number;
+}
+
+export interface SqlQueryOutline {
+  readonly statements: readonly SqlOutlineStatement[];
+}
+
+export interface SqlOutlineStatement {
+  readonly statementType: string;
+  readonly range: SqlOffsetRange;
+  readonly children: readonly SqlOutlineNode[];
+}
+
+export type SqlOutlineNode =
+  | { readonly kind: 'table'; readonly name: string; readonly range: SqlOffsetRange }
+  | { readonly kind: 'cte'; readonly name: string; readonly range: SqlOffsetRange; readonly children: readonly SqlOutlineNode[] };

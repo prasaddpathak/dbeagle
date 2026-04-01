@@ -36,7 +36,8 @@
     "onCommand:dbeagle.runQuery",
     "onCommand:dbeagle.refreshSchema",
     "onView:dbeagle.connections",
-    "onView:dbeagle.results"
+    "onView:dbeagle.results",
+    "onView:dbeagle.queryOutline"
   ],
   "main": "./dist/extension.js",
   "contributes": {
@@ -129,6 +130,19 @@
         "title": "Focus Results",
         "shortTitle": "Results",
         "category": "DBeagle"
+      },
+      {
+        "command": "dbeagle.revealOutlineItem",
+        "title": "Reveal Outline Item",
+        "shortTitle": "Reveal",
+        "category": "DBeagle"
+      },
+      {
+        "command": "dbeagle.expandAllOutline",
+        "title": "Expand All Outline Items",
+        "shortTitle": "Expand All",
+        "category": "DBeagle",
+        "icon": "$(expand-all)"
       }
     ],
     "viewsContainers": {
@@ -152,6 +166,10 @@
         {
           "id": "dbeagle.connections",
           "name": "Connections"
+        },
+        {
+          "id": "dbeagle.queryOutline",
+          "name": "Query Outline"
         }
       ],
       "dbeagleResults": [
@@ -307,6 +325,11 @@
         {
           "command": "dbeagle.detachResults",
           "when": "view == dbeagle.results",
+          "group": "navigation"
+        },
+        {
+          "command": "dbeagle.expandAllOutline",
+          "when": "view == dbeagle.queryOutline",
           "group": "navigation"
         }
       ],

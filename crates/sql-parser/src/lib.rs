@@ -3,6 +3,7 @@ mod dialect;
 mod error;
 mod format;
 mod metadata;
+mod outline;
 mod parse;
 mod split;
 mod validate;
@@ -20,6 +21,7 @@ pub use metadata::{
     clear_completion_metadata, replace_completion_metadata, CompletionCatalog,
     CompletionColumn, CompletionMetadataSnapshot, CompletionSchema, CompletionTable, RelationType,
 };
+pub use outline::{build_query_outline, OutlineNode, OutlineRange, OutlineStatement, QueryOutline};
 pub use parse::{parse_sql, ParseSqlResult};
 pub use split::{split_sql_statements, SplitStatement};
 pub use validate::{check_read_only, is_statement_read_only, ReadOnlyCheckResult};
@@ -96,6 +98,14 @@ pub fn format_sql_wasm(sql: String, dialect: Option<String>) -> Result<String, J
 #[wasm_bindgen(js_name = split_statements)]
 pub fn split_statements_wasm(sql: String) -> Result<String, JsValue> {
     execute_to_json(|| Ok(split_sql_statements(&sql)))
+}
+
+#[wasm_bindgen(js_name = build_query_outline)]
+pub fn build_query_outline_wasm(sql: String, dialect: Option<String>) -> Result<String, JsValue> {
+    execute_to_json(|| {
+        let dialect = SqlDialectName::from_option(dialect.as_deref())?;
+        Ok(build_query_outline(&sql, dialect))
+    })
 }
 
 fn execute_to_json<T: serde::Serialize>(

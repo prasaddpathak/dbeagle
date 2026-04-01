@@ -176,18 +176,15 @@ All tasks are intentionally reset to unchecked so this document can serve as a c
 - [x] Debounce metadata fetches
 - [x] Let users select the schemas that are active for a connection
 - [x] Only show selected schemas in the connection tree and related metadata surfaces
-- [ ] Reuse schema selection in autocomplete, hover, search, and introspection flows
+- [ ] Reuse schema selection in autocomplete, search, and introspection flows
 
-Note: SQL completion context and candidate generation now run in the WASM parser crate; TypeScript keeps scoped metadata snapshots warm, syncs them into WASM, and maps the returned suggestions into VS Code items. Autocomplete plus the current connection-tree/introspection paths honor the saved schema scope; hover and metadata-search reuse stay open until those surfaces land in later phases.
+Note: SQL completion context and candidate generation now run in the WASM parser crate; TypeScript keeps scoped metadata snapshots warm, syncs them into WASM, and maps the returned suggestions into VS Code items. Autocomplete plus the current connection-tree/introspection paths honor the saved schema scope. Metadata-search reuse remains open, and hover is intentionally deferred until it can provide clearer value than the current lightweight experiments.
 
-### 2.3 Hover + Query Outline
+### 2.3 Query Outline
 
-- [ ] Show table metadata on table hover
-- [ ] Show column metadata on column hover
-- [ ] Show syntax help on keyword hover
-- [ ] Build a Rust-backed outline for statements and CTEs in the active SQL file
-- [ ] Scope the outline to the currently opened file and refresh it as edits land
-- [ ] Surface the outline in the left navigation panel with jump-to-section navigation
+- [x] Build a Rust-backed outline for statements and CTEs in the active SQL file
+- [x] Scope the outline to the currently opened file and refresh it as edits land
+- [x] Surface the outline in the left navigation panel with jump-to-section navigation
 
 ### 2.4 SQL Formatting + Scratch Workspace
 
@@ -335,7 +332,7 @@ Phase 1 (MVP - Read-Only Trino Explorer with Rust Core):
 Phase 2:
 2.1  SQL autocomplete + hinting
 2.2  Context-aware metadata scope
-2.3  Hover + query outline
+2.3  Query outline
 2.4  SQL formatting + scratch workspace
 2.5  Query history + reusable query assets
 2.6  Result view polish

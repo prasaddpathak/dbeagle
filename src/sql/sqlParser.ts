@@ -7,9 +7,10 @@ import type {
   SqlCompletionContext,
   SqlParserBinding,
   SqlSplitStatement,
+  SqlQueryOutline,
 } from './types';
 
-export type { SqlDialect, SqlSplitStatement } from './types';
+export type { SqlDialect, SqlSplitStatement, SqlQueryOutline } from './types';
 let cachedParserBinding: SqlParserBinding | undefined;
 
 function parseResult<T>(raw: string): T {
@@ -56,6 +57,8 @@ export function initializeSqlParser(): SqlParserBinding {
       parseResult<ReadOnlyCheckResult>(parserModule.check_read_only(sql, dialect)),
     formatSql: (sql, dialect = 'trino') => parseResult<FormatSqlResult>(parserModule.format_sql(sql, dialect)),
     splitStatements: (sql) => parseResult<SqlSplitStatement[]>(parserModule.split_statements(sql)),
+    buildQueryOutline: (sql, dialect = 'trino') =>
+      parseResult<SqlQueryOutline>(parserModule.build_query_outline(sql, dialect)),
   };
 
   return cachedParserBinding;
