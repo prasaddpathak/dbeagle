@@ -100,6 +100,38 @@ SALES_CHANNELS = [
     "api",
 ]
 
+PRODUCT_CATEGORIES = [
+    "Electronics",
+    "Clothing",
+    "Home & Garden",
+    "Sports",
+    "Books",
+    "Toys",
+    "Food & Beverage",
+    "Health & Beauty",
+]
+
+PRODUCT_NAMES = [
+    "Wireless Mouse",
+    "USB-C Cable",
+    "Running Shoes",
+    "Cotton T-Shirt",
+    "Coffee Maker",
+    "Yoga Mat",
+    "Novel Book",
+    "Board Game",
+    "Face Cream",
+    "Garden Tools",
+    "Bluetooth Speaker",
+    "Winter Jacket",
+    "Cooking Pan",
+    "Dumbbells",
+    "Puzzle Set",
+    "Energy Drink",
+]
+
+ADDRESS_TYPES = ["billing", "shipping"]
+
 
 class TrinoSeedError(Exception):
     """Raised when the local Trino seed workflow cannot proceed."""
@@ -161,7 +193,9 @@ def submit_sql(sql: str, catalog: str = TRINO_CATALOG, schema=None) -> dict:
 
     next_uri = payload.get("nextUri")
     while next_uri:
-        poll_request = urllib.request.Request(url=next_uri, headers=build_headers(catalog, schema), method="GET")
+        poll_request = urllib.request.Request(
+            url=next_uri, headers=build_headers(catalog, schema), method="GET"
+        )
         try:
             with urllib.request.urlopen(poll_request, timeout=30) as response:
                 payload = decode_response(response)
@@ -202,11 +236,184 @@ def wait_for_trino() -> None:
     fail(f"Timed out waiting for Trino at {trino_base_url()}. Last error: {last_error}")
 
 
+def create_customers_table_sql(qualified_table: str) -> str:
+    return f"""
+CREATE TABLE {qualified_table} AS
+WITH dictionaries AS (
+    SELECT
+        {sql_array(FIRST_NAMES)} AS first_names,
+        {sql_array(LAST_NAMES)} AS last_names,
+        {sql_array(REGIONS)} AS regions,
+        {sql_array(COUNTRY_CODES)} AS country_codes
+),
+source AS (
+    SELECT customer_id
+    FROM UNNEST(sequence(1000, 1000 + {TRINO_SEED_ROW_COUNT // 10} - 1)) AS t(customer_id)
+),
+typed_rows AS (
+    SELECT
+        source.customer_id,
+        CONCAT(
+            element_at(first_names, 1 + CAST((source.customer_id * 17) % cardinality(first_names) AS INTEGER)),
+            ' ',
+            element_at(last_names, 1 + CAST((source.customer_id * 31) % cardinality(last_names) AS INTEGER))
+        ) AS name,
+        format('customer%06d@example.test', source.customer_id) AS email,
+        element_at(regions, 1 + CAST((source.customer_id * 13) % cardinality(regions) AS INTEGER)) AS region,
+        element_at(country_codes, 1 + CAST((source.customer_id * 23) % cardinality(country_codes) AS INTEGER)) AS country_code,
+        date_add('day', CAST((source.customer_id * 7) % 1000 AS BIGINT), TIMESTAMP '2020-01-01 00:00:00') AS registered_at,
+        CASE WHEN source.customer_id % 5 = 0 THEN TRUE ELSE FALSE END AS is_vip
+    FROM source
+    CROSS JOIN dictionaries
+)
+SELECT customer_id, name, email, region, country_code, registered_at, is_vip
+FROM typed_rows
+""".strip()
+
+
+def create_categories_table_sql(qualified_table: str) -> str:
+    return f"""
+CREATE TABLE {qualified_table} AS
+WITH source AS (
+    SELECT category_id, category_name
+    FROM UNNEST(sequence(1, {len(PRODUCT_CATEGORIES)})) AS t(category_id)
+    CROSS JOIN UNNEST({sql_array(PRODUCT_CATEGORIES)}) AS t(category_name)
+)
+SELECT category_id, category_name AS name, category_id * 10.0 AS discount_percent
+FROM source
+""".strip()
+
+
+def create_products_table_sql(qualified_table: str) -> str:
+    return f"""
+CREATE TABLE {qualified_table} AS
+WITH dictionaries AS (
+    SELECT
+        {sql_array(PRODUCT_NAMES)} AS product_names,
+        {sql_array(PRODUCT_CATEGORIES)} AS category_names
+),
+source AS (
+    SELECT product_id, product_name, category_idx
+    FROM UNNEST(sequence(1, {len(PRODUCT_NAMES)})) AS t(product_id)
+    CROSS JOIN UNNEST({sql_array(PRODUCT_NAMES)}) AS t(product_name)
+    CROSS JOIN UNNEST(sequence(1, {len(PRODUCT_CATEGORIES)})) AS t(category_idx)
+    WHERE category_idx = 1 + (product_id - 1) % cardinality({sql_array(PRODUCT_CATEGORIES)})
+)
+SELECT
+    source.product_id,
+    source.product_name AS name,
+    category_idx AS category_id,
+    ROUND(CAST(9.99 + (source.product_id * 5.50) AS DOUBLE), 2) AS price,
+    CAST(10 + (source.product_id * 3) % 990 AS INTEGER) AS stock_quantity,
+    CASE WHEN source.product_id % 7 = 0 THEN TRUE ELSE FALSE END AS is_active
+FROM source
+""".strip()
+
+
+def create_addresses_table_sql(qualified_table: str) -> str:
+    return f"""
+CREATE TABLE {qualified_table} AS
+WITH dictionaries AS (
+    SELECT
+        {sql_array(ADDRESS_TYPES)} AS address_types,
+        ARRAY['New York', 'Los Angeles', 'Chicago', 'Houston', 'Phoenix', 'Philadelphia', 'San Antonio', 'San Diego', 'Dallas', 'San Jose'] AS cities,
+        ARRAY['NY', 'CA', 'IL', 'TX', 'AZ', 'PA', 'TX', 'CA', 'TX', 'CA'] AS states
+),
+source AS (
+    SELECT customer_id, address_type_idx
+    FROM UNNEST(sequence(1000, 1000 + {TRINO_SEED_ROW_COUNT // 10} - 1)) AS t(customer_id)
+    CROSS JOIN UNNEST(sequence(1, 2)) AS t(address_type_idx)
+)
+SELECT
+    ROW_NUMBER() OVER (ORDER BY source.customer_id, source.address_type_idx) AS address_id,
+    source.customer_id,
+    element_at(address_types, source.address_type_idx) AS address_type,
+    element_at(cities, 1 + CAST((source.customer_id * 11) % cardinality(cities) AS INTEGER)) AS city,
+    element_at(states, 1 + CAST((source.customer_id * 13) % cardinality(states) AS INTEGER)) AS state,
+    format('%05d', CAST((source.customer_id * 7) % 100000 AS INTEGER)) AS postal_code,
+    format('%d%d %s Street', source.customer_id % 999, (source.customer_id * 3) % 999, element_at(address_types, source.address_type_idx)) AS street_address
+FROM source
+CROSS JOIN dictionaries
+""".strip()
+
+
+def create_order_items_table_sql(qualified_table: str) -> str:
+    chunk_count = (
+        TRINO_SEED_ROW_COUNT + ROW_NUMBER_CHUNK_SIZE - 1
+    ) // ROW_NUMBER_CHUNK_SIZE
+    return f"""
+CREATE TABLE {qualified_table} AS
+WITH source AS (
+    SELECT
+        order_id,
+        CAST(1000 + ((order_id * 17) % 50000) AS INTEGER) AS customer_id,
+        CAST((order_id * 48271 + 12820163) % 2147483647 AS BIGINT) AS seed_a,
+        CAST((order_id * 69621 + 54321) % 2147483647 AS BIGINT) AS seed_b,
+        CAST((order_id * 32719 + 67890) % 2147483647 AS BIGINT) AS seed_c
+    FROM (
+        SELECT ((chunk_id - 1) * {ROW_NUMBER_CHUNK_SIZE}) + row_in_chunk AS order_id
+        FROM UNNEST(sequence(1, {chunk_count})) AS chunks(chunk_id)
+        CROSS JOIN UNNEST(sequence(1, {ROW_NUMBER_CHUNK_SIZE})) AS rows(row_in_chunk)
+    )
+    WHERE order_id <= {TRINO_SEED_ROW_COUNT}
+)
+SELECT
+    source.order_id,
+    CAST(1 + (source.seed_a % 20) AS INTEGER) AS product_id,
+    CAST(1 + (source.seed_b % 5) AS INTEGER) AS quantity,
+    ROUND(CAST(9.99 + (source.seed_c % 500) / 100.0 AS DOUBLE), 2) AS unit_price,
+    CAST((source.seed_a % 200) / 100.0 AS DOUBLE) AS discount_percent
+FROM source
+""".strip()
+
+
+def create_payments_table_sql(qualified_table: str) -> str:
+    chunk_count = (
+        TRINO_SEED_ROW_COUNT + ROW_NUMBER_CHUNK_SIZE - 1
+    ) // ROW_NUMBER_CHUNK_SIZE
+    return f"""
+CREATE TABLE {qualified_table} AS
+WITH dictionaries AS (
+    SELECT
+        {sql_array(PAYMENT_METHODS)} AS payment_methods
+),
+source AS (
+    SELECT
+        order_id,
+        CAST(1000 + ((order_id * 17) % 50000) AS INTEGER) AS customer_id,
+        CAST((order_id * 48271 + 12820163) % 2147483647 AS BIGINT) AS seed_a,
+        CAST((order_id * 69621 + 54321) % 2147483647 AS BIGINT) AS seed_b
+    FROM (
+        SELECT ((chunk_id - 1) * {ROW_NUMBER_CHUNK_SIZE}) + row_in_chunk AS order_id
+        FROM UNNEST(sequence(1, {chunk_count})) AS chunks(chunk_id)
+        CROSS JOIN UNNEST(sequence(1, {ROW_NUMBER_CHUNK_SIZE})) AS rows(row_in_chunk)
+    )
+    WHERE order_id <= {TRINO_SEED_ROW_COUNT}
+)
+SELECT
+    ROW_NUMBER() OVER (ORDER BY source.order_id) AS payment_id,
+    source.order_id,
+    source.customer_id,
+    ROUND(CAST(20 + (source.seed_a % 50000) / 100.0 AS DOUBLE), 2) AS amount,
+    element_at(payment_methods, 1 + CAST(source.seed_b % cardinality(payment_methods) AS INTEGER)) AS payment_method,
+    CASE
+        WHEN source.order_id % 20 = 0 THEN 'failed'
+        WHEN source.order_id % 25 = 0 THEN 'refunded'
+        ELSE 'completed'
+    END AS payment_status,
+    date_add('second', CAST(source.seed_a % 86400 AS BIGINT), date_add('day', CAST((source.order_id * 3) % 30 AS BIGINT), TIMESTAMP '2025-01-01 00:00:00')) AS paid_at
+FROM source
+CROSS JOIN dictionaries
+""".strip()
+
+
 def create_seed_table_sql(qualified_table: str) -> str:
     if TRINO_SEED_ROW_COUNT < 1:
         fail("TRINO_SEED_ROW_COUNT must be greater than 0.")
 
-    chunk_count = (TRINO_SEED_ROW_COUNT + ROW_NUMBER_CHUNK_SIZE - 1) // ROW_NUMBER_CHUNK_SIZE
+    chunk_count = (
+        TRINO_SEED_ROW_COUNT + ROW_NUMBER_CHUNK_SIZE - 1
+    ) // ROW_NUMBER_CHUNK_SIZE
 
     return f"""
 CREATE TABLE {qualified_table} AS
@@ -313,25 +520,71 @@ FROM typed_rows
 def seed_data() -> None:
     qualified_schema = f"{TRINO_CATALOG}.{TRINO_SCHEMA}"
     qualified_table = f"{qualified_schema}.{TRINO_TABLE}"
-    statements = [
-        f"CREATE SCHEMA IF NOT EXISTS {qualified_schema}",
-        f"DROP TABLE IF EXISTS {qualified_table}",
-        create_seed_table_sql(qualified_table),
+
+    customers_table = f"{qualified_schema}.customers"
+    categories_table = f"{qualified_schema}.categories"
+    products_table = f"{qualified_schema}.products"
+    addresses_table = f"{qualified_schema}.addresses"
+    order_items_table = f"{qualified_schema}.order_items"
+    payments_table = f"{qualified_schema}.payments"
+
+    print(f"\n=== Creating schema: {qualified_schema} ===")
+    submit_sql(f"CREATE SCHEMA IF NOT EXISTS {qualified_schema}")
+
+    tables_to_create = [
+        ("customers", customers_table, create_customers_table_sql(customers_table)),
+        ("categories", categories_table, create_categories_table_sql(categories_table)),
+        ("products", products_table, create_products_table_sql(products_table)),
+        ("addresses", addresses_table, create_addresses_table_sql(addresses_table)),
+        ("dummy_orders", qualified_table, create_seed_table_sql(qualified_table)),
+        (
+            "order_items",
+            order_items_table,
+            create_order_items_table_sql(order_items_table),
+        ),
+        ("payments", payments_table, create_payments_table_sql(payments_table)),
     ]
 
-    for statement in statements:
-        print(f"Running: {statement.splitlines()[0]}")
-        submit_sql(statement)
+    print(f"\n=== Dropping old tables ===")
+    for name, full_name, _ in tables_to_create:
+        print(f"  DROP TABLE IF EXISTS {full_name}")
+        submit_sql(f"DROP TABLE IF EXISTS {full_name}")
 
-    result = submit_sql(f"SELECT COUNT(*) AS row_count FROM {qualified_table}")
-    rows = result.get("data") or []
-    row_count = rows[0][0] if rows else "unknown"
-    print(f"Seed complete. Loaded {row_count} rows into {qualified_table} with 20 columns")
+    print(f"\n=== Creating and populating tables ===")
+    for name, full_name, create_sql in tables_to_create:
+        print(f"\n  Creating {name} ({full_name})...")
+        try:
+            submit_sql(create_sql)
+        except TrinoSeedError as e:
+            print(f"    -> ERROR: {e}")
+            raise
+        try:
+            result = submit_sql(f"SELECT COUNT(*) AS row_count FROM {full_name}")
+            rows = result.get("data") or []
+            row_count = rows[0][0] if rows else "unknown"
+            print(f"    -> {row_count} rows")
+        except TrinoSeedError as e:
+            print(f"    -> COUNT ERROR: {e}")
+            raise
+
+    print("\n=== Table relationships ===")
+    print("  customers -> addresses (customer_id)")
+    print("  orders -> customers (customer_id)")
+    print("  orders -> order_items (order_id)")
+    print("  products -> categories (category_id)")
+    print("  order_items -> products (product_id)")
+    print("  order_items -> orders (order_id)")
+    print("  payments -> orders (order_id)")
+    print("  payments -> customers (customer_id)")
+
+    print(f"\n=== Seed complete ===")
 
 
 def main() -> None:
     try:
-        print(f"Waiting for Trino at {trino_base_url()} using catalog '{TRINO_CATALOG}'")
+        print(
+            f"Waiting for Trino at {trino_base_url()} using catalog '{TRINO_CATALOG}'"
+        )
         wait_for_trino()
         seed_data()
     except TrinoSeedError as error:
