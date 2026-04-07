@@ -37,27 +37,44 @@ export const GRID_STYLES = `
   }
 
   thead .row-num {
-    background: var(--header-bg);
+    background-color: var(--header-bg);
   }
 
   tbody .row-num {
-    background: var(--row-background, var(--bg));
+    background-color: var(--row-background, var(--bg));
   }
 
-  .pinned-column {
-    position: static;
+  .sticky-header-cell {
+    position: sticky;
+    top: 0;
+    z-index: 4;
+    background-color: var(--header-bg);
   }
 
-  thead .pinned-column {
-    background: var(--header-bg);
+  .sticky-filter-cell {
+    position: sticky;
+    top: var(--header-row-height);
+    z-index: 3;
+    background-color: var(--header-bg);
   }
 
-  .filter-row .pinned-column {
-    background: var(--header-bg);
+  .sticky-row-index {
+    position: sticky;
+    left: 0;
+    z-index: 2;
+    box-shadow: 1px 0 0 var(--border);
   }
 
-  tbody .pinned-column {
-    background: var(--row-background, var(--bg));
+  .sticky-header-cell.sticky-row-index {
+    z-index: 6;
+  }
+
+  .sticky-filter-cell.sticky-row-index {
+    z-index: 5;
+  }
+
+  tbody .sticky-row-index {
+    background-color: var(--row-background, var(--bg));
   }
 
   .header-cell {
@@ -139,7 +156,11 @@ export const GRID_STYLES = `
 
   .filter-row td {
     padding: 4px;
-    background: var(--header-bg);
+    background-color: var(--header-bg);
+  }
+
+  .sticky-corner {
+    background-color: var(--header-bg);
   }
 
   .result-cell {
@@ -155,7 +176,7 @@ export const GRID_STYLES = `
   }
 
   .result-row td {
-    background: var(--row-background);
+    background-color: var(--row-background);
   }
 
   .result-row:nth-child(even) {
@@ -169,7 +190,7 @@ export const GRID_STYLES = `
   }
 
   .selection-fill {
-    background: var(--selected) !important;
+    background-image: linear-gradient(var(--selected), var(--selected));
   }
 
   .selection-focus {

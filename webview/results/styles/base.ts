@@ -16,7 +16,7 @@ export const BASE_STYLES = `
     --button-hover: var(--vscode-button-secondaryHoverBackground, var(--vscode-list-hoverBackground));
     --selected: var(--vscode-list-activeSelectionBackground, rgba(9, 71, 113, 0.35));
     --selected-border: var(--vscode-focusBorder);
-    --row-alt: color-mix(in srgb, var(--vscode-list-hoverBackground, rgba(255, 255, 255, 0.03)) 42%, transparent);
+    --row-alt: color-mix(in srgb, var(--bg) 92%, var(--header-bg) 8%);
     --row-header-width: 56px;
     --header-row-height: 48px;
   }
@@ -25,13 +25,18 @@ export const BASE_STYLES = `
     box-sizing: border-box;
   }
 
-  html, body {
+  html, body, #app {
     margin: 0;
     padding: 0;
     height: 100%;
+    min-height: 0;
+  }
+
+  body {
     background: var(--bg);
     color: var(--vscode-foreground);
     font: 12px/1.45 var(--vscode-font-family, "Segoe UI"), sans-serif;
+    overflow: hidden;
   }
 
   button, input, select {

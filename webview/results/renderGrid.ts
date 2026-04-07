@@ -68,10 +68,9 @@ export function renderGridCard(session: ResultSessionViewModel): string {
             : '↓'
           : '↕';
       const selectedColumn = isSelectedColumn(selection, visibleIndex);
-      const pinnedClass = visibleIndex === 0 ? 'pinned-column' : '';
 
       return `
-        <th class="${pinnedClass}">
+        <th class="sticky-header-cell">
           <div
             class="header-cell ${selectedColumn ? 'selection-fill' : ''}"
             data-select-column="${visibleIndex}"
@@ -103,7 +102,7 @@ export function renderGridCard(session: ResultSessionViewModel): string {
   const filterCells = orderedColumns
     .map(
       ({ column, originalIndex, visibleIndex }) => `
-        <td class="${visibleIndex === 0 ? 'pinned-column' : ''} ${isSelectedColumn(selection, visibleIndex) ? 'selection-fill' : ''}">
+        <td class="sticky-filter-cell ${isSelectedColumn(selection, visibleIndex) ? 'selection-fill' : ''}">
           <input
             type="text"
             data-filter-column="${originalIndex}"
@@ -135,11 +134,10 @@ export function renderGridCard(session: ResultSessionViewModel): string {
                 const renderedValue = formatValue(value);
                 const selected = isSelectedCell(selection, rowIndex, visibleIndex);
                 const focus = isSelectionFocusCell(selection, rowIndex, visibleIndex);
-                const pinnedClass = visibleIndex === 0 ? 'pinned-column' : '';
 
                 return `
                   <td
-                    class="result-cell ${pinnedClass} ${selected ? 'selection-fill' : ''} ${focus ? 'selection-focus' : ''} ${value === null ? 'cell-null' : ''}"
+                    class="result-cell ${selected ? 'selection-fill' : ''} ${focus ? 'selection-focus' : ''} ${value === null ? 'cell-null' : ''}"
                     data-row="${rowIndex}"
                     data-column-position="${visibleIndex}"
                     title="${escapeHtml(renderedValue)}"
@@ -152,7 +150,7 @@ export function renderGridCard(session: ResultSessionViewModel): string {
 
             return `
               <tr class="result-row">
-                <td class="row-num mono ${rowSelected ? 'selection-fill selection-focus' : ''}" data-select-row="${rowIndex}">
+                <td class="row-num mono sticky-row-index ${rowSelected ? 'selection-fill selection-focus' : ''}" data-select-row="${rowIndex}">
                   ${absoluteRowNumber}
                 </td>
                 ${cells}
@@ -171,11 +169,11 @@ export function renderGridCard(session: ResultSessionViewModel): string {
           </colgroup>
           <thead>
             <tr>
-              <th class="row-num mono" aria-label="Row numbers"></th>
+              <th class="row-num mono sticky-row-index sticky-header-cell sticky-corner" aria-label="Row numbers"></th>
               ${headerCells}
             </tr>
             <tr class="filter-row">
-              <td class="row-num"></td>
+              <td class="row-num sticky-row-index sticky-filter-cell sticky-corner"></td>
               ${filterCells}
             </tr>
           </thead>

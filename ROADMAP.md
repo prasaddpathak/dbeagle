@@ -200,7 +200,7 @@ Note: SQL completion context and candidate generation now run in the WASM parser
 
 ### 2.6 Result View Polish
 
-- [ ] Freeze headers and row index during scroll
+- [x] Freeze headers and row index during scroll
 
 ## Phase 3: Query Intelligence + AI Workflows
 
