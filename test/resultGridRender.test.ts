@@ -66,7 +66,9 @@ describe('result grid rendering', () => {
     expect(html).toContain('class="row-num sticky-row-index sticky-filter-cell sticky-corner"');
     expect(html).toContain('class="sticky-header-cell"');
     expect(html).toContain('class="sticky-filter-cell ');
+    expect(html).toContain('sticky-corner');
     expect((html.match(/sticky-row-index/g) ?? []).length).toBe(4);
+    expect((html.match(/sticky-corner/g) ?? []).length).toBe(2);
     expect(html).not.toContain('pinned-column');
     expect(html).not.toContain('result-cell sticky-row-index');
   });
