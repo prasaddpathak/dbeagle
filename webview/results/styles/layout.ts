@@ -4,6 +4,7 @@ export const LAYOUT_STYLES = `
     grid-template-rows: auto minmax(0, 1fr);
     gap: 0;
     height: 100%;
+    min-height: 0;
     padding: 0;
   }
 
@@ -169,6 +170,7 @@ export const LAYOUT_STYLES = `
   .grid-scroll {
     overflow: auto;
     min-height: 0;
+    height: 100%;
   }
 
   .chart-shell {
