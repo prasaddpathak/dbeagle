@@ -4,6 +4,16 @@ import { COMMANDS } from '../constants';
 import { chooseConnection, connectToConnection, resolveConnection, withConnectionProgress, isConnectionSelectionArg } from './helpers';
 import type { CommandRegistrationDependencies, CommandRegistrations } from './types';
 
+const CONNECT_COMMAND_IDS = [
+  COMMANDS.connect,
+  COMMANDS.connectToolbar,
+  COMMANDS.connectToolbarTrino,
+  COMMANDS.connectToolbarPostgres,
+  COMMANDS.connectToolbarMySql,
+  COMMANDS.connectToolbarMssql,
+  COMMANDS.connectToolbarVertica,
+] as const;
+
 export function registerConnectionCommands(
   dependencies: CommandRegistrationDependencies,
 ): CommandRegistrations {
@@ -18,33 +28,35 @@ export function registerConnectionCommands(
     commands.registerCommand(COMMANDS.addConnection, async () => {
       await connectionFormManager.openCreate();
     }),
-    commands.registerCommand(COMMANDS.connect, async (value?: unknown) => {
-      const selected = isConnectionSelectionArg(value)
-        ? connectionManager.getConnection(value.connectionId)
-        : await chooseConnection(dependencies);
-      if (!selected) {
-        return;
-      }
+    ...CONNECT_COMMAND_IDS.map((commandId) =>
+      commands.registerCommand(commandId, async (value?: unknown) => {
+        const selected = isConnectionSelectionArg(value)
+          ? connectionManager.getConnection(value.connectionId)
+          : await chooseConnection(dependencies);
+        if (!selected) {
+          return;
+        }
 
-      if (selected === 'create') {
-        await connectionFormManager.openCreate({ preferSaveAndConnect: true });
-        return;
-      }
+        if (selected === 'create') {
+          await connectionFormManager.openCreate({ preferSaveAndConnect: true });
+          return;
+        }
 
-      const connection = selected;
+        const connection = selected;
 
-      try {
-        await withConnectionProgress(`Connecting to ${connection.name}`, async () => {
-          await connectToConnection(dependencies, connection);
-        });
-      } catch (error) {
-        const message =
-          error instanceof Error
-            ? error.message
-            : `The ${driverManager.getDriverDisplayName(connection.driver)} connection failed.`;
-        await window.showErrorMessage(`Could not connect to ${connection.name}. ${message}`);
-      }
-    }),
+        try {
+          await withConnectionProgress(`Connecting to ${connection.name}`, async () => {
+            await connectToConnection(dependencies, connection);
+          });
+        } catch (error) {
+          const message =
+            error instanceof Error
+              ? error.message
+              : `The ${driverManager.getDriverDisplayName(connection.driver)} connection failed.`;
+          await window.showErrorMessage(`Could not connect to ${connection.name}. ${message}`);
+        }
+      }),
+    ),
     commands.registerCommand(COMMANDS.disconnect, async () => {
       const activeConnection = connectionManager.getActiveConnection();
       if (!activeConnection) {

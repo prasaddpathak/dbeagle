@@ -1,14 +1,24 @@
-import { commands, window } from 'vscode';
+import { commands, Disposable, window } from 'vscode';
 
 import { getConfiguration } from '../config';
 import { COMMANDS, VIEW_IDS } from '../constants';
 import { isLikelySqlDocument } from './helpers';
 import type { CommandRegistrationDependencies, CommandRegistrations } from './types';
 
+const QUERY_SUCCESS_MESSAGE_TIMEOUT_MS = 2500;
+const QUERY_CANCELLED_MESSAGE_TIMEOUT_MS = 3500;
+const QUERY_FAILED_MESSAGE_TIMEOUT_MS = 5000;
+
 export function registerQueryCommands(
   dependencies: CommandRegistrationDependencies,
 ): CommandRegistrations {
   const { connectionManager, queryExecutionManager, queryParametersManager, resultViewManager } = dependencies;
+  let activeQueryStatusMessage: Disposable | undefined;
+
+  const showQueryStatusMessage = (message: string, timeoutMs: number): void => {
+    activeQueryStatusMessage?.dispose();
+    activeQueryStatusMessage = window.setStatusBarMessage(message, timeoutMs);
+  };
 
   return [
     commands.registerCommand(COMMANDS.runQuery, async () => {
@@ -32,16 +42,16 @@ export function registerQueryCommands(
       );
 
       if (result.outcome === 'success') {
-        await window.showInformationMessage(result.message);
+        showQueryStatusMessage(result.message, QUERY_SUCCESS_MESSAGE_TIMEOUT_MS);
         return;
       }
 
       if (result.outcome === 'cancelled') {
-        await window.showWarningMessage(result.message);
+        showQueryStatusMessage(result.message, QUERY_CANCELLED_MESSAGE_TIMEOUT_MS);
         return;
       }
 
-      await window.showErrorMessage(result.message);
+      showQueryStatusMessage(result.message, QUERY_FAILED_MESSAGE_TIMEOUT_MS);
     }),
     commands.registerCommand(COMMANDS.clearQueryParameters, async () => {
       const editor = window.activeTextEditor;
@@ -60,6 +70,9 @@ export function registerQueryCommands(
     }),
     commands.registerCommand(COMMANDS.focusResults, async () => {
       await commands.executeCommand(`${VIEW_IDS.results}.focus`);
+    }),
+    new Disposable(() => {
+      activeQueryStatusMessage?.dispose();
     }),
   ];
 }

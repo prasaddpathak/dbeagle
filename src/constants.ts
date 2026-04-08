@@ -3,6 +3,12 @@ export const EXTENSION_PREFIX = 'dbeagle';
 export const COMMANDS = {
   addConnection: 'dbeagle.addConnection',
   connect: 'dbeagle.connect',
+  connectToolbar: 'dbeagle.connectToolbar',
+  connectToolbarTrino: 'dbeagle.connectToolbarTrino',
+  connectToolbarPostgres: 'dbeagle.connectToolbarPostgres',
+  connectToolbarMySql: 'dbeagle.connectToolbarMySql',
+  connectToolbarMssql: 'dbeagle.connectToolbarMssql',
+  connectToolbarVertica: 'dbeagle.connectToolbarVertica',
   disconnect: 'dbeagle.disconnect',
   detachResults: 'dbeagle.detachResults',
   editConnection: 'dbeagle.editConnection',
@@ -31,4 +37,9 @@ export const VIEW_IDS = {
   parameters: 'dbeagle.parameters',
   queryOutline: 'dbeagle.queryOutline',
   scratches: 'dbeagle.scratches',
+} as const;
+
+export const CONTEXT_KEYS = {
+  hasActiveConnection: 'dbeagle.hasActiveConnection',
+  activeConnectionDriver: 'dbeagle.activeConnectionDriver',
 } as const;

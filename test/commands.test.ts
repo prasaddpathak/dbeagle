@@ -2,11 +2,13 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const vscodeMocks = vi.hoisted(() => ({
   registeredCommands: new Map<string, (...args: unknown[]) => Promise<unknown>>(),
+  activeTextEditor: undefined as unknown,
   showInputBox: vi.fn(),
   showQuickPick: vi.fn(),
   showInformationMessage: vi.fn(),
   showErrorMessage: vi.fn(),
   showWarningMessage: vi.fn(),
+  setStatusBarMessage: vi.fn(),
   withProgress: vi.fn(async (_options: unknown, task: (...args: unknown[]) => Promise<unknown>) =>
     task(
       { report: vi.fn() },
@@ -25,6 +27,7 @@ const {
   showInformationMessage,
   showErrorMessage,
   showWarningMessage,
+  setStatusBarMessage,
   withProgress,
   executeCommand,
 } = vscodeMocks;
@@ -80,12 +83,15 @@ vi.mock('vscode', () => ({
     Notification: 15,
   },
   window: {
-    activeTextEditor: undefined,
+    get activeTextEditor() {
+      return vscodeMocks.activeTextEditor;
+    },
     showInputBox: vscodeMocks.showInputBox,
     showQuickPick: vscodeMocks.showQuickPick,
     showInformationMessage: vscodeMocks.showInformationMessage,
     showErrorMessage: vscodeMocks.showErrorMessage,
     showWarningMessage: vscodeMocks.showWarningMessage,
+    setStatusBarMessage: vscodeMocks.setStatusBarMessage,
     withProgress: vscodeMocks.withProgress,
   },
   workspace: {
@@ -172,11 +178,13 @@ function createScratchService(
 describe('registerCommands', () => {
   beforeEach(() => {
     registeredCommands.clear();
+    vscodeMocks.activeTextEditor = undefined;
     showInputBox.mockReset();
     showQuickPick.mockReset();
     showInformationMessage.mockReset();
     showErrorMessage.mockReset();
     showWarningMessage.mockReset();
+    setStatusBarMessage.mockReset();
     withProgress.mockClear();
     executeCommand.mockReset();
   });
@@ -380,6 +388,73 @@ describe('registerCommands', () => {
     );
   });
 
+  it('uses the active connection name in the picker title for toolbar connection switching', async () => {
+    const activeConnection = createTrinoConnection({
+      id: 'mysql-1',
+      name: 'Mysql Local',
+      driver: 'mysql' as const,
+      settings: {
+        host: 'localhost',
+        port: 3306,
+        ssl: true,
+      },
+    });
+    const selectedConnection = createTrinoConnection({
+      id: 'mysql-2',
+      name: 'Mysql Read Replica',
+      driver: 'mysql' as const,
+      settings: {
+        host: 'replica.local',
+        port: 3306,
+        ssl: true,
+      },
+    });
+
+    registerCommands(
+      {
+        getConnections: vi.fn().mockReturnValue([activeConnection, selectedConnection]),
+        getActiveConnection: vi.fn().mockReturnValue(activeConnection),
+        setActiveConnection: vi.fn().mockResolvedValue(undefined),
+        getPassword: vi.fn().mockResolvedValue(undefined),
+      } as unknown as import('../src/managers/connectionManager').ConnectionManager,
+      {
+        connect: vi.fn().mockResolvedValue(undefined),
+        getDriverDisplayName: vi.fn().mockReturnValue('MySQL'),
+      } as unknown as import('../src/managers/driverManager').DriverManager,
+      {
+        refresh: vi.fn(),
+      } as unknown as import('../src/providers/connectionTreeProvider').ConnectionTreeProvider,
+      createConnectionFormManager(),
+      {} as import('../src/native/nativeBinding').NativeBinding,
+      { executeEditorQuery: vi.fn() } as unknown as import('../src/query/executionManager').QueryExecutionManager,
+      createQueryParametersManager(),
+      createResultViewManager(),
+      createScratchService(),
+    );
+
+    showQuickPick.mockResolvedValueOnce({
+      label: selectedConnection.name,
+      description: 'replica.local:3306',
+      connection: selectedConnection,
+    });
+
+    await registeredCommands.get(COMMANDS.connectToolbarMySql)?.();
+
+    expect(showQuickPick).toHaveBeenCalledWith(
+      expect.arrayContaining([
+        expect.objectContaining({
+          label: 'Add new connection',
+          description: 'Create and save a connection',
+          detail: 'Stored in DBeagle settings, password kept in SecretStorage',
+          connection: 'create',
+        }),
+      ]),
+      expect.objectContaining({
+        title: 'Select a DBeagle connection (current: Mysql Local)',
+      }),
+    );
+  });
+
   it('finishes the connect flow even if the success notification remains open', async () => {
     const selectedConnection = createTrinoConnection({
       settings: {
@@ -468,6 +543,129 @@ describe('registerCommands', () => {
     expect(connectionFormManager.openCreate).toHaveBeenCalledWith({ preferSaveAndConnect: true });
     expect(connect).not.toHaveBeenCalled();
     expect(setActiveConnection).not.toHaveBeenCalled();
+  });
+
+  it('shows successful query completion in the status bar for a short time', async () => {
+    const activeConnection = createTrinoConnection();
+    const executeEditorQuery = vi.fn().mockResolvedValue({
+      outcome: 'success',
+      message: 'Query complete. Streamed 180 rows in 490ms.',
+    });
+    vscodeMocks.activeTextEditor = {
+      document: {
+        languageId: 'sql',
+      },
+    };
+
+    registerCommands(
+      {
+        getActiveConnection: vi.fn().mockReturnValue(activeConnection),
+      } as unknown as import('../src/managers/connectionManager').ConnectionManager,
+      {} as unknown as import('../src/managers/driverManager').DriverManager,
+      {} as unknown as import('../src/providers/connectionTreeProvider').ConnectionTreeProvider,
+      createConnectionFormManager(),
+      {} as import('../src/native/nativeBinding').NativeBinding,
+      { executeEditorQuery } as unknown as import('../src/query/executionManager').QueryExecutionManager,
+      createQueryParametersManager(),
+      createResultViewManager(),
+      createScratchService(),
+    );
+
+    await registeredCommands.get(COMMANDS.runQuery)?.();
+
+    expect(executeEditorQuery).toHaveBeenCalledWith(
+      vscodeMocks.activeTextEditor,
+      activeConnection,
+      expect.any(Object),
+    );
+    expect(setStatusBarMessage).toHaveBeenCalledWith(
+      'Query complete. Streamed 180 rows in 490ms.',
+      2500,
+    );
+    expect(showInformationMessage).not.toHaveBeenCalled();
+    expect(showErrorMessage).not.toHaveBeenCalled();
+  });
+
+  it('keeps failed query messages visible a bit longer in the status bar', async () => {
+    const activeConnection = createTrinoConnection();
+    const executeEditorQuery = vi.fn().mockResolvedValue({
+      outcome: 'failed',
+      message: 'Query failed for Warehouse. syntax error at or near FROM.',
+    });
+    vscodeMocks.activeTextEditor = {
+      document: {
+        languageId: 'sql',
+      },
+    };
+
+    registerCommands(
+      {
+        getActiveConnection: vi.fn().mockReturnValue(activeConnection),
+      } as unknown as import('../src/managers/connectionManager').ConnectionManager,
+      {} as unknown as import('../src/managers/driverManager').DriverManager,
+      {} as unknown as import('../src/providers/connectionTreeProvider').ConnectionTreeProvider,
+      createConnectionFormManager(),
+      {} as import('../src/native/nativeBinding').NativeBinding,
+      { executeEditorQuery } as unknown as import('../src/query/executionManager').QueryExecutionManager,
+      createQueryParametersManager(),
+      createResultViewManager(),
+      createScratchService(),
+    );
+
+    await registeredCommands.get(COMMANDS.runQuery)?.();
+
+    expect(setStatusBarMessage).toHaveBeenCalledWith(
+      'Query failed for Warehouse. syntax error at or near FROM.',
+      5000,
+    );
+    expect(showErrorMessage).not.toHaveBeenCalled();
+  });
+
+  it('disposes the previous query status message before showing a new one', async () => {
+    const activeConnection = createTrinoConnection();
+    const executeEditorQuery = vi.fn()
+      .mockResolvedValueOnce({
+        outcome: 'failed',
+        message: 'Query failed for Warehouse. network timeout.',
+      })
+      .mockResolvedValueOnce({
+        outcome: 'success',
+        message: 'Query complete. Streamed 2 rows in 25ms.',
+      });
+    const firstStatusMessage = {
+      dispose: vi.fn(),
+    };
+    const secondStatusMessage = {
+      dispose: vi.fn(),
+    };
+    setStatusBarMessage
+      .mockReturnValueOnce(firstStatusMessage)
+      .mockReturnValueOnce(secondStatusMessage);
+    vscodeMocks.activeTextEditor = {
+      document: {
+        languageId: 'sql',
+      },
+    };
+
+    registerCommands(
+      {
+        getActiveConnection: vi.fn().mockReturnValue(activeConnection),
+      } as unknown as import('../src/managers/connectionManager').ConnectionManager,
+      {} as unknown as import('../src/managers/driverManager').DriverManager,
+      {} as unknown as import('../src/providers/connectionTreeProvider').ConnectionTreeProvider,
+      createConnectionFormManager(),
+      {} as import('../src/native/nativeBinding').NativeBinding,
+      { executeEditorQuery } as unknown as import('../src/query/executionManager').QueryExecutionManager,
+      createQueryParametersManager(),
+      createResultViewManager(),
+      createScratchService(),
+    );
+
+    await registeredCommands.get(COMMANDS.runQuery)?.();
+    await registeredCommands.get(COMMANDS.runQuery)?.();
+
+    expect(firstStatusMessage.dispose).toHaveBeenCalledTimes(1);
+    expect(secondStatusMessage.dispose).not.toHaveBeenCalled();
   });
 
   it('previews a table from the connection tree', async () => {
