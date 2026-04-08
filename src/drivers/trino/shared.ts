@@ -210,11 +210,6 @@ export function buildQuery(config: ConnectionConfig, sql: string): TrinoQuery {
   };
 }
 
-export function buildLimitedSql(sql: string, rowLimit: number): string {
-  const trimmed = sql.trim().replace(/;+\s*$/, '');
-  return `SELECT * FROM (${trimmed}) AS dbeagle_limited_query LIMIT ${rowLimit}`;
-}
-
 export function inferTableType(value: unknown): 'table' | 'view' {
   return String(value).toUpperCase() === 'VIEW' ? 'view' : 'table';
 }

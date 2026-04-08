@@ -6,6 +6,11 @@ export type ConnectionFormAction = 'test' | 'save' | 'saveAndConnect';
 
 export type ConnectionFormPasswordMode = 'preserve' | 'set' | 'clear';
 
+export interface ConnectionFormDriverOption {
+  readonly value: ConnectionDriverId;
+  readonly label: string;
+}
+
 export interface ConnectionFormValues {
   readonly name: string;
   readonly driver: ConnectionDriverId;
@@ -34,6 +39,20 @@ export interface ConnectionFormActionLabelSet {
   readonly saveAndConnect: string;
 }
 
+export interface ConnectionFormFieldDescriptor {
+  readonly label: string;
+  readonly visible: boolean;
+  readonly helpText?: string;
+}
+
+export interface ConnectionFormFieldPresentation {
+  readonly catalog: ConnectionFormFieldDescriptor;
+  readonly schema: ConnectionFormFieldDescriptor;
+  readonly sslLabel: string;
+  readonly headers: ConnectionFormFieldDescriptor;
+  readonly properties: ConnectionFormFieldDescriptor;
+}
+
 export interface ConnectionFormInitializeMessage {
   readonly type: 'initialize';
   readonly mode: ConnectionFormMode;
@@ -41,9 +60,11 @@ export interface ConnectionFormInitializeMessage {
   readonly description: string;
   readonly driverLabel: string;
   readonly driverLocked: boolean;
+  readonly driverOptions: readonly ConnectionFormDriverOption[];
   readonly preferredAction: Extract<ConnectionFormAction, 'save' | 'saveAndConnect'>;
   readonly passwordOptions: readonly ConnectionFormPasswordOption[];
   readonly actionLabels: ConnectionFormActionLabelSet;
+  readonly fields: ConnectionFormFieldPresentation;
   readonly form: ConnectionFormValues;
   readonly advancedInitiallyExpanded: boolean;
 }

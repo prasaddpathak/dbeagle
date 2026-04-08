@@ -2,6 +2,8 @@ import { DEFAULT_DRIVER_ID, getDriverDisplayName } from '../../src/drivers/descr
 import type {
   ConnectionFormAction,
   ConnectionFormActionLabelSet,
+  ConnectionFormDriverOption,
+  ConnectionFormFieldPresentation,
   ConnectionFormPasswordOption,
   ConnectionFormValues,
 } from '../../src/connectionForm/protocol';
@@ -18,6 +20,8 @@ export interface AppState {
   readonly description: string;
   readonly driverLabel: string;
   readonly driverLocked: boolean;
+  readonly driverOptions: readonly ConnectionFormDriverOption[];
+  readonly fields: ConnectionFormFieldPresentation;
   readonly preferredAction: 'save' | 'saveAndConnect';
   readonly passwordOptions: readonly ConnectionFormPasswordOption[];
   readonly form: ConnectionFormValues;
@@ -48,6 +52,33 @@ export const defaultState: AppState = {
   description: 'Loading connection form...',
   driverLabel: getDriverDisplayName(DEFAULT_DRIVER_ID),
   driverLocked: true,
+  driverOptions: [
+    {
+      value: DEFAULT_DRIVER_ID,
+      label: getDriverDisplayName(DEFAULT_DRIVER_ID),
+    },
+  ],
+  fields: {
+    catalog: {
+      label: 'Catalog',
+      visible: true,
+    },
+    schema: {
+      label: 'Schema',
+      visible: true,
+    },
+    sslLabel: 'Use HTTPS / SSL',
+    headers: {
+      label: 'Headers',
+      visible: true,
+      helpText: 'One entry per line in key=value format.',
+    },
+    properties: {
+      label: 'Session properties',
+      visible: true,
+      helpText: 'One entry per line in key=value format.',
+    },
+  },
   preferredAction: 'save',
   passwordOptions: [],
   form: {

@@ -32,14 +32,6 @@ export function formatPreview(rows: readonly (readonly unknown[])[], columns: re
   return `${header}\n${body}`;
 }
 
-export function escapeSqlIdentifier(value: string): string {
-  return `"${value.replaceAll('"', '""')}"`;
-}
-
-export function buildQualifiedTableName(catalog: string, schema: string, table: string): string {
-  return [catalog, schema, table].map(escapeSqlIdentifier).join('.');
-}
-
 export function isLikelySqlDocument(document: TextDocument): boolean {
   return getSupportedSqlLanguageIds().includes(document.languageId);
 }

@@ -7,6 +7,7 @@ import { COMMANDS, VIEW_IDS } from './constants';
 import { getSupportedSqlLanguageIds } from './drivers/descriptors';
 import { DriverRegistry } from './drivers/registry';
 import { TrinoDriver } from './drivers/trinoDriver';
+import { UnsupportedDriver } from './drivers/unsupportedDriver';
 import { ConnectionManager } from './managers/connectionManager';
 import { DriverManager } from './managers/driverManager';
 import { ConnectionTreeProvider } from './providers/connectionTreeProvider';
@@ -32,7 +33,12 @@ export async function activate(context: ExtensionContext): Promise<void> {
   const nativeBinding = initializeNativeBinding(configuration.nativeThreads);
   initializeSqlParser();
   const connectionManager = new ConnectionManager(context);
-  const driverRegistry = new DriverRegistry([new TrinoDriver()]);
+  const driverRegistry = new DriverRegistry([
+    new TrinoDriver(),
+    new UnsupportedDriver('postgres'),
+    new UnsupportedDriver('mysql'),
+    new UnsupportedDriver('mssql'),
+  ]);
   const driverManager = new DriverManager(connectionManager, driverRegistry);
   const connectionTreeProvider = new ConnectionTreeProvider(connectionManager, driverManager, context.extensionUri);
   const connectionFormManager = new ConnectionFormManager(

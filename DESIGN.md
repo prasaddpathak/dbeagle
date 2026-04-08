@@ -41,6 +41,18 @@ Webviews
   └─ results grid / chart
 ```
 
+## Shared Namespace Model
+
+DBeagle currently standardizes database metadata as `catalog -> schema -> table` in the shared tree, completion snapshot, and schema-scope model.
+
+- Trino maps directly to that shape.
+- PostgreSQL maps the connected database into the shared `catalog` slot and keeps schemas as-is.
+- SQL Server maps database and schema directly into the shared model.
+- Vertica follows the same database/schema shape.
+- MySQL is the outlier because databases and schemas are effectively the same namespace. The shared model stays in place for now, and the dedicated MySQL phase will finalize whether that should surface as a synthetic level or a collapsed tree experience.
+
+This decision keeps the current metadata APIs stable while making the driver-specific mapping explicit instead of implicit in scattered call sites.
+
 ## Result Flow
 
 1. Query text is selected or derived from the active SQL editor.

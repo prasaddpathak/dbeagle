@@ -9,7 +9,6 @@ import {
   getConnectionTimeoutSeconds,
 } from '../types/connections';
 import {
-  buildQualifiedTableName,
   formatDuration,
   formatPreview,
   isConnectionTreeRefreshArg,
@@ -139,8 +138,15 @@ export function registerSchemaCommands(
         return;
       }
 
-      const qualifiedTableName = buildQualifiedTableName(value.catalog, value.schema, value.table);
-      const previewSql = `SELECT * FROM ${qualifiedTableName} LIMIT 100`;
+      const previewSql = driverManager.buildTablePreviewSql(
+        connection,
+        {
+          catalog: value.catalog,
+          schema: value.schema,
+          table: value.table,
+        },
+        100,
+      );
 
       try {
         const result = await window.withProgress(

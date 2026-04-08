@@ -498,6 +498,7 @@ describe('registerCommands', () => {
       {
         execute,
         createBoundedQueryRequest,
+        buildTablePreviewSql: vi.fn().mockReturnValue('SELECT * FROM "sales"."analytics"."orders" LIMIT 100'),
         getDriver: vi.fn().mockReturnValue({ displayName: 'Trino' }),
         getDriverDisplayName: vi.fn().mockReturnValue('Trino'),
       } as unknown as import('../src/managers/driverManager').DriverManager,

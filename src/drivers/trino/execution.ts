@@ -8,7 +8,6 @@ import type {
   StreamQueryRequest,
 } from '../interfaces';
 import {
-  buildLimitedSql,
   buildQuery,
   toColumns,
   toPage,
@@ -34,13 +33,9 @@ export async function executeTrinoQuery(options: {
 }): Promise<QueryResult> {
   const connection = requireTrinoDatabaseConnection(options.connection);
   const timeoutSeconds = options.request.timeoutSeconds ?? connection.config.settings.timeoutSeconds;
-  const querySql =
-    options.request.purpose === 'preview' || options.request.purpose === 'chart'
-      ? buildLimitedSql(options.request.sql, options.request.rowLimit)
-      : options.request.sql;
 
   return withClientTimeout(options.state, timeoutSeconds, async () => {
-    const iterator = await options.state.client.query(buildQuery(connection.config, querySql));
+    const iterator = await options.state.client.query(buildQuery(connection.config, options.request.sql));
     const lifecycle = createQueryLifecycle(undefined, timeoutSeconds);
     const columnsFallback: QueryResult['columns'] = [];
     const rows: (readonly unknown[])[] = [];

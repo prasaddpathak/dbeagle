@@ -314,7 +314,13 @@ export function renderApp(state: AppState): string {
             <div class="field span-2">
               <label for="driver">Driver</label>
               <select id="driver" ${state.driverLocked ? 'disabled' : ''}>
-                <option value="${escapeHtml(state.form.driver)}" selected>${escapeHtml(state.driverLabel)}</option>
+                ${state.driverOptions
+                  .map((option) => `
+                    <option value="${escapeHtml(option.value)}" ${option.value === state.form.driver ? 'selected' : ''}>
+                      ${escapeHtml(option.label)}
+                    </option>
+                  `)
+                  .join('')}
               </select>
             </div>
 
@@ -341,21 +347,29 @@ export function renderApp(state: AppState): string {
               <input id="user" type="text" value="${escapeHtml(state.form.user)}" autocomplete="off" />
             </div>
 
-            <div class="field">
-              <label for="catalog">Catalog</label>
-              <input id="catalog" type="text" value="${escapeHtml(state.form.catalog)}" autocomplete="off" />
-            </div>
+            ${state.fields.catalog.visible
+              ? `
+                <div class="field">
+                  <label for="catalog">${escapeHtml(state.fields.catalog.label)}</label>
+                  <input id="catalog" type="text" value="${escapeHtml(state.form.catalog)}" autocomplete="off" />
+                </div>
+              `
+              : ''}
 
-            <div class="field">
-              <label for="schema">Schema</label>
-              <input id="schema" type="text" value="${escapeHtml(state.form.schema)}" autocomplete="off" />
-            </div>
+            ${state.fields.schema.visible
+              ? `
+                <div class="field">
+                  <label for="schema">${escapeHtml(state.fields.schema.label)}</label>
+                  <input id="schema" type="text" value="${escapeHtml(state.form.schema)}" autocomplete="off" />
+                </div>
+              `
+              : ''}
 
             <div class="field span-2">
               <label for="ssl">Transport</label>
               <label class="checkbox-row">
                 <input id="ssl" type="checkbox" ${state.form.ssl ? 'checked' : ''} />
-                <span>Use HTTPS / SSL</span>
+                <span>${escapeHtml(state.fields.sslLabel)}</span>
               </label>
             </div>
           </div>
@@ -394,19 +408,27 @@ export function renderApp(state: AppState): string {
 
               <div class="field"></div>
 
-              <div class="field">
-                <label for="headers">Headers</label>
-                <textarea id="headers" spellcheck="false">${escapeHtml(state.form.headers)}</textarea>
-                <div class="field-help">One entry per line in key=value format.</div>
-                ${renderFieldError('headers')}
-              </div>
+              ${state.fields.headers.visible
+                ? `
+                  <div class="field">
+                    <label for="headers">${escapeHtml(state.fields.headers.label)}</label>
+                    <textarea id="headers" spellcheck="false">${escapeHtml(state.form.headers)}</textarea>
+                    ${state.fields.headers.helpText ? `<div class="field-help">${escapeHtml(state.fields.headers.helpText)}</div>` : ''}
+                    ${renderFieldError('headers')}
+                  </div>
+                `
+                : ''}
 
-              <div class="field">
-                <label for="properties">Session properties</label>
-                <textarea id="properties" spellcheck="false">${escapeHtml(state.form.properties)}</textarea>
-                <div class="field-help">One entry per line in key=value format.</div>
-                ${renderFieldError('properties')}
-              </div>
+              ${state.fields.properties.visible
+                ? `
+                  <div class="field">
+                    <label for="properties">${escapeHtml(state.fields.properties.label)}</label>
+                    <textarea id="properties" spellcheck="false">${escapeHtml(state.form.properties)}</textarea>
+                    ${state.fields.properties.helpText ? `<div class="field-help">${escapeHtml(state.fields.properties.helpText)}</div>` : ''}
+                    ${renderFieldError('properties')}
+                  </div>
+                `
+                : ''}
             </div>
           `
             : ''}

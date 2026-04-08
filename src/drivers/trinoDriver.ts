@@ -10,8 +10,10 @@ import type {
   QueryResultPage,
   SchemaInfo,
   StreamQueryRequest,
+  TableReference,
   TableInfo,
 } from './interfaces';
+import { buildLimitedSql, buildTablePreviewSql } from './sqlHelpers';
 import { executeTrinoQuery, streamTrinoQuery } from './trino/execution';
 import { requireTrinoConnectionConfig } from './trino/config';
 import { loadCatalogs, loadColumns, loadSchemaColumns, loadSchemas, loadTables } from './trino/metadata';
@@ -31,6 +33,14 @@ export class TrinoDriver implements DatabaseDriver {
 
   private readonly runtimeStates = new Map<string, TrinoRuntimeState>();
   private readonly inFlightConnections = new Map<string, Promise<DatabaseConnection>>();
+
+  buildLimitedSql(sql: string, rowLimit: number): string {
+    return buildLimitedSql(this.id, sql, rowLimit);
+  }
+
+  buildTablePreviewSql(table: TableReference, rowLimit: number): string {
+    return buildTablePreviewSql(this.id, table, rowLimit);
+  }
 
   async connect(config: ConnectionConfig): Promise<DatabaseConnection> {
     const inFlightConnection = this.inFlightConnections.get(config.id);
@@ -71,10 +81,17 @@ export class TrinoDriver implements DatabaseDriver {
 
   async execute(connection: DatabaseConnection, request: BoundedQueryRequest): Promise<QueryResult> {
     const state = this.requireRuntimeState(connection);
+    const resolvedRequest =
+      request.purpose === 'preview' || request.purpose === 'chart'
+        ? {
+            ...request,
+            sql: this.buildLimitedSql(request.sql, request.rowLimit),
+          }
+        : request;
     return executeTrinoQuery({
       state,
       connection,
-      request,
+      request: resolvedRequest,
       cancelQuery: (queryId) => this.cancel(connection, queryId),
     });
   }

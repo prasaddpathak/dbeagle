@@ -15,8 +15,12 @@ import {
   ConnectionDraft,
   ConnectionPasswordUpdate,
   ConnectionSchemaSelection,
+  MssqlConnectionSettings,
+  MySqlConnectionSettings,
+  PostgresConnectionSettings,
   StoredConnectionConfig,
   TrinoConnectionSettings,
+  VerticaConnectionSettings,
   isConnectionDriverId,
 } from '../types/connections';
 
@@ -84,6 +88,83 @@ function sanitizeTrinoSettings(value: unknown): TrinoConnectionSettings | undefi
   };
 }
 
+function sanitizeBasicDatabaseSettings(
+  value: unknown,
+  options: { readonly allowSchema: boolean },
+): {
+  readonly host: string;
+  readonly port: number;
+  readonly database?: string;
+  readonly schema?: string;
+  readonly user?: string;
+  readonly ssl: boolean;
+  readonly timeoutSeconds?: number;
+} | undefined {
+  if (!isRecord(value)) {
+    return undefined;
+  }
+
+  const {
+    host,
+    port,
+    database,
+    schema,
+    user,
+    ssl,
+    timeoutSeconds,
+  } = value;
+
+  if (
+    typeof host !== 'string' ||
+    typeof port !== 'number' ||
+    typeof ssl !== 'boolean'
+  ) {
+    return undefined;
+  }
+
+  if (
+    (database !== undefined && typeof database !== 'string') ||
+    (user !== undefined && typeof user !== 'string') ||
+    (timeoutSeconds !== undefined && typeof timeoutSeconds !== 'number')
+  ) {
+    return undefined;
+  }
+
+  if (options.allowSchema) {
+    if (schema !== undefined && typeof schema !== 'string') {
+      return undefined;
+    }
+  } else if (schema !== undefined) {
+    return undefined;
+  }
+
+  return {
+    host,
+    port,
+    database,
+    ...(options.allowSchema ? { schema } : {}),
+    user,
+    ssl,
+    timeoutSeconds,
+  };
+}
+
+function sanitizePostgresSettings(value: unknown): PostgresConnectionSettings | undefined {
+  return sanitizeBasicDatabaseSettings(value, { allowSchema: true }) as PostgresConnectionSettings | undefined;
+}
+
+function sanitizeMySqlSettings(value: unknown): MySqlConnectionSettings | undefined {
+  return sanitizeBasicDatabaseSettings(value, { allowSchema: false }) as MySqlConnectionSettings | undefined;
+}
+
+function sanitizeMssqlSettings(value: unknown): MssqlConnectionSettings | undefined {
+  return sanitizeBasicDatabaseSettings(value, { allowSchema: true }) as MssqlConnectionSettings | undefined;
+}
+
+function sanitizeVerticaSettings(value: unknown): VerticaConnectionSettings | undefined {
+  return sanitizeBasicDatabaseSettings(value, { allowSchema: true }) as VerticaConnectionSettings | undefined;
+}
+
 function parseStoredConnections(value: unknown): {
   readonly connections: StoredConnectionConfig[];
   readonly invalidCount: number;
@@ -115,9 +196,15 @@ function parseStoredConnections(value: unknown): {
     const settings =
       candidate.driver === 'trino'
         ? sanitizeTrinoSettings(candidate.settings)
-        : isRecord(candidate.settings)
-          ? candidate.settings
-          : undefined;
+        : candidate.driver === 'postgres'
+          ? sanitizePostgresSettings(candidate.settings)
+          : candidate.driver === 'mysql'
+            ? sanitizeMySqlSettings(candidate.settings)
+            : candidate.driver === 'mssql'
+              ? sanitizeMssqlSettings(candidate.settings)
+              : candidate.driver === 'vertica'
+                ? sanitizeVerticaSettings(candidate.settings)
+                : undefined;
     if (!settings) {
       invalidCount += 1;
       return [];

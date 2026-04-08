@@ -1,12 +1,20 @@
 import type { ConnectionConfig } from '../drivers/interfaces';
 import {
+  getDriverConnectionFormDescriptor,
   getDefaultConnectionFormDriverId,
   getDriverDescriptor,
   getDriverDisplayName,
   supportsConnectionForm,
 } from '../drivers/descriptors';
 import type { ConnectionDraft, ConnectionPasswordUpdate, StoredConnectionConfig } from '../types/connections';
+import {
+  getConnectionCatalog,
+  getConnectionSchema,
+  getConnectionTimeoutSeconds,
+} from '../types/connections';
 import type {
+  ConnectionFormDriverOption,
+  ConnectionFormFieldPresentation,
   ConnectionFormInitializeMessage,
   ConnectionFormMode,
   ConnectionFormPasswordMode,
@@ -28,6 +36,38 @@ export interface ParsedConnectionForm {
   readonly draft: ConnectionDraft;
   readonly passwordUpdate: ConnectionPasswordUpdate;
   readonly resolvedPassword: string | undefined;
+}
+
+function getLockedConnectionFormDriverOption(driver: ConnectionFormValues['driver']): ConnectionFormDriverOption {
+  return {
+    value: driver,
+    label: getDriverDisplayName(driver),
+  };
+}
+
+function buildFieldPresentation(driver: ConnectionFormValues['driver']): ConnectionFormFieldPresentation {
+  const descriptor = getDriverConnectionFormDescriptor(driver);
+  return {
+    catalog: {
+      label: descriptor.catalogLabel,
+      visible: descriptor.showCatalog,
+    },
+    schema: {
+      label: descriptor.schemaLabel,
+      visible: descriptor.showSchema,
+    },
+    sslLabel: descriptor.sslLabel,
+    headers: {
+      label: descriptor.headersLabel,
+      visible: descriptor.showHeaders,
+      helpText: descriptor.headersHelpText,
+    },
+    properties: {
+      label: descriptor.propertiesLabel,
+      visible: descriptor.showProperties,
+      helpText: descriptor.propertiesHelpText,
+    },
+  };
 }
 
 export function sanitizeOptionalString(value: string): string | undefined {
@@ -176,32 +216,30 @@ export function buildInitialValues(
   connection: Partial<StoredConnectionConfig>,
   passwordMode: ConnectionFormPasswordMode,
 ): ConnectionFormValues {
-  const driver =
-    connection.driver && supportsConnectionForm(connection.driver)
-      ? connection.driver
-      : getDefaultConnectionFormDriverId();
+  const driver = connection.driver ?? getDefaultConnectionFormDriverId();
   const descriptor = getDriverDescriptor(driver);
-  const settings = connection.driver === 'trino' ? connection.settings : undefined;
+  const settings = connection.settings;
+  const trinoSettings = connection.driver === 'trino' ? connection.settings : undefined;
 
   return {
     name: connection.name ?? '',
     driver,
-    host: connection.driver === 'trino' ? settings?.host ?? '' : '',
+    host: typeof settings?.host === 'string' ? settings.host : '',
     port:
-      connection.driver === 'trino' && typeof settings?.port === 'number'
+      typeof settings?.port === 'number'
         ? String(settings.port)
         : String(descriptor.defaultPort),
-    catalog: connection.driver === 'trino' ? settings?.catalog ?? '' : '',
-    schema: connection.driver === 'trino' ? settings?.schema ?? '' : '',
-    user: connection.driver === 'trino' ? settings?.user ?? '' : '',
+    catalog: connection.driver ? getConnectionCatalog(connection as StoredConnectionConfig) ?? '' : '',
+    schema: connection.driver ? getConnectionSchema(connection as StoredConnectionConfig) ?? '' : '',
+    user: typeof settings?.user === 'string' ? settings.user : '',
     password: '',
     passwordMode,
-    ssl: connection.driver === 'trino' ? settings?.ssl ?? descriptor.defaultSsl : descriptor.defaultSsl,
-    headers: connection.driver === 'trino' ? formatRecordInput(settings?.headers) : '',
-    properties: connection.driver === 'trino' ? formatRecordInput(settings?.properties) : '',
+    ssl: typeof settings?.ssl === 'boolean' ? settings.ssl : descriptor.defaultSsl,
+    headers: formatRecordInput(trinoSettings?.headers),
+    properties: formatRecordInput(trinoSettings?.properties),
     timeoutSeconds:
-      connection.driver === 'trino' && typeof settings?.timeoutSeconds === 'number'
-        ? String(settings.timeoutSeconds)
+      connection.driver && typeof getConnectionTimeoutSeconds(connection as StoredConnectionConfig) === 'number'
+        ? String(getConnectionTimeoutSeconds(connection as StoredConnectionConfig))
         : '',
   };
 }
@@ -217,6 +255,7 @@ export function buildInitializeMessage(
     description: options.description,
     driverLabel: getDriverDisplayName(form.driver),
     driverLocked: true,
+    driverOptions: [getLockedConnectionFormDriverOption(form.driver)],
     preferredAction: options.preferredAction,
     passwordOptions: options.passwordOptions,
     actionLabels: {
@@ -224,6 +263,7 @@ export function buildInitializeMessage(
       save: options.mode === 'edit' ? 'Save Changes' : options.mode === 'duplicate' ? 'Save Duplicate' : 'Save Connection',
       saveAndConnect: 'Save and Connect',
     },
+    fields: buildFieldPresentation(form.driver),
     form,
     advancedInitiallyExpanded:
       form.headers.trim().length > 0 || form.properties.trim().length > 0 || form.timeoutSeconds.trim().length > 0,
@@ -276,23 +316,111 @@ export function parseConnectionForm(
       throw new Error('Choose how the password should be handled.');
   }
 
+  const catalog = sanitizeOptionalString(form.catalog);
+  const schema = sanitizeOptionalString(form.schema);
+  const user = sanitizeOptionalString(form.user);
+  const timeoutSeconds = parseTimeoutSeconds(form.timeoutSeconds);
+
   return {
-    draft: {
+    draft: toConnectionDraft(form, {
       name,
-      driver: form.driver,
-      settings: {
-        host,
-        port: parsePort(form.port),
-        catalog: sanitizeOptionalString(form.catalog),
-        schema: sanitizeOptionalString(form.schema),
-        user: sanitizeOptionalString(form.user),
-        ssl: form.ssl,
-        headers: parseRecordInput('Header', form.headers),
-        properties: parseRecordInput('Session property', form.properties),
-        timeoutSeconds: parseTimeoutSeconds(form.timeoutSeconds),
-      },
-    },
+      host,
+      port: parsePort(form.port),
+      catalog,
+      schema,
+      user,
+      ssl: form.ssl,
+      timeoutSeconds,
+    }),
     passwordUpdate,
     resolvedPassword,
   };
+}
+
+function toConnectionDraft(
+  form: Pick<ConnectionFormValues, 'driver' | 'headers' | 'properties'>,
+  values: {
+    readonly name: string;
+    readonly host: string;
+    readonly port: number;
+    readonly catalog?: string;
+    readonly schema?: string;
+    readonly user?: string;
+    readonly ssl: boolean;
+    readonly timeoutSeconds?: number;
+  },
+): ConnectionDraft {
+  switch (form.driver) {
+    case 'trino':
+      return {
+        name: values.name,
+        driver: form.driver,
+        settings: {
+          host: values.host,
+          port: values.port,
+          catalog: values.catalog,
+          schema: values.schema,
+          user: values.user,
+          ssl: values.ssl,
+          headers: parseRecordInput('Header', form.headers),
+          properties: parseRecordInput('Session property', form.properties),
+          timeoutSeconds: values.timeoutSeconds,
+        },
+      };
+    case 'postgres':
+      return {
+        name: values.name,
+        driver: form.driver,
+        settings: {
+          host: values.host,
+          port: values.port,
+          database: values.catalog,
+          schema: values.schema,
+          user: values.user,
+          ssl: values.ssl,
+          timeoutSeconds: values.timeoutSeconds,
+        },
+      };
+    case 'mysql':
+      return {
+        name: values.name,
+        driver: form.driver,
+        settings: {
+          host: values.host,
+          port: values.port,
+          database: values.catalog,
+          user: values.user,
+          ssl: values.ssl,
+          timeoutSeconds: values.timeoutSeconds,
+        },
+      };
+    case 'mssql':
+      return {
+        name: values.name,
+        driver: form.driver,
+        settings: {
+          host: values.host,
+          port: values.port,
+          database: values.catalog,
+          schema: values.schema,
+          user: values.user,
+          ssl: values.ssl,
+          timeoutSeconds: values.timeoutSeconds,
+        },
+      };
+    case 'vertica':
+      return {
+        name: values.name,
+        driver: form.driver,
+        settings: {
+          host: values.host,
+          port: values.port,
+          database: values.catalog,
+          schema: values.schema,
+          user: values.user,
+          ssl: values.ssl,
+          timeoutSeconds: values.timeoutSeconds,
+        },
+      };
+  }
 }

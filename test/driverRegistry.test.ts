@@ -10,6 +10,9 @@ function createDriver(id: DatabaseDriver['id']): DatabaseDriver {
     features: {
       supportsCancellation: true,
     },
+    buildLimitedSql: (sql, rowLimit) => `${sql} LIMIT ${rowLimit}`,
+    buildTablePreviewSql: ({ catalog, schema, table }, rowLimit) =>
+      `SELECT * FROM ${catalog}.${schema}.${table} LIMIT ${rowLimit}`,
     connect: async () => ({
       id: 'connection-1',
       driver: id,
@@ -17,9 +20,11 @@ function createDriver(id: DatabaseDriver['id']): DatabaseDriver {
         id: 'stored-1',
         name: 'Test',
         driver: id,
-        host: 'localhost',
-        port: 8080,
-        ssl: false,
+        settings: {
+          host: 'localhost',
+          port: 8080,
+          ssl: false,
+        },
       },
       connectedAt: new Date(0).toISOString(),
     }),
