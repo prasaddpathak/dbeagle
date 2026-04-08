@@ -67,6 +67,10 @@ interface CursorReadResult {
   readonly result: QueryArrayResult<unknown[]>;
 }
 
+interface PostgresBoundedQueryRequest extends BoundedQueryRequest {
+  readonly values?: readonly unknown[];
+}
+
 const POSTGRES_TYPE_NAMES = new Map<number, string>(
   Object.entries(pgTypes.builtins).map(([name, oid]) => [
     oid,
@@ -130,10 +134,15 @@ function buildClientConfig(config: PostgresConnectionConfig): ClientConfig {
   };
 }
 
-function buildMetadataRequest(connection: PostgresDatabaseConnection, sql: string): BoundedQueryRequest {
+function buildMetadataRequest(
+  connection: PostgresDatabaseConnection,
+  sql: string,
+  values?: readonly unknown[],
+): PostgresBoundedQueryRequest {
   return {
     kind: 'bounded',
     sql,
+    values,
     rowLimit: 10_000,
     purpose: 'metadata',
     timeoutSeconds: connection.config.settings.timeoutSeconds,
@@ -627,10 +636,11 @@ export class PostgresDriver implements DatabaseDriver {
         state.connection,
         "SELECT schema_name " +
           "FROM information_schema.schemata " +
-          `WHERE catalog_name = '${state.resolvedDatabase.replaceAll("'", "''")}' ` +
+          'WHERE catalog_name = $1 ' +
           "AND schema_name NOT LIKE 'pg_toast%' " +
           "AND schema_name NOT LIKE 'pg_temp_%' " +
           'ORDER BY schema_name',
+        [state.resolvedDatabase],
       ),
     );
 
@@ -656,10 +666,11 @@ export class PostgresDriver implements DatabaseDriver {
         state.connection,
         'SELECT table_name, table_type ' +
           'FROM information_schema.tables ' +
-          `WHERE table_catalog = '${state.resolvedDatabase.replaceAll("'", "''")}' ` +
-          `AND table_schema = '${schema.replaceAll("'", "''")}' ` +
+          'WHERE table_catalog = $1 ' +
+          'AND table_schema = $2 ' +
           "AND table_type IN ('BASE TABLE', 'VIEW') " +
           'ORDER BY table_name',
+        [state.resolvedDatabase, schema],
       ),
     );
 
@@ -696,9 +707,10 @@ export class PostgresDriver implements DatabaseDriver {
         state.connection,
         'SELECT table_name, column_name, data_type, is_nullable ' +
           'FROM information_schema.columns ' +
-          `WHERE table_catalog = '${state.resolvedDatabase.replaceAll("'", "''")}' ` +
-          `AND table_schema = '${schema.replaceAll("'", "''")}' ` +
+          'WHERE table_catalog = $1 ' +
+          'AND table_schema = $2 ' +
           'ORDER BY table_name, ordinal_position',
+        [state.resolvedDatabase, schema],
       ),
     );
 
@@ -740,10 +752,11 @@ export class PostgresDriver implements DatabaseDriver {
         state.connection,
         'SELECT column_name, data_type, is_nullable ' +
           'FROM information_schema.columns ' +
-          `WHERE table_catalog = '${state.resolvedDatabase.replaceAll("'", "''")}' ` +
-          `AND table_schema = '${schema.replaceAll("'", "''")}' ` +
-          `AND table_name = '${table.replaceAll("'", "''")}' ` +
+          'WHERE table_catalog = $1 ' +
+          'AND table_schema = $2 ' +
+          'AND table_name = $3 ' +
           'ORDER BY ordinal_position',
+        [state.resolvedDatabase, schema, table],
       ),
     );
 
@@ -769,7 +782,7 @@ export class PostgresDriver implements DatabaseDriver {
 
   private async runBoundedQuery(
     state: PostgresRuntimeState,
-    request: BoundedQueryRequest,
+    request: PostgresBoundedQueryRequest,
   ): Promise<QueryResult> {
     const client = (await state.pool.connect()) as PostgresPoolClient;
     const startedAt = Date.now();
@@ -788,7 +801,9 @@ export class PostgresDriver implements DatabaseDriver {
     try {
       await applySessionSettings(client, state, request.timeoutSeconds);
       lifecycle = createQueryLifecycle(undefined, request.timeoutSeconds, async () => this.cancel(state.connection, queryId));
-      cursor = client.query(new Cursor<unknown[]>(request.sql, undefined, { rowMode: 'array' }));
+      cursor = client.query(
+        new Cursor<unknown[]>(request.sql, request.values ? [...request.values] : undefined, { rowMode: 'array' }),
+      );
 
       const result = await readCursor(cursor, request.rowLimit + 1);
       if (lifecycle.cancelled) {

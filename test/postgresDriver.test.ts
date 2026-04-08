@@ -15,6 +15,7 @@ type MockSimpleQueryPlan = {
 
 type MockCursorPlan = {
   readonly expectedText: string | RegExp;
+  readonly expectedValues?: readonly unknown[];
   readonly fields?: readonly { readonly name: string; readonly dataTypeID: number }[];
   readonly batches?: readonly (readonly (readonly unknown[])[])[];
   readonly error?: Error;
@@ -54,6 +55,7 @@ class MockDatabaseError extends Error {
 
 class MockCursor<Row = unknown> {
   private readonly queryText: string;
+  private readonly queryValues: readonly unknown[] | undefined;
   private fields: readonly { readonly name: string; readonly dataTypeID: number }[] = [];
   private batches: Array<readonly Row[]> = [];
   private error: Error | undefined;
@@ -62,13 +64,20 @@ class MockCursor<Row = unknown> {
     | ((error: Error | undefined, rows: Row[], result: { readonly fields: readonly { readonly name: string; readonly dataTypeID: number }[] }) => void)
     | undefined;
 
-  constructor(query: string) {
+  constructor(query: string, values?: readonly unknown[]) {
     this.queryText = query;
+    this.queryValues = values ? [...values] : undefined;
   }
 
   attachPlan(plan: MockCursorPlan): void {
     if (!textMatches(this.queryText, plan.expectedText)) {
       throw new Error(`Unexpected cursor SQL.\nExpected: ${String(plan.expectedText)}\nReceived: ${this.queryText}`);
+    }
+
+    if (plan.expectedValues && JSON.stringify(this.queryValues) !== JSON.stringify(plan.expectedValues)) {
+      throw new Error(
+        `Unexpected cursor values.\nExpected: ${JSON.stringify(plan.expectedValues)}\nReceived: ${JSON.stringify(this.queryValues)}`,
+      );
     }
 
     this.fields = plan.fields ?? [{ name: 'value', dataTypeID: 23 }];
@@ -268,26 +277,39 @@ function createConnectionConfig(
   };
 }
 
-function queueHealthCheckClient(result: {
+function queueHealthCheckClient(
+  result: {
   readonly database: string;
   readonly schema: string | null;
-}): void {
-  pooledClientPlans.push({
-    processId: 101,
-    simpleQueries: [
-      {
-        expectedText: 'SELECT current_database() AS database_name, current_schema() AS schema_name',
-        rows: [{ database_name: result.database, schema_name: result.schema }],
-      },
+},
+  options: {
+    readonly configuredSchema?: string | undefined;
+  } = {},
+): void {
+  const configuredSchema = options.configuredSchema ?? result.schema ?? undefined;
+  const simpleQueries: MockSimpleQueryPlan[] = [
+    {
+      expectedText: 'SELECT current_database() AS database_name, current_schema() AS schema_name',
+      rows: [{ database_name: result.database, schema_name: result.schema }],
+    },
+  ];
+
+  if (configuredSchema) {
+    simpleQueries.push(
       {
         expectedText: 'FROM information_schema.schemata',
-        rows: [{ schema_name: result.schema ?? 'public' }],
+        rows: [{ schema_name: configuredSchema }],
       },
       {
         expectedText: "set_config('search_path'",
         rows: [],
       },
-    ],
+    );
+  }
+
+  pooledClientPlans.push({
+    processId: 101,
+    simpleQueries,
   });
 }
 
@@ -423,6 +445,7 @@ describe('PostgresDriver', () => {
         cursorPlans: [
           {
             expectedText: 'FROM information_schema.schemata',
+            expectedValues: ['warehouse'],
             batches: [[['analytics'], ['information_schema']]],
           },
         ],
@@ -442,6 +465,7 @@ describe('PostgresDriver', () => {
         cursorPlans: [
           {
             expectedText: 'FROM information_schema.tables',
+            expectedValues: ['warehouse', 'analytics'],
             batches: [[['orders', 'BASE TABLE'], ['orders_view', 'VIEW']]],
           },
         ],
@@ -461,6 +485,7 @@ describe('PostgresDriver', () => {
         cursorPlans: [
           {
             expectedText: 'ORDER BY table_name, ordinal_position',
+            expectedValues: ['warehouse', 'analytics'],
             batches: [[['orders', 'order_id', 'bigint', 'YES']]],
           },
         ],
@@ -480,6 +505,7 @@ describe('PostgresDriver', () => {
         cursorPlans: [
           {
             expectedText: 'AND table_name =',
+            expectedValues: ['warehouse', 'analytics', 'orders'],
             batches: [[['order_id', 'bigint', 'YES']]],
           },
         ],

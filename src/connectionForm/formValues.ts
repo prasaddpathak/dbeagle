@@ -21,7 +21,7 @@ import type {
   ConnectionFormPasswordMode,
   ConnectionFormPasswordOption,
   ConnectionFormValues,
-  } from './protocol';
+} from './protocol';
 
 export interface ConnectionFormLaunchOptionsShape {
   readonly mode: ConnectionFormMode;
