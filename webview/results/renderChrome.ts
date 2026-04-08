@@ -9,7 +9,7 @@ export function renderEmpty(mainView: boolean, styles: string): string {
     <section class="empty">
       <div>
         <h1>${mainView ? 'No query results yet' : 'Detached results panel'}</h1>
-        <p>${mainView ? 'Run a DBeagle query from the active SQL editor to display rows here.' : 'This panel stays pinned to the detached result session.'}</p>
+        <p>${mainView ? 'Run a DBeagle query or preview a table to display rows here.' : 'This panel stays pinned to the detached result session.'}</p>
       </div>
     </section>
   `;

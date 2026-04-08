@@ -4,6 +4,7 @@ import {
   Disposable,
   ExtensionContext,
   TextDocument,
+  TextEditor,
   Uri,
   ViewColumn,
   WebviewPanel,
@@ -16,10 +17,10 @@ import {
 import type { DBeagleConfiguration } from '../config';
 import type { NativeBinding } from '../native/nativeBinding';
 import {
-  getDocumentLabel,
   QueryResultSession,
 } from './session';
 import type {
+  ResultSessionCreateOptions,
   ResultSessionDescriptor,
   ResultSessionHandle,
   ResultWebviewTarget,
@@ -37,6 +38,7 @@ export class ResultViewManager implements WebviewViewProvider {
   private readonly sessions = new Map<string, QueryResultSession>();
   private readonly detachedPanels = new Map<string, WebviewPanel>();
   private mainView: WebviewView | undefined;
+  private mainViewSessionId: string | undefined;
 
   constructor(
     private readonly context: ExtensionContext,
@@ -45,6 +47,7 @@ export class ResultViewManager implements WebviewViewProvider {
   ) {
     this.disposables.push(
       window.onDidChangeActiveTextEditor(() => {
+        this.clearMainViewSession();
         this.publishMainView();
       }),
       workspace.onDidCloseTextDocument((document) => {
@@ -86,13 +89,18 @@ export class ResultViewManager implements WebviewViewProvider {
     this.publishMainView();
   }
 
-  createSession(descriptor: ResultSessionDescriptor): ResultSessionHandle {
-    const documentKey = descriptor.editor.document.uri.toString();
-    const existingSessionId = this.documentSessions.get(documentKey);
-    if (existingSessionId) {
-      const existingSession = this.sessions.get(existingSessionId);
-      if (existingSession?.canBeDiscarded()) {
-        this.disposeSession(existingSessionId);
+  createSession(
+    descriptor: ResultSessionDescriptor,
+    options: ResultSessionCreateOptions = {},
+  ): ResultSessionHandle {
+    const documentKey = descriptor.editor?.document.uri.toString();
+    if (documentKey) {
+      const existingSessionId = this.documentSessions.get(documentKey);
+      if (existingSessionId) {
+        const existingSession = this.sessions.get(existingSessionId);
+        if (existingSession?.canBeDiscarded()) {
+          this.disposeSession(existingSessionId);
+        }
       }
     }
 
@@ -107,7 +115,17 @@ export class ResultViewManager implements WebviewViewProvider {
     );
 
     this.sessions.set(session.id, session);
-    this.documentSessions.set(documentKey, session.id);
+
+    if (documentKey) {
+      this.documentSessions.set(documentKey, session.id);
+    }
+
+    if (options.revealInMainView) {
+      this.setMainViewSession(session.id);
+    } else {
+      this.clearMainViewSession();
+    }
+
     this.publishMainView();
 
     return {
@@ -127,7 +145,7 @@ export class ResultViewManager implements WebviewViewProvider {
   }
 
   async detachActiveSession(configuration: DBeagleConfiguration): Promise<void> {
-    const session = this.getActiveSession();
+    const session = this.getMainViewSession();
     if (!session) {
       await window.showInformationMessage('Run a query first to detach a DBeagle result view.');
       return;
@@ -136,14 +154,21 @@ export class ResultViewManager implements WebviewViewProvider {
     this.openDetachedPanel(session, configuration);
   }
 
-  private getActiveSession(): QueryResultSession | undefined {
-    const editor = window.activeTextEditor;
+  private getSessionForEditor(editor: TextEditor | undefined): QueryResultSession | undefined {
     if (!editor) {
       return undefined;
     }
 
     const sessionId = this.documentSessions.get(editor.document.uri.toString());
     return sessionId ? this.sessions.get(sessionId) : undefined;
+  }
+
+  private getMainViewSession(): QueryResultSession | undefined {
+    if (this.mainViewSessionId) {
+      return this.sessions.get(this.mainViewSessionId);
+    }
+
+    return this.getSessionForEditor(window.activeTextEditor);
   }
 
   private handleClosedDocument(document: TextDocument): void {
@@ -172,8 +197,50 @@ export class ResultViewManager implements WebviewViewProvider {
       }
     }
 
+    if (this.mainViewSessionId === sessionId) {
+      this.mainViewSessionId = undefined;
+    }
+
     this.sessions.delete(sessionId);
     session.dispose();
+  }
+
+  private setMainViewSession(sessionId: string): void {
+    const previousSessionId = this.mainViewSessionId;
+    this.mainViewSessionId = sessionId;
+
+    if (previousSessionId && previousSessionId !== sessionId) {
+      this.disposeUnreferencedSession(previousSessionId);
+    }
+  }
+
+  private clearMainViewSession(): void {
+    if (!this.mainViewSessionId) {
+      return;
+    }
+
+    const previousSessionId = this.mainViewSessionId;
+    this.mainViewSessionId = undefined;
+    this.disposeUnreferencedSession(previousSessionId);
+  }
+
+  private disposeUnreferencedSession(sessionId: string): void {
+    const session = this.sessions.get(sessionId);
+    if (!session || !session.canBeDiscarded()) {
+      return;
+    }
+
+    if (this.detachedPanels.has(sessionId) || this.mainViewSessionId === sessionId) {
+      return;
+    }
+
+    for (const mappedSessionId of this.documentSessions.values()) {
+      if (mappedSessionId === sessionId) {
+        return;
+      }
+    }
+
+    this.disposeSession(sessionId);
   }
 
   private async handleMessage(target: ResultWebviewTarget, rawMessage: unknown): Promise<void> {
@@ -183,7 +250,7 @@ export class ResultViewManager implements WebviewViewProvider {
 
     const session = target.kind === 'panel'
       ? this.sessions.get(target.sessionId)
-      : this.getActiveSession();
+      : this.getMainViewSession();
 
     if (rawMessage.type === 'ready') {
       this.publishTarget(target);
@@ -214,8 +281,8 @@ export class ResultViewManager implements WebviewViewProvider {
       });
     }
 
-    const activeSession = this.getActiveSession();
-    if (activeSession?.id === sessionId) {
+    const mainViewSession = this.getMainViewSession();
+    if (mainViewSession?.id === sessionId) {
       this.publishMainView();
     }
   }
@@ -231,7 +298,7 @@ export class ResultViewManager implements WebviewViewProvider {
   private publishTarget(target: ResultWebviewTarget): void {
     const session = target.kind === 'panel'
       ? this.sessions.get(target.sessionId)
-      : this.getActiveSession();
+      : this.getMainViewSession();
 
     void target.webview.postMessage({
       type: 'state',
@@ -249,7 +316,7 @@ export class ResultViewManager implements WebviewViewProvider {
 
     const panel = window.createWebviewPanel(
       'dbeagle.results.panel',
-      `DBeagle Results: ${getDocumentLabel(session.getEditor())}`,
+      `DBeagle Results: ${session.getDocumentLabel()}`,
       configuration.resultGridDetachPosition === 'beside' ? ViewColumn.Beside : ViewColumn.Active,
       {
         enableScripts: true,
@@ -269,8 +336,8 @@ export class ResultViewManager implements WebviewViewProvider {
       session.markDetached(false);
       messageDisposable.dispose();
       if (session.canBeDiscarded()) {
-        const activeSession = this.getActiveSession();
-        if (activeSession?.id !== session.id) {
+        const mainViewSession = this.getMainViewSession();
+        if (mainViewSession?.id !== session.id) {
           this.disposeSession(session.id);
         }
       }

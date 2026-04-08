@@ -263,6 +263,13 @@ function emitClosedDocument(document: { uri: { toString(): string } }): void {
   }
 }
 
+function emitActiveEditorChange(editor: TextEditor | undefined): void {
+  vscodeState.activeTextEditor = editor;
+  for (const listener of vscodeState.activeEditorListeners) {
+    listener(editor);
+  }
+}
+
 describe('ResultViewManager', () => {
   beforeEach(() => {
     vscodeState.activeTextEditor = undefined;
@@ -284,6 +291,72 @@ describe('ResultViewManager', () => {
     manager.createSession(createDescriptor(createEditor()));
 
     expect(vscodeState.executeCommand).not.toHaveBeenCalled();
+    manager.dispose();
+  });
+
+  it('shows a revealed preview session in the main results view', () => {
+    const manager = new ResultViewManager(createContext(), createNativeBinding().binding, createConfiguration);
+    const viewHarness = createViewHarness();
+
+    manager.resolveWebviewView(viewHarness.view as never);
+    const session = manager.createSession(
+      {
+        documentLabel: 'sales.analytics.orders',
+        connectionName: 'Warehouse',
+        sql: 'SELECT * FROM "sales"."analytics"."orders" LIMIT 100',
+        pageSize: 100,
+        statementIndex: 0,
+        totalStatements: 1,
+        statementType: 'preview',
+        selectionUsed: false,
+        cancel: vi.fn(),
+      },
+      {
+        revealInMainView: true,
+      },
+    );
+    session.appendPage({
+      columns: [{ name: 'order_id' }],
+      rows: [[101]],
+      pageNumber: 0,
+      isLast: true,
+    });
+    session.complete();
+
+    const lastMessage = viewHarness.webview.postMessage.mock.calls.at(-1)?.[0] as {
+      session?: { documentLabel?: string; rows?: readonly unknown[][] };
+    };
+
+    expect(lastMessage?.session?.documentLabel).toBe('sales.analytics.orders');
+    expect(lastMessage?.session?.rows).toEqual([[101]]);
+    manager.dispose();
+  });
+
+  it('clears a revealed preview session after the active editor changes', () => {
+    const manager = new ResultViewManager(createContext(), createNativeBinding().binding, createConfiguration);
+
+    manager.createSession(
+      {
+        documentLabel: 'sales.analytics.orders',
+        connectionName: 'Warehouse',
+        sql: 'SELECT * FROM "sales"."analytics"."orders" LIMIT 100',
+        pageSize: 100,
+        statementIndex: 0,
+        totalStatements: 1,
+        statementType: 'preview',
+        selectionUsed: false,
+        cancel: vi.fn(),
+      },
+      {
+        revealInMainView: true,
+      },
+    );
+
+    expect((manager as { sessions: Map<string, unknown> }).sessions.size).toBe(1);
+
+    emitActiveEditorChange(createEditor('/workspace/notes.sql'));
+
+    expect((manager as { sessions: Map<string, unknown> }).sessions.size).toBe(0);
     manager.dispose();
   });
 

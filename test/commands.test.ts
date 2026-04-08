@@ -96,7 +96,7 @@ vi.mock('vscode', () => ({
 }));
 
 import { registerCommands } from '../src/commands';
-import { COMMANDS } from '../src/constants';
+import { COMMANDS, VIEW_IDS } from '../src/constants';
 
 function createTrinoConnection(
   overrides: Partial<import('../src/types/connections').StoredConnectionConfig> = {},
@@ -114,9 +114,18 @@ function createTrinoConnection(
   } as import('../src/types/connections').StoredConnectionConfig;
 }
 
-function createResultViewManager() {
+function createResultViewManager(
+  overrides: Partial<import('../src/results/resultViewManager').ResultViewManager> = {},
+) {
   return {
+    createSession: vi.fn().mockReturnValue({
+      appendPage: vi.fn(),
+      complete: vi.fn(),
+      fail: vi.fn(),
+      cancel: vi.fn(),
+    }),
     detachActiveSession: vi.fn(),
+    ...overrides,
   } as unknown as import('../src/results/resultViewManager').ResultViewManager;
 }
 
@@ -489,6 +498,16 @@ describe('registerCommands', () => {
     });
 
     const connectionFormManager = createConnectionFormManager();
+    const previewSession = {
+      appendPage: vi.fn(),
+      complete: vi.fn(),
+      fail: vi.fn(),
+      cancel: vi.fn(),
+    };
+    const createSession = vi.fn().mockReturnValue(previewSession);
+    const resultViewManager = createResultViewManager({
+      createSession,
+    });
 
     registerCommands(
       {
@@ -509,7 +528,7 @@ describe('registerCommands', () => {
       {} as import('../src/native/nativeBinding').NativeBinding,
       { executeEditorQuery: vi.fn() } as unknown as import('../src/query/executionManager').QueryExecutionManager,
       createQueryParametersManager(),
-      createResultViewManager(),
+      resultViewManager,
       createScratchService(),
     );
 
@@ -529,9 +548,33 @@ describe('registerCommands', () => {
       }),
     );
     expect(execute).toHaveBeenCalledWith(activeConnection, expect.objectContaining({ purpose: 'preview' }));
-    expect(showInformationMessage).toHaveBeenCalledWith(
-      expect.stringContaining('Previewed 2 rows from sales.analytics.orders.'),
+    expect(createSession).toHaveBeenCalledWith(
+      expect.objectContaining({
+        documentLabel: 'sales.analytics.orders',
+        connectionName: activeConnection.name,
+        statementType: 'preview',
+      }),
+      {
+        revealInMainView: true,
+      },
     );
+    expect(previewSession.appendPage).toHaveBeenCalledWith(
+      expect.objectContaining({
+        columns: [{ name: 'order_id' }, { name: 'status' }],
+        rows: [
+          [101, 'pending'],
+          [102, 'complete'],
+        ],
+      }),
+    );
+    expect(previewSession.complete).toHaveBeenCalledWith(
+      expect.objectContaining({
+        executionTimeMs: 125,
+        statusMessage: 'Previewed 2 rows from sales.analytics.orders.',
+      }),
+    );
+    expect(executeCommand).toHaveBeenCalledWith(`${VIEW_IDS.results}.focus`);
+    expect(showInformationMessage).not.toHaveBeenCalled();
   });
 
   it('requires an active connection before previewing a table', async () => {

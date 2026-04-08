@@ -9,8 +9,6 @@ import {
   getConnectionTimeoutSeconds,
 } from '../types/connections';
 import {
-  formatDuration,
-  formatPreview,
   isConnectionTreeRefreshArg,
   isTablePreviewArg,
   resolveConnection,
@@ -20,7 +18,7 @@ import type { CommandRegistrationDependencies, CommandRegistrations } from './ty
 export function registerSchemaCommands(
   dependencies: CommandRegistrationDependencies,
 ): CommandRegistrations {
-  const { connectionManager, connectionTreeProvider, driverManager } = dependencies;
+  const { connectionManager, connectionTreeProvider, driverManager, resultViewManager } = dependencies;
 
   return [
     commands.registerCommand(COMMANDS.selectSchemas, async (value?: unknown) => {
@@ -147,8 +145,27 @@ export function registerSchemaCommands(
         },
         100,
       );
+      const previewLabel = `${value.catalog}.${value.schema}.${value.table}`;
+      const previewSession = resultViewManager.createSession(
+        {
+          documentLabel: previewLabel,
+          connectionName: connection.name,
+          sql: previewSql,
+          pageSize: getConfiguration().resultGridPageSize,
+          statementIndex: 0,
+          totalStatements: 1,
+          statementType: 'preview',
+          selectionUsed: false,
+          cancel: () => {},
+        },
+        {
+          revealInMainView: true,
+        },
+      );
 
       try {
+        await commands.executeCommand(`${VIEW_IDS.results}.focus`);
+
         const result = await window.withProgress(
           {
             location: 15,
@@ -164,19 +181,32 @@ export function registerSchemaCommands(
               }),
             ),
         );
+        if (result.columns.length > 0 || result.rows.length > 0) {
+          previewSession.appendPage({
+            columns: result.columns,
+            rows: result.rows,
+            pageNumber: 0,
+            isLast: true,
+            queryId: result.queryId,
+            stats: result.stats ?? {
+              rowCount: result.rowCount,
+              executionTimeMs: result.executionTimeMs,
+            },
+          });
+        }
 
-        const preview = formatPreview(result.rows, result.columns);
-        const summary = result.truncated
-          ? `Showing the first ${result.rowCount} rows from ${value.catalog}.${value.schema}.${value.table}.`
-          : `Previewed ${result.rowCount} row${result.rowCount === 1 ? '' : 's'} from ${value.catalog}.${value.schema}.${value.table}.`;
-        const detail = preview.length > 400 ? `${preview.slice(0, 397)}...` : preview;
-
-        await window.showInformationMessage(
-          `${summary} Completed in ${formatDuration(result.executionTimeMs)}.\n\n${detail}`,
-        );
+        previewSession.complete({
+          executionTimeMs: result.executionTimeMs,
+          queryId: result.queryId,
+          truncated: result.truncated,
+          statusMessage: result.truncated
+            ? `Showing the first ${result.rowCount} rows from ${previewLabel}.`
+            : `Previewed ${result.rowCount} row${result.rowCount === 1 ? '' : 's'} from ${previewLabel}.`,
+        });
       } catch (error) {
         const message = error instanceof Error ? error.message : 'The preview query failed.';
-        await window.showErrorMessage(`Could not preview ${value.catalog}.${value.schema}.${value.table}. ${message}`);
+        previewSession.fail(message);
+        await window.showErrorMessage(`Could not preview ${previewLabel}. ${message}`);
       }
     }),
     commands.registerCommand(COMMANDS.refreshSchema, async (value?: unknown) => {

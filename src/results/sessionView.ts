@@ -16,6 +16,20 @@ import type {
   ResultSortState,
 } from './types';
 
+function resolveDocumentLabel(descriptor: ResultSessionDescriptor): string {
+  if (descriptor.documentLabel?.trim()) {
+    return descriptor.documentLabel;
+  }
+
+  const documentUri = descriptor.documentUri ?? descriptor.editor?.document.uri;
+  return path.basename(
+    documentUri?.fsPath ||
+      descriptor.editor?.document.fileName ||
+      documentUri?.path ||
+      'Query',
+  );
+}
+
 export interface ResultSessionViewState {
   readonly id: string;
   readonly status: ResultSessionViewModel['status'];
@@ -130,12 +144,7 @@ export function buildResultSessionViewModel(options: {
 
   return {
     id: state.id,
-    documentLabel: path.basename(
-      descriptor.editor.document.uri.fsPath ||
-        descriptor.editor.document.fileName ||
-        descriptor.editor.document.uri.path ||
-        'Query',
-    ),
+    documentLabel: resolveDocumentLabel(descriptor),
     connectionName: descriptor.connectionName,
     sql: descriptor.sql,
     sqlPreview: truncateResultPreview(descriptor.sql, 160),

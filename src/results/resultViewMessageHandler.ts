@@ -24,10 +24,17 @@ export async function handleResultViewMessage(options: {
     case 'setPageSize':
       session.setPageSize(message.pageSize);
       break;
-    case 'rerunQuery':
-      await window.showTextDocument(session.getEditor().document, session.getEditor().viewColumn);
+    case 'rerunQuery': {
+      const editor = session.getEditor();
+      if (!editor) {
+        await window.showInformationMessage('Open a SQL editor to rerun this result.');
+        break;
+      }
+
+      await window.showTextDocument(editor.document, editor.viewColumn);
       await commands.executeCommand('dbeagle.runQuery');
       break;
+    }
     case 'switchConnection':
       await commands.executeCommand('dbeagle.connect');
       break;

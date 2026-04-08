@@ -65,10 +65,13 @@ export function buildDefaultExportUri(
   session: QueryResultSession,
   format: 'csv' | 'json' | 'png',
 ): Uri | undefined {
-  const baseName = session.getDocumentLabel().replace(/\.[^.]+$/, '') || 'query-results';
   const documentUri = session.getDocumentUri();
+  const baseName =
+    documentUri?.scheme === 'file'
+      ? session.getDocumentLabel().replace(/\.[^.]+$/, '') || 'query-results'
+      : session.getDocumentLabel() || 'query-results';
   const parentDirectory =
-    documentUri.scheme === 'file'
+    documentUri?.scheme === 'file'
       ? path.dirname(documentUri.fsPath)
       : workspace.workspaceFolders?.[0]?.uri.fsPath;
 
