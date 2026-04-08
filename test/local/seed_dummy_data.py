@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 
-"""Seed local Trino or PostgreSQL instances with the same sizeable demo dataset."""
+"""Seed local Trino, PostgreSQL, or MySQL instances with the same sizeable demo dataset."""
 
 from __future__ import annotations
 
@@ -8,13 +8,14 @@ import csv
 import io
 import json
 import os
+import shlex
 import subprocess
 import sys
 import time
 import urllib.error
 import urllib.request
 from datetime import datetime, timedelta
-from typing import Iterable, Sequence
+from typing import Callable, Iterable, Sequence
 
 
 DEFAULT_SEED_ROW_COUNT = int(os.environ.get("LOCAL_SEED_ROW_COUNT", "100000"))
@@ -39,6 +40,17 @@ POSTGRES_TABLE = os.environ.get("POSTGRES_TABLE", "dummy_orders")
 POSTGRES_SEED_ROW_COUNT = int(os.environ.get("POSTGRES_SEED_ROW_COUNT", str(TRINO_SEED_ROW_COUNT)))
 POSTGRES_WAIT_TIMEOUT_SECONDS = float(os.environ.get("POSTGRES_WAIT_TIMEOUT_SECONDS", os.environ.get("LOCAL_WAIT_TIMEOUT_SECONDS", "60")))
 POSTGRES_POLL_INTERVAL_SECONDS = float(os.environ.get("POSTGRES_POLL_INTERVAL_SECONDS", os.environ.get("LOCAL_POLL_INTERVAL_SECONDS", "2")))
+
+MYSQL_HOST = os.environ.get("MYSQL_HOST", "localhost")
+MYSQL_PORT = int(os.environ.get("MYSQL_PORT", "3306"))
+MYSQL_CONTAINER_NAME = os.environ.get("MYSQL_CONTAINER_NAME", "dbeagle-local-mysql")
+MYSQL_USER = os.environ.get("MYSQL_USER", "dbeagle")
+MYSQL_PASSWORD = os.environ.get("MYSQL_PASSWORD", "dbeagle")
+MYSQL_DATABASE = os.environ.get("MYSQL_DATABASE", "dbeagle")
+MYSQL_TABLE = os.environ.get("MYSQL_TABLE", "dummy_orders")
+MYSQL_SEED_ROW_COUNT = int(os.environ.get("MYSQL_SEED_ROW_COUNT", str(TRINO_SEED_ROW_COUNT)))
+MYSQL_WAIT_TIMEOUT_SECONDS = float(os.environ.get("MYSQL_WAIT_TIMEOUT_SECONDS", os.environ.get("LOCAL_WAIT_TIMEOUT_SECONDS", "90")))
+MYSQL_POLL_INTERVAL_SECONDS = float(os.environ.get("MYSQL_POLL_INTERVAL_SECONDS", os.environ.get("LOCAL_POLL_INTERVAL_SECONDS", "2")))
 
 ROW_NUMBER_CHUNK_SIZE = 1000
 SOURCE_EPOCH_2020 = datetime(2020, 1, 1, 0, 0, 0)
@@ -191,6 +203,10 @@ def trino_base_url() -> str:
 
 def postgres_base_url() -> str:
     return f"postgresql://{POSTGRES_HOST}:{POSTGRES_PORT}/{POSTGRES_DATABASE}"
+
+
+def mysql_base_url() -> str:
+    return f"mysql://{MYSQL_HOST}:{MYSQL_PORT}/{MYSQL_DATABASE}"
 
 
 def build_headers(catalog: str, schema: str | None = None) -> dict[str, str]:
@@ -588,7 +604,7 @@ def seed_trino_data() -> None:
     print("\n=== Trino seed complete ===")
 
 
-def run_postgres_subprocess(command: list[str], input_text: str | None = None) -> subprocess.CompletedProcess[str]:
+def run_local_subprocess(command: list[str], input_text: str | None = None) -> subprocess.CompletedProcess[str]:
     try:
         return subprocess.run(
             command,
@@ -599,6 +615,14 @@ def run_postgres_subprocess(command: list[str], input_text: str | None = None) -
         )
     except FileNotFoundError as error:
         fail(f"Could not run {' '.join(command[:2])}: {error}")
+
+
+def run_postgres_subprocess(command: list[str], input_text: str | None = None) -> subprocess.CompletedProcess[str]:
+    return run_local_subprocess(command, input_text=input_text)
+
+
+def run_mysql_subprocess(command: list[str], input_text: str | None = None) -> subprocess.CompletedProcess[str]:
+    return run_local_subprocess(command, input_text=input_text)
 
 
 def run_postgres_psql(*arguments: str, input_text: str | None = None) -> str:
@@ -621,6 +645,37 @@ def run_postgres_psql(*arguments: str, input_text: str | None = None) -> str:
     if result.returncode != 0:
         message = result.stderr.strip() or result.stdout.strip() or "unknown error"
         fail(f"PostgreSQL command failed: {message}")
+    return result.stdout
+
+
+def run_mysql_cli(
+    *arguments: str,
+    input_text: str | None = None,
+    database: str | None = MYSQL_DATABASE,
+    batch: bool = False,
+) -> str:
+    command = [
+        "docker",
+        "exec",
+        "-i",
+        "-e",
+        f"MYSQL_PWD={MYSQL_PASSWORD}",
+        MYSQL_CONTAINER_NAME,
+        "mysql",
+        "--local-infile=1",
+        "--user",
+        MYSQL_USER,
+    ]
+    if database:
+        command.extend(["--database", database])
+    if batch:
+        command.extend(["--batch", "--skip-column-names"])
+
+    command.extend(arguments)
+    result = run_mysql_subprocess(command, input_text=input_text)
+    if result.returncode != 0:
+        message = result.stderr.strip() or result.stdout.strip() or "unknown error"
+        fail(f"MySQL command failed: {message}")
     return result.stdout
 
 
@@ -651,8 +706,41 @@ def wait_for_postgres() -> None:
     fail(f"Timed out waiting for PostgreSQL at {postgres_base_url()}. Last error: {last_error}")
 
 
+def wait_for_mysql() -> None:
+    deadline = time.time() + MYSQL_WAIT_TIMEOUT_SECONDS
+    last_error = "unknown error"
+
+    while time.time() < deadline:
+        result = run_mysql_subprocess(
+            [
+                "docker",
+                "exec",
+                "-e",
+                f"MYSQL_PWD={MYSQL_PASSWORD}",
+                MYSQL_CONTAINER_NAME,
+                "mysqladmin",
+                "ping",
+                "--user",
+                MYSQL_USER,
+                "--silent",
+            ]
+        )
+        if result.returncode == 0:
+            print(f"MySQL is ready at {mysql_base_url()}")
+            return
+
+        last_error = result.stderr.strip() or result.stdout.strip() or "mysql not ready yet"
+        time.sleep(MYSQL_POLL_INTERVAL_SECONDS)
+
+    fail(f"Timed out waiting for MySQL at {mysql_base_url()}. Last error: {last_error}")
+
+
 def postgres_bool(value: bool) -> str:
     return "true" if value else "false"
+
+
+def mysql_bool(value: bool) -> int:
+    return 1 if value else 0
 
 
 def format_decimal(value: float) -> str:
@@ -683,7 +771,10 @@ def array_pick(values: Sequence[str], index_seed: int) -> str:
     return values[index_seed % len(values)]
 
 
-def iter_customers(row_count: int) -> Iterable[tuple[object, ...]]:
+def iter_customers(
+    row_count: int,
+    bool_formatter: Callable[[bool], object] = postgres_bool,
+) -> Iterable[tuple[object, ...]]:
     customer_count = row_count // 10
     for customer_id in range(1000, 1000 + customer_count):
         yield (
@@ -693,7 +784,7 @@ def iter_customers(row_count: int) -> Iterable[tuple[object, ...]]:
             array_pick(REGIONS, customer_id * 13),
             array_pick(COUNTRY_CODES, customer_id * 23),
             format_timestamp(SOURCE_EPOCH_2020 + timedelta(days=(customer_id * 7) % 1000)),
-            postgres_bool(customer_id % 5 == 0),
+            bool_formatter(customer_id % 5 == 0),
         )
 
 
@@ -702,7 +793,9 @@ def iter_categories() -> Iterable[tuple[object, ...]]:
         yield (category_id, name, format_decimal(category_id * 10.0))
 
 
-def iter_products() -> Iterable[tuple[object, ...]]:
+def iter_products(
+    bool_formatter: Callable[[bool], object] = postgres_bool,
+) -> Iterable[tuple[object, ...]]:
     for product_id, product_name in enumerate(PRODUCT_NAMES, start=1):
         yield (
             product_id,
@@ -710,7 +803,7 @@ def iter_products() -> Iterable[tuple[object, ...]]:
             1 + (product_id - 1) % len(PRODUCT_CATEGORIES),
             format_decimal(9.99 + (product_id * 5.50)),
             10 + (product_id * 3) % 990,
-            postgres_bool(product_id % 7 == 0),
+            bool_formatter(product_id % 7 == 0),
         )
 
 
@@ -767,7 +860,10 @@ def iter_payments(row_count: int) -> Iterable[tuple[object, ...]]:
         )
 
 
-def iter_orders(row_count: int) -> Iterable[tuple[object, ...]]:
+def iter_orders(
+    row_count: int,
+    bool_formatter: Callable[[bool], object] = postgres_bool,
+) -> Iterable[tuple[object, ...]]:
     for order_id in range(1, row_count + 1):
         customer_id = seeded_customer_id(order_id)
         seed_a, seed_b, seed_c = seeded_values(order_id)
@@ -792,7 +888,7 @@ def iter_orders(row_count: int) -> Iterable[tuple[object, ...]]:
             array_pick(REGIONS, seed_c),
             array_pick(COUNTRY_CODES, seed_a),
             array_pick(SALES_CHANNELS, seed_b),
-            postgres_bool(seed_a % 9 == 0),
+            bool_formatter(seed_a % 9 == 0),
             format_timestamp(created_at),
             format_timestamp(updated_at),
             format_timestamp(expected_ship_at),
@@ -1013,6 +1109,250 @@ def seed_postgres_data() -> None:
     print("\n=== PostgreSQL seed complete ===")
 
 
+def mysql_quote_identifier(value: str) -> str:
+    return "`" + value.replace("`", "``") + "`"
+
+
+def mysql_qualified_name(table: str, database: str = MYSQL_DATABASE) -> str:
+    return f"{mysql_quote_identifier(database)}.{mysql_quote_identifier(table)}"
+
+
+def mysql_create_table_sql(table: str, columns_sql: str) -> str:
+    return (
+        f"CREATE TABLE {mysql_qualified_name(table)} (\n{columns_sql}\n)"
+        " ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;"
+    )
+
+
+def mysql_write_container_file(path: str, content: str) -> None:
+    result = run_mysql_subprocess(
+        [
+            "docker",
+            "exec",
+            "-i",
+            MYSQL_CONTAINER_NAME,
+            "sh",
+            "-lc",
+            f"cat > {shlex.quote(path)}",
+        ],
+        input_text=content,
+    )
+    if result.returncode != 0:
+        message = result.stderr.strip() or result.stdout.strip() or "unknown error"
+        fail(f"Could not write MySQL seed file {path}: {message}")
+
+
+def mysql_remove_container_file(path: str) -> None:
+    run_mysql_subprocess(
+        [
+            "docker",
+            "exec",
+            MYSQL_CONTAINER_NAME,
+            "rm",
+            "-f",
+            path,
+        ]
+    )
+
+
+def mysql_load_table(table: str, columns: Sequence[str], rows: Iterable[tuple[object, ...]]) -> None:
+    buffer = io.StringIO()
+    writer = csv.writer(
+        buffer,
+        lineterminator="\n",
+        quotechar='"',
+        escapechar="\\",
+        doublequote=False,
+    )
+    writer.writerow(columns)
+    for row in rows:
+        writer.writerow(["\\N" if value is None else value for value in row])
+
+    temp_path = f"/tmp/dbeagle-seed-{table}.csv"
+    mysql_write_container_file(temp_path, buffer.getvalue())
+    try:
+        load_sql = (
+            f"LOAD DATA LOCAL INFILE {sql_string(temp_path)} INTO TABLE {mysql_qualified_name(table)} "
+            "CHARACTER SET utf8mb4 "
+            "FIELDS TERMINATED BY ',' OPTIONALLY ENCLOSED BY '\"' ESCAPED BY '\\\\' "
+            "LINES TERMINATED BY '\\n' "
+            "IGNORE 1 LINES "
+            f"({', '.join(mysql_quote_identifier(column) for column in columns)});"
+        )
+        run_mysql_cli("-e", load_sql)
+    finally:
+        mysql_remove_container_file(temp_path)
+
+
+def mysql_count_rows(table: str) -> int:
+    output = run_mysql_cli("-e", f"SELECT COUNT(*) FROM {mysql_qualified_name(table)};", batch=True)
+    try:
+        return int(output.strip())
+    except ValueError as error:
+        fail(f"Could not parse MySQL row count for {table}: {error}")
+
+
+def mysql_drop_table(table: str) -> None:
+    run_mysql_cli("-e", f"DROP TABLE IF EXISTS {mysql_qualified_name(table)};")
+
+
+def seed_mysql_data() -> None:
+    if MYSQL_SEED_ROW_COUNT < 1:
+        fail("MYSQL_SEED_ROW_COUNT must be greater than 0.")
+
+    tables = [
+        (
+            "customers",
+            mysql_create_table_sql(
+                "customers",
+                """  customer_id INT PRIMARY KEY,
+  name VARCHAR(255) NOT NULL,
+  email VARCHAR(255) NOT NULL,
+  region VARCHAR(64) NOT NULL,
+  country_code CHAR(2) NOT NULL,
+  registered_at DATETIME NOT NULL,
+  is_vip BOOLEAN NOT NULL""",
+            ),
+            ("customer_id", "name", "email", "region", "country_code", "registered_at", "is_vip"),
+            lambda: iter_customers(MYSQL_SEED_ROW_COUNT, mysql_bool),
+        ),
+        (
+            "categories",
+            mysql_create_table_sql(
+                "categories",
+                """  category_id INT PRIMARY KEY,
+  name VARCHAR(255) NOT NULL,
+  discount_percent DECIMAL(6, 2) NOT NULL""",
+            ),
+            ("category_id", "name", "discount_percent"),
+            iter_categories,
+        ),
+        (
+            "products",
+            mysql_create_table_sql(
+                "products",
+                """  product_id INT PRIMARY KEY,
+  name VARCHAR(255) NOT NULL,
+  category_id INT NOT NULL,
+  price DECIMAL(12, 2) NOT NULL,
+  stock_quantity INT NOT NULL,
+  is_active BOOLEAN NOT NULL""",
+            ),
+            ("product_id", "name", "category_id", "price", "stock_quantity", "is_active"),
+            lambda: iter_products(mysql_bool),
+        ),
+        (
+            "addresses",
+            mysql_create_table_sql(
+                "addresses",
+                """  address_id INT PRIMARY KEY,
+  customer_id INT NOT NULL,
+  address_type VARCHAR(32) NOT NULL,
+  city VARCHAR(128) NOT NULL,
+  state VARCHAR(32) NOT NULL,
+  postal_code VARCHAR(16) NOT NULL,
+  street_address VARCHAR(255) NOT NULL""",
+            ),
+            ("address_id", "customer_id", "address_type", "city", "state", "postal_code", "street_address"),
+            lambda: iter_addresses(MYSQL_SEED_ROW_COUNT),
+        ),
+        (
+            MYSQL_TABLE,
+            mysql_create_table_sql(
+                MYSQL_TABLE,
+                """  order_id INT PRIMARY KEY,
+  customer_id INT NOT NULL,
+  customer_name VARCHAR(255) NOT NULL,
+  email VARCHAR(255) NOT NULL,
+  order_total DECIMAL(12, 2) NOT NULL,
+  tax_amount DECIMAL(12, 2) NOT NULL,
+  discount_amount DECIMAL(12, 2) NOT NULL,
+  quantity INT NOT NULL,
+  order_status VARCHAR(32) NOT NULL,
+  priority VARCHAR(32) NOT NULL,
+  payment_method VARCHAR(32) NOT NULL,
+  region VARCHAR(32) NOT NULL,
+  country_code CHAR(2) NOT NULL,
+  sales_channel VARCHAR(32) NOT NULL,
+  is_priority_customer BOOLEAN NOT NULL,
+  created_at DATETIME NOT NULL,
+  updated_at DATETIME NOT NULL,
+  expected_ship_at DATETIME NOT NULL,
+  expected_delivery_date DATE NOT NULL,
+  notes TEXT NULL""",
+            ),
+            (
+                "order_id",
+                "customer_id",
+                "customer_name",
+                "email",
+                "order_total",
+                "tax_amount",
+                "discount_amount",
+                "quantity",
+                "order_status",
+                "priority",
+                "payment_method",
+                "region",
+                "country_code",
+                "sales_channel",
+                "is_priority_customer",
+                "created_at",
+                "updated_at",
+                "expected_ship_at",
+                "expected_delivery_date",
+                "notes",
+            ),
+            lambda: iter_orders(MYSQL_SEED_ROW_COUNT, mysql_bool),
+        ),
+        (
+            "order_items",
+            mysql_create_table_sql(
+                "order_items",
+                """  order_id INT NOT NULL,
+  product_id INT NOT NULL,
+  quantity INT NOT NULL,
+  unit_price DECIMAL(12, 2) NOT NULL,
+  discount_percent DECIMAL(6, 2) NOT NULL""",
+            ),
+            ("order_id", "product_id", "quantity", "unit_price", "discount_percent"),
+            lambda: iter_order_items(MYSQL_SEED_ROW_COUNT),
+        ),
+        (
+            "payments",
+            mysql_create_table_sql(
+                "payments",
+                """  payment_id INT PRIMARY KEY,
+  order_id INT NOT NULL,
+  customer_id INT NOT NULL,
+  amount DECIMAL(12, 2) NOT NULL,
+  payment_method VARCHAR(32) NOT NULL,
+  payment_status VARCHAR(32) NOT NULL,
+  paid_at DATETIME NOT NULL""",
+            ),
+            ("payment_id", "order_id", "customer_id", "amount", "payment_method", "payment_status", "paid_at"),
+            lambda: iter_payments(MYSQL_SEED_ROW_COUNT),
+        ),
+    ]
+
+    print(f"\n=== Preparing MySQL database: {MYSQL_DATABASE} ===")
+
+    print("\n=== Dropping old MySQL tables ===")
+    for table_name, _, _, _ in tables:
+        print(f"  DROP TABLE IF EXISTS {mysql_qualified_name(table_name)}")
+        mysql_drop_table(table_name)
+
+    print("\n=== Creating and populating MySQL tables ===")
+    for table_name, create_sql, columns, rows_factory in tables:
+        print(f"\n  Creating {table_name} ({mysql_qualified_name(table_name)})...")
+        run_mysql_cli("-e", create_sql)
+        mysql_load_table(table_name, columns, rows_factory())
+        print(f"    -> {mysql_count_rows(table_name)} rows")
+
+    print_relationships()
+    print("\n=== MySQL seed complete ===")
+
+
 def print_relationships() -> None:
     print("\n=== Table relationships ===")
     print("  customers -> addresses (customer_id)")
@@ -1031,10 +1371,10 @@ def resolve_targets(argv: Sequence[str], default_target: str) -> list[str]:
         requested_target = default_target
 
     if requested_target == "all":
-        return ["trino", "postgres"]
+        return ["trino", "postgres", "mysql"]
 
-    if requested_target not in {"trino", "postgres"}:
-        fail("Usage: seed_dummy_data.py [trino|postgres|all]")
+    if requested_target not in {"trino", "postgres", "mysql"}:
+        fail("Usage: seed_dummy_data.py [trino|postgres|mysql|all]")
 
     return [requested_target]
 
@@ -1047,10 +1387,14 @@ def main(argv: Sequence[str] | None = None, default_target: str = "trino") -> No
                 print(f"Waiting for Trino at {trino_base_url()} using catalog '{TRINO_CATALOG}'")
                 wait_for_trino()
                 seed_trino_data()
-            else:
+            elif target == "postgres":
                 print(f"Waiting for PostgreSQL at {postgres_base_url()} using schema '{POSTGRES_SCHEMA}'")
                 wait_for_postgres()
                 seed_postgres_data()
+            else:
+                print(f"Waiting for MySQL at {mysql_base_url()} using database '{MYSQL_DATABASE}'")
+                wait_for_mysql()
+                seed_mysql_data()
     except LocalSeedError as error:
         print(f"Error: {error}", file=sys.stderr)
         raise SystemExit(1)

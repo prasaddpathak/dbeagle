@@ -5,6 +5,7 @@ import { getConfiguration } from './config';
 import { registerCommands } from './commands';
 import { COMMANDS, VIEW_IDS } from './constants';
 import { getSupportedSqlLanguageIds } from './drivers/descriptors';
+import { MySqlDriver } from './drivers/mysqlDriver';
 import { PostgresDriver } from './drivers/postgresDriver';
 import { DriverRegistry } from './drivers/registry';
 import { TrinoDriver } from './drivers/trinoDriver';
@@ -37,7 +38,7 @@ export async function activate(context: ExtensionContext): Promise<void> {
   const driverRegistry = new DriverRegistry([
     new TrinoDriver(),
     new PostgresDriver(),
-    new UnsupportedDriver('mysql'),
+    new MySqlDriver(),
     new UnsupportedDriver('mssql'),
   ]);
   const driverManager = new DriverManager(connectionManager, driverRegistry);

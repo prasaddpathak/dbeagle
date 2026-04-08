@@ -770,6 +770,7 @@ fn add_function_items(
 fn functions_for_dialect(dialect: SqlDialectName) -> &'static [(&'static str, &'static str, &'static str)] {
     match dialect {
         SqlDialectName::Ansi => &[],
+        SqlDialectName::Mysql => &[],
         SqlDialectName::Postgres => POSTGRES_FUNCTIONS,
         SqlDialectName::Trino => TRINO_FUNCTIONS,
     }
@@ -1384,6 +1385,7 @@ fn to_sort_text(group: CompletionGroup, value: &str) -> String {
 fn dialect_label(dialect: SqlDialectName) -> &'static str {
     match dialect {
         SqlDialectName::Ansi => "ANSI",
+        SqlDialectName::Mysql => "MySQL",
         SqlDialectName::Postgres => "PostgreSQL",
         SqlDialectName::Trino => "TRINO",
     }

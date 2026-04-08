@@ -12,29 +12,33 @@ This naming keeps the existing unit tests in `test/` untouched while scaling wel
 
 ## Shared Dataset
 
-Both local targets seed the same logical dataset:
+All current targets seed the same logical dataset:
 
-- schema: `demo`
+- Trino catalog/schema: `dbeagle.demo`
+- PostgreSQL database/schema: `dbeagle.demo`
+- MySQL database: `dbeagle`
 - tables: `customers`, `categories`, `products`, `addresses`, `dummy_orders`, `order_items`, `payments`
 - default order rows: `100000`
 
 The main fact table is `dummy_orders`, and the surrounding tables make metadata browsing, preview SQL, joins, and autocomplete smoke checks more realistic.
 
-## Start Both Targets
+MySQL intentionally seeds directly into the `dbeagle` database because MySQL treats databases and schemas as the same namespace. DBeagle then reuses that database name as both the shared catalog and schema slot in metadata flows.
 
-To start both services together inside the shared `dbeagle` group:
+## Start All Current Targets
+
+To start all currently shipped services together inside the shared `dbeagle` group:
 
 ```bash
 npm run test:local:up
 ```
 
-To seed both targets in one pass:
+To seed all current targets in one pass:
 
 ```bash
 npm run test:local:seed
 ```
 
-To stop and remove both services plus the shared network:
+To stop and remove all current services plus the shared network:
 
 ```bash
 npm run test:local:down
@@ -43,7 +47,7 @@ npm run test:local:down
 If you still have the older standalone local containers from before the shared compose setup, remove them once before the first shared `up`:
 
 ```bash
-docker rm -f dbeagle-local-trino dbeagle-local-postgres
+docker rm -f dbeagle-local-trino dbeagle-local-postgres dbeagle-local-mysql
 ```
 
 ## Trino
@@ -151,3 +155,52 @@ npm run test:local:postgres:down
 
 - The seed script uses `docker exec ... psql` inside the container, so it does not require a local PostgreSQL client or extra Python packages.
 - The PostgreSQL seed path currently generates CSV data in Python and loads it with `COPY`, which keeps the host-side workflow dependency-light while still being fast enough for local smoke tests.
+
+## MySQL
+
+The MySQL service uses the shared compose project in `test/local/docker-compose.yml` and runs the official `mysql:8.4` image with a local `dbeagle` database.
+
+### Start MySQL
+
+```bash
+npm run test:local:mysql:up
+```
+
+MySQL will be available at `localhost:3306`.
+
+### Seed Dummy Data
+
+```bash
+npm run test:local:mysql:seed
+```
+
+The MySQL seed path writes the same logical dataset directly into the `dbeagle` database.
+
+To change the volume without editing the script:
+
+```bash
+MYSQL_SEED_ROW_COUNT=250000 npm run test:local:mysql:seed
+```
+
+### Stop MySQL
+
+```bash
+npm run test:local:mysql:down
+```
+
+### Suggested DBeagle Connection
+
+- Name: `Local MySQL`
+- Driver: `MySQL`
+- Host: `localhost`
+- Port: `3306`
+- Database: `dbeagle`
+- User: `dbeagle`
+- Password: `dbeagle`
+- SSL: `false`
+
+### Notes
+
+- The compose service enables `local_infile`, and the seed script stages CSV files inside the container before loading them with `LOAD DATA LOCAL INFILE`.
+- This avoids requiring a host-side MySQL client or Python driver while still being fast enough for local smoke tests.
+- Because MySQL collapses database and schema, DBeagle will surface the `dbeagle` database as both the shared catalog and schema in tree and schema-scope workflows.

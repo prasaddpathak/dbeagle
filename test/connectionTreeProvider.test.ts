@@ -225,6 +225,50 @@ describe('ConnectionTreeProvider', () => {
     );
   });
 
+  it('uses the registered MySQL asset for MySQL root connections', async () => {
+    const connectionManager = createConnectionManager({
+      getConnections: vi.fn().mockReturnValue([
+        {
+          id: 'saved-mysql-1',
+          name: 'Warehouse MySQL',
+          driver: 'mysql' as const,
+          settings: {
+            host: 'localhost',
+            port: 3306,
+            database: 'warehouse',
+            user: 'reader',
+            ssl: true,
+          },
+        },
+      ]),
+      getConnection: vi.fn().mockReturnValue({
+        id: 'saved-mysql-1',
+        name: 'Warehouse MySQL',
+        driver: 'mysql' as const,
+        settings: {
+          host: 'localhost',
+          port: 3306,
+          database: 'warehouse',
+          user: 'reader',
+          ssl: true,
+        },
+      }),
+      getActiveConnection: vi.fn().mockReturnValue(undefined),
+      isActiveConnection: vi.fn().mockReturnValue(false),
+    });
+    const driverManager = createDriverManager();
+    const provider = new ConnectionTreeProvider(connectionManager, driverManager, extensionUri as never);
+
+    const rootItems = await provider.getChildren();
+
+    expect(rootItems).toHaveLength(1);
+    expect(rootItems[0].iconPath).toEqual(
+      expect.objectContaining({
+        fsPath: '/extension-root/resources/icons/drivers/mysql.png',
+      }),
+    );
+  });
+
   it('filters catalogs and schemas to the active connection schema scope', async () => {
     const scopedConnection = {
       id: 'saved-1',

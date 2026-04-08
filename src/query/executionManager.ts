@@ -24,6 +24,7 @@ import type { DriverManager } from '../managers/driverManager';
 import type { ResultViewManager } from '../results/resultViewManager';
 import { getSqlParserBinding } from '../sql/sqlParser';
 import { QueryHistoryStore } from './historyStore';
+import { getErrorMessage } from './errorMessages';
 import type { QueryParametersManager } from './queryParametersManager';
 import {
   extractLocation,
@@ -145,7 +146,7 @@ export class QueryExecutionManager extends Disposable {
             : inputRange,
       }));
     } catch (error) {
-      const message = error instanceof Error ? error.message : 'The SQL could not be parsed.';
+      const message = getErrorMessage(error, 'The SQL could not be parsed.');
       this.setDiagnostic(
         editor.document,
         input.hasParameters
@@ -268,8 +269,8 @@ export class QueryExecutionManager extends Disposable {
             });
           },
         );
-      } catch (error) {
-        const message = error instanceof Error ? error.message : 'The query execution failed.';
+    } catch (error) {
+      const message = getErrorMessage(error, 'The query execution failed.');
         const lastStatement = statements[statementResults.length] ?? statements[statements.length - 1];
         const fallbackRange = lastStatement?.range ?? inputRange;
 

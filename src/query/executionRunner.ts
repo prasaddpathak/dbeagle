@@ -5,6 +5,7 @@ import type { DriverManager } from '../managers/driverManager';
 import type { ResultViewManager } from '../results/resultViewManager';
 import type { StoredConnectionConfig } from '../types/connections';
 import { getConnectionTimeoutSeconds } from '../types/connections';
+import { getErrorMessage } from './errorMessages';
 import { statementLabel } from './text';
 import type { QueryExecutionStatementPlan, QueryExecutionStatementResult } from './types';
 
@@ -123,7 +124,7 @@ export async function runStatementExecution(options: {
 
       completeSession();
     } catch (error) {
-      const message = error instanceof Error ? error.message : 'The query execution failed.';
+      const message = getErrorMessage(error, 'The query execution failed.');
 
       if (truncatedByRowLimit && isCancelledExecution(statementAbortController.signal.aborted, message)) {
         completeSession();

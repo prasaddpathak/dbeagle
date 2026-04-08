@@ -32,6 +32,7 @@
     "onLanguage:sql",
     "onLanguage:trino",
     "onLanguage:postgres",
+    "onLanguage:mysql",
     "onCommand:dbeagle.addConnection",
     "onCommand:dbeagle.connect",
     "onCommand:dbeagle.disconnect",
@@ -537,6 +538,9 @@
     "test:local:up": "docker compose -f ./test/local/docker-compose.yml up -d --build",
     "test:local:down": "docker compose -f ./test/local/docker-compose.yml down -v",
     "test:local:seed": "python3 ./test/local/seed_dummy_data.py all",
+    "test:local:mysql:up": "docker compose -f ./test/local/docker-compose.yml up -d mysql",
+    "test:local:mysql:down": "docker compose -f ./test/local/docker-compose.yml rm -sfv mysql",
+    "test:local:mysql:seed": "python3 ./test/local/seed_mysql_dummy_data.py",
     "test:local:trino:up": "docker compose -f ./test/local/docker-compose.yml up -d --build trino",
     "test:local:trino:down": "docker compose -f ./test/local/docker-compose.yml rm -sfv trino",
     "test:local:trino:seed": "python3 ./test/local/seed_trino_dummy_data.py",
@@ -567,6 +571,7 @@
   "dependencies": {
     "@msgpack/msgpack": "^3.1.2",
     "chart.js": "^4.5.1",
+    "mysql2": "^3.20.0",
     "pg": "^8.20.0",
     "pg-cursor": "^2.19.0",
     "trino-client": "^0.2.9"
