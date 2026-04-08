@@ -35,6 +35,12 @@
     "onLanguage:mysql",
     "onCommand:dbeagle.addConnection",
     "onCommand:dbeagle.connect",
+    "onCommand:dbeagle.connectToolbar",
+    "onCommand:dbeagle.connectToolbarTrino",
+    "onCommand:dbeagle.connectToolbarPostgres",
+    "onCommand:dbeagle.connectToolbarMySql",
+    "onCommand:dbeagle.connectToolbarMssql",
+    "onCommand:dbeagle.connectToolbarVertica",
     "onCommand:dbeagle.disconnect",
     "onCommand:dbeagle.editConnection",
     "onCommand:dbeagle.removeConnection",
@@ -73,6 +79,42 @@
         "shortTitle": "Connect",
         "category": "DBeagle",
         "icon": "$(vm-connect)"
+      },
+      {
+        "command": "dbeagle.connectToolbar",
+        "title": "Select Connection",
+        "shortTitle": "Connect",
+        "category": "DBeagle"
+      },
+      {
+        "command": "dbeagle.connectToolbarTrino",
+        "title": "Switch Trino Connection",
+        "shortTitle": "Trino",
+        "category": "DBeagle"
+      },
+      {
+        "command": "dbeagle.connectToolbarPostgres",
+        "title": "Switch PostgreSQL Connection",
+        "shortTitle": "Postgres",
+        "category": "DBeagle"
+      },
+      {
+        "command": "dbeagle.connectToolbarMySql",
+        "title": "Switch MySQL Connection",
+        "shortTitle": "MySQL",
+        "category": "DBeagle"
+      },
+      {
+        "command": "dbeagle.connectToolbarMssql",
+        "title": "Switch SQL Server Connection",
+        "shortTitle": "SQL Server",
+        "category": "DBeagle"
+      },
+      {
+        "command": "dbeagle.connectToolbarVertica",
+        "title": "Switch Vertica Connection",
+        "shortTitle": "Vertica",
+        "category": "DBeagle"
       },
       {
         "command": "dbeagle.disconnect",
@@ -371,8 +413,33 @@
           "group": "navigation@1"
         },
         {
-          "command": "dbeagle.connect",
-          "when": "resourceLangId == sql || resourceLangId == trino || resourceLangId == postgres || resourceExtname == .sql",
+          "command": "dbeagle.connectToolbar",
+          "when": "(resourceLangId == sql || resourceLangId == trino || resourceLangId == postgres || resourceExtname == .sql) && !dbeagle.hasActiveConnection",
+          "group": "navigation@2"
+        },
+        {
+          "command": "dbeagle.connectToolbarTrino",
+          "when": "(resourceLangId == sql || resourceLangId == trino || resourceLangId == postgres || resourceExtname == .sql) && dbeagle.activeConnectionDriver == trino",
+          "group": "navigation@2"
+        },
+        {
+          "command": "dbeagle.connectToolbarPostgres",
+          "when": "(resourceLangId == sql || resourceLangId == trino || resourceLangId == postgres || resourceExtname == .sql) && dbeagle.activeConnectionDriver == postgres",
+          "group": "navigation@2"
+        },
+        {
+          "command": "dbeagle.connectToolbarMySql",
+          "when": "(resourceLangId == sql || resourceLangId == trino || resourceLangId == postgres || resourceExtname == .sql) && dbeagle.activeConnectionDriver == mysql",
+          "group": "navigation@2"
+        },
+        {
+          "command": "dbeagle.connectToolbarMssql",
+          "when": "(resourceLangId == sql || resourceLangId == trino || resourceLangId == postgres || resourceExtname == .sql) && dbeagle.activeConnectionDriver == mssql",
+          "group": "navigation@2"
+        },
+        {
+          "command": "dbeagle.connectToolbarVertica",
+          "when": "(resourceLangId == sql || resourceLangId == trino || resourceLangId == postgres || resourceExtname == .sql) && dbeagle.activeConnectionDriver == vertica",
           "group": "navigation@2"
         }
       ],
@@ -518,6 +585,32 @@
           "command": "dbeagle.previewTable",
           "when": "view == dbeagle.connections && (viewItem == dbeagle.table || viewItem == dbeagle.view)",
           "group": "navigation@2"
+        }
+      ],
+      "commandPalette": [
+        {
+          "command": "dbeagle.connectToolbar",
+          "when": "false"
+        },
+        {
+          "command": "dbeagle.connectToolbarTrino",
+          "when": "false"
+        },
+        {
+          "command": "dbeagle.connectToolbarPostgres",
+          "when": "false"
+        },
+        {
+          "command": "dbeagle.connectToolbarMySql",
+          "when": "false"
+        },
+        {
+          "command": "dbeagle.connectToolbarMssql",
+          "when": "false"
+        },
+        {
+          "command": "dbeagle.connectToolbarVertica",
+          "when": "false"
         }
       ]
     }

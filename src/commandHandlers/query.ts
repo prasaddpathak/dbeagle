@@ -5,6 +5,10 @@ import { COMMANDS, VIEW_IDS } from '../constants';
 import { isLikelySqlDocument } from './helpers';
 import type { CommandRegistrationDependencies, CommandRegistrations } from './types';
 
+const QUERY_SUCCESS_MESSAGE_TIMEOUT_MS = 2500;
+const QUERY_CANCELLED_MESSAGE_TIMEOUT_MS = 3500;
+const QUERY_FAILED_MESSAGE_TIMEOUT_MS = 5000;
+
 export function registerQueryCommands(
   dependencies: CommandRegistrationDependencies,
 ): CommandRegistrations {
@@ -32,16 +36,16 @@ export function registerQueryCommands(
       );
 
       if (result.outcome === 'success') {
-        await window.showInformationMessage(result.message);
+        window.setStatusBarMessage(result.message, QUERY_SUCCESS_MESSAGE_TIMEOUT_MS);
         return;
       }
 
       if (result.outcome === 'cancelled') {
-        await window.showWarningMessage(result.message);
+        window.setStatusBarMessage(result.message, QUERY_CANCELLED_MESSAGE_TIMEOUT_MS);
         return;
       }
 
-      await window.showErrorMessage(result.message);
+      window.setStatusBarMessage(result.message, QUERY_FAILED_MESSAGE_TIMEOUT_MS);
     }),
     commands.registerCommand(COMMANDS.clearQueryParameters, async () => {
       const editor = window.activeTextEditor;

@@ -25,6 +25,7 @@ import { QueryParametersManager } from './query/queryParametersManager';
 import { ResultViewManager } from './results/resultViewManager';
 import { ScratchService } from './scratches/scratchService';
 import { initializeSqlParser } from './sql/sqlParser';
+import { ConnectionCommandContext } from './status/connectionCommandContext';
 import { ConnectionStatusBar } from './status/connectionStatusBar';
 
 let queryOutlineTreeView: TreeView<QueryOutlineItemState> | undefined;
@@ -64,8 +65,10 @@ export async function activate(context: ExtensionContext): Promise<void> {
   const sqlDocumentSymbolProvider = new SqlDocumentSymbolProvider(connectionManager);
   const queryAnnotationCodeLensProvider = new QueryAnnotationCodeLensProvider(queryExecutionManager);
   const queryAnnotationGutterDecorator = new QueryAnnotationGutterDecorator(context, queryExecutionManager);
+  const connectionCommandContext = new ConnectionCommandContext(connectionManager);
   const connectionStatusBar = new ConnectionStatusBar(connectionManager, queryExecutionManager);
 
+  context.subscriptions.push(connectionCommandContext);
   context.subscriptions.push(connectionStatusBar);
   context.subscriptions.push(connectionFormManager);
   context.subscriptions.push(resultViewManager);

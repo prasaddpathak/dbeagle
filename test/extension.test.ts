@@ -136,6 +136,7 @@ vi.mock('../src/query/queryParametersManager', () => createDisposableClass('Quer
 vi.mock('../src/query/executionManager', () => createDisposableClass('QueryExecutionManager'));
 vi.mock('../src/results/resultViewManager', () => createDisposableClass('ResultViewManager'));
 vi.mock('../src/scratches/scratchService', () => createDisposableClass('ScratchService'));
+vi.mock('../src/status/connectionCommandContext', () => createDisposableClass('ConnectionCommandContext'));
 vi.mock('../src/status/connectionStatusBar', () => createDisposableClass('ConnectionStatusBar'));
 
 vi.mock('../src/providers/queryOutlineProvider', () => ({

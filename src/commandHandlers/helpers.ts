@@ -1,7 +1,7 @@
 import { ProgressLocation, TextDocument, window } from 'vscode';
 
 import { COMMANDS } from '../constants';
-import { DEFAULT_DRIVER_ID, getSupportedSqlLanguageIds } from '../drivers/descriptors';
+import { getSupportedSqlLanguageIds } from '../drivers/descriptors';
 import type { StoredConnectionConfig } from '../types/connections';
 import { getConnectionCatalog, getConnectionNetworkLocation } from '../types/connections';
 import type { CommandRegistrationDependencies, ConnectionSelectionArg, ConnectionTreeRefreshArg, TablePreviewArg } from './types';
@@ -64,6 +64,9 @@ export async function chooseConnection(
   const { connectionManager, driverManager } = dependencies;
   const connections = connectionManager.getConnections();
   const activeConnection = connectionManager.getActiveConnection();
+  const title = activeConnection
+    ? `Select a DBeagle connection (current: ${activeConnection.name})`
+    : 'Select a DBeagle connection';
 
   if (connections.length === 0) {
     return 'create';
@@ -83,14 +86,14 @@ export async function chooseConnection(
         connection,
       })),
       {
-        label: `Add new ${driverManager.getDriverDisplayName(DEFAULT_DRIVER_ID)} connection`,
+        label: 'Add new connection',
         description: 'Create and save a connection',
         detail: 'Stored in DBeagle settings, password kept in SecretStorage',
         connection: 'create' as const,
       },
     ],
     {
-      title: 'Select a DBeagle connection',
+      title,
       ignoreFocusOut: true,
       matchOnDescription: true,
       matchOnDetail: true,
