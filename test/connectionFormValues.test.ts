@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import {
+  applyConnectionFormDriver,
   buildInitialValues,
   buildInitializeMessage,
   buildPasswordOptions,
@@ -49,6 +50,11 @@ describe('connection form values helpers', () => {
       timeoutSeconds: '45',
     });
     expect(message.driverLabel).toBe('PostgreSQL');
+    expect(message.driverLocked).toBe(false);
+    expect(message.driverOptions).toEqual([
+      { value: 'trino', label: 'Trino' },
+      { value: 'postgres', label: 'PostgreSQL' },
+    ]);
     expect(message.fields.catalog).toEqual({
       label: 'Database',
       visible: true,
@@ -103,5 +109,42 @@ describe('connection form values helpers', () => {
     expect(message.fields.properties.visible).toBe(true);
     expect(message.fields.properties.helpText).toBe('One entry per line in key=value format.');
     expect(message.fields.sslLabel).toBe('Use HTTPS / SSL');
+  });
+
+  it('clears Trino-only advanced fields when switching the form to PostgreSQL', () => {
+    const nextForm = applyConnectionFormDriver(
+      {
+        name: 'Warehouse',
+        driver: 'trino',
+        host: 'trino.example.com',
+        port: '8080',
+        catalog: 'sales',
+        schema: 'analytics',
+        user: 'reader',
+        password: '',
+        passwordMode: 'clear',
+        ssl: true,
+        headers: 'X-Test=true',
+        properties: 'query_max_run_time=5m',
+        timeoutSeconds: '',
+      },
+      'postgres',
+    );
+
+    expect(nextForm).toEqual({
+      name: 'Warehouse',
+      driver: 'postgres',
+      host: 'trino.example.com',
+      port: '5432',
+      catalog: 'sales',
+      schema: 'analytics',
+      user: 'reader',
+      password: '',
+      passwordMode: 'clear',
+      ssl: true,
+      headers: '',
+      properties: '',
+      timeoutSeconds: '',
+    });
   });
 });

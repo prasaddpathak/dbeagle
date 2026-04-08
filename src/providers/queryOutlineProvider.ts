@@ -15,7 +15,9 @@ import {
   workspace,
 } from 'vscode';
 
-import { getSupportedSqlLanguageIds, resolveSqlDialectForLanguageId } from '../drivers/descriptors';
+import { getSupportedSqlLanguageIds } from '../drivers/descriptors';
+import type { ConnectionManager } from '../managers/connectionManager';
+import { resolveSqlDialectForEditorContext } from '../sql/dialectResolver';
 import { getSqlParserBinding } from '../sql/sqlParser';
 import type { SqlOffsetRange, SqlOutlineNode } from '../sql/types';
 import {
@@ -39,14 +41,18 @@ export class QueryOutlineProvider implements TreeDataProvider<QueryOutlineItemSt
   private readonly onDidChangeTreeDataEmitter = new EventEmitter<QueryOutlineItemState | undefined | void>();
   private readonly documentChangeListener: Disposable;
   private readonly activeEditorChangeListener: Disposable;
+  private readonly connectionChangeListener: Disposable;
   private currentDocumentUri: string | undefined;
 
   readonly onDidChangeTreeData: Event<QueryOutlineItemState | undefined | void> =
     this.onDidChangeTreeDataEmitter.event;
 
-  constructor() {
+  constructor(private readonly connectionManager: ConnectionManager) {
     this.documentChangeListener = workspace.onDidChangeTextDocument(this.handleDocumentChange.bind(this));
     this.activeEditorChangeListener = window.onDidChangeActiveTextEditor(this.handleActiveEditorChange.bind(this));
+    this.connectionChangeListener = connectionManager.onDidChangeConnections(() => {
+      this.onDidChangeTreeDataEmitter.fire();
+    });
     
     const activeEditor = window.activeTextEditor;
     if (activeEditor && this.isSqlDocument(activeEditor.document)) {
@@ -57,6 +63,7 @@ export class QueryOutlineProvider implements TreeDataProvider<QueryOutlineItemSt
   dispose(): void {
     this.documentChangeListener.dispose();
     this.activeEditorChangeListener.dispose();
+    this.connectionChangeListener.dispose();
     this.onDidChangeTreeDataEmitter.dispose();
   }
 
@@ -103,7 +110,10 @@ export class QueryOutlineProvider implements TreeDataProvider<QueryOutlineItemSt
   private buildOutlineTree(document: TextDocument): QueryOutlineTreeData {
     const sql = document.getText();
     const parserBinding = getSqlParserBinding();
-    const dialect = resolveSqlDialectForLanguageId(document.languageId);
+    const dialect = resolveSqlDialectForEditorContext({
+      languageId: document.languageId,
+      activeConnectionDriverId: this.connectionManager.getActiveConnection()?.driver,
+    });
 
     try {
       const outline = parserBinding.buildQueryOutline(sql, dialect);

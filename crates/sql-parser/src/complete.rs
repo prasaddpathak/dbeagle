@@ -155,6 +155,49 @@ const TRINO_FUNCTIONS: &[(&str, &str, &str)] = &[
     ),
 ];
 
+const POSTGRES_FUNCTIONS: &[(&str, &str, &str)] = &[
+    (
+        "coalesce",
+        "coalesce(value1, value2, ...)",
+        "Return the first non-null argument.",
+    ),
+    (
+        "current_date",
+        "current_date",
+        "Return the current date in the active session time zone.",
+    ),
+    (
+        "current_schema",
+        "current_schema()",
+        "Return the name of the first schema in the search path.",
+    ),
+    (
+        "date_trunc",
+        "date_trunc('field', source)",
+        "Truncate a timestamp or interval to the requested precision.",
+    ),
+    (
+        "make_interval",
+        "make_interval(years => 0, months => 0, ...)",
+        "Construct an interval from named fields.",
+    ),
+    (
+        "now",
+        "now()",
+        "Return the current transaction timestamp.",
+    ),
+    (
+        "nullif",
+        "nullif(value1, value2)",
+        "Return null when both arguments are equal.",
+    ),
+    (
+        "string_agg",
+        "string_agg(expression, delimiter)",
+        "Concatenate grouped text values with a delimiter.",
+    ),
+];
+
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CompletionContext {
@@ -703,7 +746,7 @@ fn add_function_items(
         return;
     }
 
-    for (name, signature, description) in TRINO_FUNCTIONS {
+    for (name, signature, description) in functions_for_dialect(context.dialect) {
         if !matches_prefix(name, &context.current_word) {
             continue;
         }
@@ -721,6 +764,14 @@ fn add_function_items(
                 sort_text: to_sort_text(CompletionGroup::Function, name),
             },
         );
+    }
+}
+
+fn functions_for_dialect(dialect: SqlDialectName) -> &'static [(&'static str, &'static str, &'static str)] {
+    match dialect {
+        SqlDialectName::Ansi => &[],
+        SqlDialectName::Postgres => POSTGRES_FUNCTIONS,
+        SqlDialectName::Trino => TRINO_FUNCTIONS,
     }
 }
 
@@ -1333,6 +1384,7 @@ fn to_sort_text(group: CompletionGroup, value: &str) -> String {
 fn dialect_label(dialect: SqlDialectName) -> &'static str {
     match dialect {
         SqlDialectName::Ansi => "ANSI",
+        SqlDialectName::Postgres => "PostgreSQL",
         SqlDialectName::Trino => "TRINO",
     }
 }

@@ -84,8 +84,14 @@ Automated tests do not replace the basic manual pass before cutting a VSIX:
 
 ## Local Targets
 
-`test/local/` contains the reproducible Trino setup used for manual extension checks:
+`test/local/` contains the reproducible Trino and PostgreSQL setups used for manual extension checks:
 
+- `npm run test:local:up`
+- `npm run test:local:seed`
+- `npm run test:local:down`
 - `npm run test:local:trino:up`
 - `npm run test:local:trino:seed`
 - `npm run test:local:trino:down`
+- `npm run test:local:postgres:up`
+- `npm run test:local:postgres:seed`
+- `npm run test:local:postgres:down`

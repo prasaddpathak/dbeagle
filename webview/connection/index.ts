@@ -5,6 +5,8 @@ import type {
   ConnectionFormOutboundMessage,
   ConnectionFormValues,
 } from '../../src/connectionForm/protocol';
+import { applyConnectionFormDriver, buildFieldPresentation } from '../../src/connectionForm/formValues';
+import { getDriverDisplayName } from '../../src/drivers/descriptors';
 import { bindEvents, getRoot, refreshFormUi } from './dom';
 import { renderApp } from './render';
 import { defaultState, type AppState } from './state';
@@ -37,6 +39,17 @@ function refreshUi(): void {
 }
 
 function updateFormValue<K extends keyof ConnectionFormValues>(key: K, value: ConnectionFormValues[K]): void {
+  if (key === 'driver') {
+    const nextDriver = value as ConnectionFormValues['driver'];
+    setState({
+      ...state,
+      driverLabel: getDriverDisplayName(nextDriver),
+      fields: buildFieldPresentation(nextDriver),
+      form: applyConnectionFormDriver(state.form, nextDriver),
+    });
+    return;
+  }
+
   state = {
     ...state,
     form: {

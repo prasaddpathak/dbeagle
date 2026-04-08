@@ -29,9 +29,11 @@ function quoteIdentifier(driverId: DriverId, value: string): string {
 
 export function buildQualifiedTableName(driverId: DriverId, table: TableReference): string {
   const parts =
-    driverId === 'mysql' && (table.schema.length === 0 || table.schema === table.catalog)
-      ? [table.catalog, table.table]
-      : [table.catalog, table.schema, table.table];
+    driverId === 'postgres'
+      ? [table.schema, table.table]
+      : driverId === 'mysql' && (table.schema.length === 0 || table.schema === table.catalog)
+        ? [table.catalog, table.table]
+        : [table.catalog, table.schema, table.table];
 
   return parts
     .filter((part) => part.trim().length > 0)

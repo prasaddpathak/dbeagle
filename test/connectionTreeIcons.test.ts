@@ -17,6 +17,18 @@ vi.mock('vscode', () => ({
 import { getConnectionDriverIcon } from '../src/providers/connectionTreeIcons';
 
 describe('getConnectionDriverIcon', () => {
+  it('returns the registered PostgreSQL asset path', () => {
+    const extensionUri = {
+      fsPath: '/extension-root',
+    } as import('vscode').Uri;
+
+    expect(getConnectionDriverIcon(extensionUri, 'postgres')).toEqual(
+      expect.objectContaining({
+        fsPath: '/extension-root/resources/icons/drivers/postgresql.png',
+      }),
+    );
+  });
+
   it('throws when a driver icon is not registered', () => {
     const extensionUri = {
       fsPath: '/extension-root',

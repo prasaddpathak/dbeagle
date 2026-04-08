@@ -89,7 +89,7 @@ This roadmap is kept as repo truth for the unreleased V1 branch. Checked items r
 - [x] Generalize `ConnectionDriverId` and the shared driver descriptor layer
 - [x] Preserve saved non-Trino configs that already use the current discriminated storage shape
 - [x] Derive parser dialect and editor language registrations from driver descriptors instead of hardcoding Trino
-- [ ] Add a second shipped driver as the proving implementation
+- [x] Add a second shipped driver as the proving implementation
 
 ### 1.9 Query Execution
 
@@ -213,23 +213,25 @@ Note: SQL completion context and candidate generation now run in the WASM parser
 ### 3.0 Multi-Driver Core Hardening
 
 - [x] Add typed connection settings and validation helpers for `postgres`, `mysql`, and `mssql` instead of treating non-Trino settings as generic records
-- [ ] Unlock the shared connection form for multiple shipped drivers while keeping driver-specific advanced fields explicit
+- [x] Unlock the shared connection form for multiple shipped drivers while keeping driver-specific advanced fields explicit
 - [x] Register multiple runtime drivers in extension bootstrap and keep driver-specific health checks and messaging
 - [x] Move identifier quoting, table preview SQL, and bounded-query wrapping behind driver-owned helpers instead of hardcoding Trino/ANSI assumptions
 - [ ] Normalize timeout, cancellation, pooling, and metadata-loading behavior across drivers without hiding engine-specific failure modes
 - [x] Decide and document the shared namespace model for engines that differ on `catalog`, `database`, and `schema`
 - [ ] Reuse schema selection consistently in autocomplete, metadata search, and all driver introspection flows
 
-Note: The completed Phase 3.0 items establish the shared foundation only. The PostgreSQL, MySQL, and SQL Server runtimes registered during this phase still return explicit "not implemented yet" messages until Phases 3.1 through 3.3 land.
+Note: The completed Phase 3.0 items now back two shipped runtimes, Trino and PostgreSQL. MySQL and SQL Server remain registered as placeholders until Phases 3.2 and 3.3 land.
 
 ### 3.1 PostgreSQL Driver
 
-- [ ] Implement using `pg` plus `pg-cursor` for paged streaming
-- [ ] Use `pg.Pool`
-- [ ] Add SSL/TLS support
-- [ ] Add cancellation and timeout handling that map cleanly into the shared driver contract
-- [ ] Add schema introspection via `information_schema` and `pg_catalog`
-- [ ] Map PostgreSQL database/schema defaults into the shared metadata model
+- [x] Implement using `pg` plus `pg-cursor` for paged streaming
+- [x] Use `pg.Pool`
+- [x] Add SSL/TLS support
+- [x] Add cancellation and timeout handling that map cleanly into the shared driver contract
+- [x] Add schema introspection via `information_schema` for the shared tree and completion layers
+- [x] Map PostgreSQL database/schema defaults into the shared metadata model
+
+Note: The original plan called for `information_schema` plus `pg_catalog` introspection. The shipped Phase 3.1 implementation only needed `information_schema` for the shared metadata model; richer `pg_catalog` coverage can be added later if PostgreSQL-specific browsing needs it.
 
 ### 3.2 MySQL Driver
 
@@ -250,7 +252,8 @@ Note: The completed Phase 3.0 items establish the shared foundation only. The Po
 
 ### 3.4 Local Driver Test Matrix
 
-- [ ] Add reproducible local targets for PostgreSQL, MySQL, and SQL Server under `test/local/`
+- [x] Add a reproducible local PostgreSQL target under `test/local/`
+- [ ] Add reproducible local targets for MySQL and SQL Server under `test/local/`
 - [ ] Add unit coverage for multi-driver connection parsing, form flows, registry bootstrap, and preview-SQL generation
 - [ ] Add manual smoke checks for connect, browse, preview, run query, cancel, and completion in each shipped driver
 - [ ] Keep driver rollout gated on the existing lint, typecheck, Rust, Vitest, and build baseline

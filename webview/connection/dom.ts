@@ -76,6 +76,11 @@ export function bindEvents(handlers: ConnectionFormDomHandlers): void {
     });
   }
 
+  const driver = document.getElementById('driver') as HTMLSelectElement | null;
+  driver?.addEventListener('change', () => {
+    handlers.onInput('driver', driver.value as ConnectionFormValues['driver']);
+  });
+
   const ssl = document.getElementById('ssl') as HTMLInputElement | null;
   ssl?.addEventListener('change', () => {
     handlers.onInput('ssl', Boolean(ssl.checked));

@@ -16,12 +16,11 @@ import {
 } from 'vscode';
 
 import {
-  getDriverSqlDialect,
   getSupportedSqlLanguageIds,
-  resolveSqlDialectForLanguageId,
 } from '../drivers/descriptors';
 import type { ConnectionManager } from '../managers/connectionManager';
 import type { DriverManager } from '../managers/driverManager';
+import { resolveSqlDialectForEditorContext } from '../sql/dialectResolver';
 import { getSqlParserBinding } from '../sql/sqlParser';
 import type {
   SqlCompletionCandidate,
@@ -254,9 +253,10 @@ export class SqlCompletionProvider extends Disposable implements CompletionItemP
     const sql = document.getText();
     const cursorOffset = document.offsetAt(position);
     const activeConnection = this.metadataService.getActiveConnection();
-    const dialect = activeConnection
-      ? getDriverSqlDialect(activeConnection.driver)
-      : resolveSqlDialectForLanguageId(document.languageId);
+    const dialect = resolveSqlDialectForEditorContext({
+      languageId: document.languageId,
+      activeConnectionDriverId: activeConnection?.driver,
+    });
     const completionContext =
       (await this.contextResolver.resolve(document.uri.toString(), sql, cursorOffset, dialect, token)) ??
       createFallbackContext(sql, cursorOffset, dialect);
@@ -347,10 +347,14 @@ export class SqlCompletionProvider extends Disposable implements CompletionItemP
 
     let completionContext: SqlCompletionContext;
     try {
+      const activeConnection = this.metadataService.getActiveConnection();
       completionContext = this.parser.completionContext(
         sql,
         change.rangeOffset + change.text.length,
-        resolveSqlDialectForLanguageId(event.document.languageId),
+        resolveSqlDialectForEditorContext({
+          languageId: event.document.languageId,
+          activeConnectionDriverId: activeConnection?.driver,
+        }),
       );
     } catch {
       return;

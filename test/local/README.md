@@ -2,15 +2,53 @@
 
 `test/local/` holds reproducible local database targets for manual extension testing.
 
+The containers run under one Docker Compose project and one shared network named `dbeagle`, so Docker Desktop shows them in a single group.
+
 This naming keeps the existing unit tests in `test/` untouched while scaling well as more databases are added:
 
 - `test/local/trino/`
 - `test/local/postgres/`
 - `test/local/mysql/`
 
+## Shared Dataset
+
+Both local targets seed the same logical dataset:
+
+- schema: `demo`
+- tables: `customers`, `categories`, `products`, `addresses`, `dummy_orders`, `order_items`, `payments`
+- default order rows: `100000`
+
+The main fact table is `dummy_orders`, and the surrounding tables make metadata browsing, preview SQL, joins, and autocomplete smoke checks more realistic.
+
+## Start Both Targets
+
+To start both services together inside the shared `dbeagle` group:
+
+```bash
+npm run test:local:up
+```
+
+To seed both targets in one pass:
+
+```bash
+npm run test:local:seed
+```
+
+To stop and remove both services plus the shared network:
+
+```bash
+npm run test:local:down
+```
+
+If you still have the older standalone local containers from before the shared compose setup, remove them once before the first shared `up`:
+
+```bash
+docker rm -f dbeagle-local-trino dbeagle-local-postgres
+```
+
 ## Trino
 
-The first environment lives in `test/local/trino/` and uses a pinned Trino image with a writable memory catalog named `dbeagle`.
+The Trino service uses the assets in `test/local/trino/` and runs inside the shared `dbeagle` compose project.
 
 ### Start Trino
 
@@ -30,9 +68,9 @@ The seed script creates:
 
 - catalog: `dbeagle`
 - schema: `demo`
-- table: `dummy_orders`
+- main table: `dummy_orders`
 - rows: `100000` by default
-- columns: `20`
+- related tables: `customers`, `categories`, `products`, `addresses`, `order_items`, `payments`
 
 The seeded table is intentionally wide and varied so result grids, sorting, filtering, and preview flows get a more realistic workout.
 
@@ -64,3 +102,52 @@ npm run test:local:trino:down
 - The seeded catalog uses Trino's in-memory connector, so data is intended for quick local testing rather than persistence.
 - The Python script uses Trino's HTTP API directly, which avoids extra Python package installs.
 - The seed query is set-based inside Trino, so loading 100K rows is much faster than sending large batches of literal `INSERT` values from Python.
+
+## PostgreSQL
+
+The PostgreSQL service uses the shared compose project in `test/local/docker-compose.yml` and runs the official `postgres:16.8` image with a local `dbeagle` database.
+
+### Start PostgreSQL
+
+```bash
+npm run test:local:postgres:up
+```
+
+PostgreSQL will be available at `localhost:5432`.
+
+### Seed Dummy Data
+
+```bash
+npm run test:local:postgres:seed
+```
+
+The PostgreSQL seed path writes the same logical dataset as the Trino target into the `demo` schema.
+
+To change the volume without editing the script:
+
+```bash
+POSTGRES_SEED_ROW_COUNT=250000 npm run test:local:postgres:seed
+```
+
+### Stop PostgreSQL
+
+```bash
+npm run test:local:postgres:down
+```
+
+### Suggested DBeagle Connection
+
+- Name: `Local PostgreSQL`
+- Driver: `PostgreSQL`
+- Host: `localhost`
+- Port: `5432`
+- Database: `dbeagle`
+- Schema: `demo`
+- User: `dbeagle`
+- Password: `dbeagle`
+- SSL: `false`
+
+### Notes
+
+- The seed script uses `docker exec ... psql` inside the container, so it does not require a local PostgreSQL client or extra Python packages.
+- The PostgreSQL seed path currently generates CSV data in Python and loads it with `COPY`, which keeps the host-side workflow dependency-light while still being fast enough for local smoke tests.

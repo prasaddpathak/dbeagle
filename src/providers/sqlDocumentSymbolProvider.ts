@@ -8,11 +8,14 @@ import {
   TextDocument,
 } from 'vscode';
 
-import { resolveSqlDialectForLanguageId } from '../drivers/descriptors';
+import type { ConnectionManager } from '../managers/connectionManager';
+import { resolveSqlDialectForEditorContext } from '../sql/dialectResolver';
 import { getSqlParserBinding } from '../sql/sqlParser';
 import type { SqlOutlineNode } from '../sql/types';
 
 export class SqlDocumentSymbolProvider implements DocumentSymbolProvider {
+  constructor(private readonly connectionManager: ConnectionManager) {}
+
   provideDocumentSymbols(
     document: TextDocument,
     token: CancellationToken,
@@ -23,7 +26,10 @@ export class SqlDocumentSymbolProvider implements DocumentSymbolProvider {
 
     const sql = document.getText();
     const parserBinding = getSqlParserBinding();
-    const dialect = resolveSqlDialectForLanguageId(document.languageId);
+    const dialect = resolveSqlDialectForEditorContext({
+      languageId: document.languageId,
+      activeConnectionDriverId: this.connectionManager.getActiveConnection()?.driver,
+    });
 
     try {
       const outline = parserBinding.buildQueryOutline(sql, dialect);
