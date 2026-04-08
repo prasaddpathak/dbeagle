@@ -1,5 +1,10 @@
 import type { ConnectionConfig } from '../drivers/interfaces';
-import { getDriverDisplayName } from '../drivers/interfaces';
+import {
+  getDefaultConnectionFormDriverId,
+  getDriverDescriptor,
+  getDriverDisplayName,
+  supportsConnectionForm,
+} from '../drivers/descriptors';
 import type { ConnectionDraft, ConnectionPasswordUpdate, StoredConnectionConfig } from '../types/connections';
 import type {
   ConnectionFormInitializeMessage,
@@ -104,18 +109,8 @@ export function toConnectionConfig(
 ): ConnectionConfig {
   return {
     id: connectionId,
-    name: draft.name,
-    driver: draft.driver,
-    host: draft.host,
-    port: draft.port,
-    catalog: draft.catalog,
-    schema: draft.schema,
-    user: draft.user,
+    ...draft,
     password,
-    ssl: draft.ssl,
-    properties: draft.properties,
-    headers: draft.headers,
-    timeoutSeconds: draft.timeoutSeconds,
   };
 }
 
@@ -181,21 +176,33 @@ export function buildInitialValues(
   connection: Partial<StoredConnectionConfig>,
   passwordMode: ConnectionFormPasswordMode,
 ): ConnectionFormValues {
+  const driver =
+    connection.driver && supportsConnectionForm(connection.driver)
+      ? connection.driver
+      : getDefaultConnectionFormDriverId();
+  const descriptor = getDriverDescriptor(driver);
+  const settings = connection.driver === 'trino' ? connection.settings : undefined;
+
   return {
     name: connection.name ?? '',
-    driver: 'trino',
-    host: connection.host ?? '',
-    port: typeof connection.port === 'number' ? String(connection.port) : '8080',
-    catalog: connection.catalog ?? '',
-    schema: connection.schema ?? '',
-    user: connection.user ?? '',
+    driver,
+    host: connection.driver === 'trino' ? settings?.host ?? '' : '',
+    port:
+      connection.driver === 'trino' && typeof settings?.port === 'number'
+        ? String(settings.port)
+        : String(descriptor.defaultPort),
+    catalog: connection.driver === 'trino' ? settings?.catalog ?? '' : '',
+    schema: connection.driver === 'trino' ? settings?.schema ?? '' : '',
+    user: connection.driver === 'trino' ? settings?.user ?? '' : '',
     password: '',
     passwordMode,
-    ssl: connection.ssl ?? true,
-    headers: formatRecordInput(connection.headers),
-    properties: formatRecordInput(connection.properties),
+    ssl: connection.driver === 'trino' ? settings?.ssl ?? descriptor.defaultSsl : descriptor.defaultSsl,
+    headers: connection.driver === 'trino' ? formatRecordInput(settings?.headers) : '',
+    properties: connection.driver === 'trino' ? formatRecordInput(settings?.properties) : '',
     timeoutSeconds:
-      typeof connection.timeoutSeconds === 'number' ? String(connection.timeoutSeconds) : '',
+      connection.driver === 'trino' && typeof settings?.timeoutSeconds === 'number'
+        ? String(settings.timeoutSeconds)
+        : '',
   };
 }
 
@@ -208,7 +215,7 @@ export function buildInitializeMessage(
     mode: options.mode,
     title: options.title,
     description: options.description,
-    driverLabel: getDriverDisplayName('trino'),
+    driverLabel: getDriverDisplayName(form.driver),
     driverLocked: true,
     preferredAction: options.preferredAction,
     passwordOptions: options.passwordOptions,
@@ -227,6 +234,10 @@ export function parseConnectionForm(
   form: ConnectionFormValues,
   existingPassword: string | undefined,
 ): ParsedConnectionForm {
+  if (!supportsConnectionForm(form.driver)) {
+    throw new Error(`${getDriverDisplayName(form.driver)} connections are not supported by the current form yet.`);
+  }
+
   const name = form.name.trim();
   if (name.length === 0) {
     throw new Error('A connection name is required.');
@@ -268,16 +279,18 @@ export function parseConnectionForm(
   return {
     draft: {
       name,
-      driver: 'trino',
-      host,
-      port: parsePort(form.port),
-      catalog: sanitizeOptionalString(form.catalog),
-      schema: sanitizeOptionalString(form.schema),
-      user: sanitizeOptionalString(form.user),
-      ssl: form.ssl,
-      headers: parseRecordInput('Header', form.headers),
-      properties: parseRecordInput('Session property', form.properties),
-      timeoutSeconds: parseTimeoutSeconds(form.timeoutSeconds),
+      driver: form.driver,
+      settings: {
+        host,
+        port: parsePort(form.port),
+        catalog: sanitizeOptionalString(form.catalog),
+        schema: sanitizeOptionalString(form.schema),
+        user: sanitizeOptionalString(form.user),
+        ssl: form.ssl,
+        headers: parseRecordInput('Header', form.headers),
+        properties: parseRecordInput('Session property', form.properties),
+        timeoutSeconds: parseTimeoutSeconds(form.timeoutSeconds),
+      },
     },
     passwordUpdate,
     resolvedPassword,

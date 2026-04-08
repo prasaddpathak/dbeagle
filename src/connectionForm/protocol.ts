@@ -1,3 +1,5 @@
+import type { ConnectionDriverId } from '../types/connections';
+
 export type ConnectionFormMode = 'create' | 'edit' | 'duplicate';
 
 export type ConnectionFormAction = 'test' | 'save' | 'saveAndConnect';
@@ -6,7 +8,7 @@ export type ConnectionFormPasswordMode = 'preserve' | 'set' | 'clear';
 
 export interface ConnectionFormValues {
   readonly name: string;
-  readonly driver: 'trino';
+  readonly driver: ConnectionDriverId;
   readonly host: string;
   readonly port: string;
   readonly catalog: string;

@@ -2,14 +2,19 @@ use std::collections::{HashMap, HashSet};
 
 use serde::Serialize;
 use sqlparser::{
-    ast::{Ident, ObjectName, ObjectNamePart, Query, SetExpr, Statement, TableFactor, TableWithJoins},
+    ast::{
+        Ident, ObjectName, ObjectNamePart, Query, SetExpr, Statement, TableFactor, TableWithJoins,
+    },
     parser::Parser,
 };
 
 use crate::{
     dialect::{with_parser_dialect, SqlDialectName},
     error::ParserResult,
-    metadata::{with_completion_metadata, CompletionCatalog, CompletionColumn, CompletionMetadataIndex, CompletionSchema, CompletionTable, RelationType},
+    metadata::{
+        with_completion_metadata, CompletionCatalog, CompletionColumn, CompletionMetadataIndex,
+        CompletionSchema, CompletionTable, RelationType,
+    },
     split::split_sql_statements,
 };
 
@@ -53,25 +58,101 @@ const SQL_KEYWORDS: &[&str] = &[
 ];
 
 const TRINO_FUNCTIONS: &[(&str, &str, &str)] = &[
-    ("approx_distinct", "approx_distinct(x)", "Estimate the number of distinct input values."),
-    ("array_agg", "array_agg(x)", "Aggregate values into an array."),
-    ("cardinality", "cardinality(x)", "Return the number of elements in an array or map."),
-    ("coalesce", "coalesce(value1, value2, ...)", "Return the first non-null argument."),
-    ("count_if", "count_if(condition)", "Count rows where the condition evaluates to true."),
-    ("current_catalog", "current_catalog()", "Return the active catalog name."),
-    ("current_schema", "current_schema()", "Return the active schema name."),
-    ("date_add", "date_add('unit', value, timestamp)", "Add a time interval to a date or timestamp."),
-    ("date_diff", "date_diff('unit', timestamp1, timestamp2)", "Measure the interval between two dates or timestamps."),
-    ("date_trunc", "date_trunc('unit', timestamp)", "Truncate a timestamp to the requested unit."),
-    ("format_datetime", "format_datetime(timestamp, format)", "Render a timestamp as a formatted string."),
-    ("from_iso8601_timestamp", "from_iso8601_timestamp(string)", "Parse an ISO-8601 timestamp string."),
-    ("json_extract", "json_extract(json, json_path)", "Read JSON content using a JSON path expression."),
-    ("json_extract_scalar", "json_extract_scalar(json, json_path)", "Read a scalar JSON value as text."),
-    ("map_agg", "map_agg(key, value)", "Aggregate key-value pairs into a map."),
-    ("regexp_extract", "regexp_extract(string, pattern)", "Extract the first substring matched by a regular expression."),
-    ("regexp_replace", "regexp_replace(string, pattern, replacement)", "Replace regular expression matches in a string."),
-    ("try_cast", "try_cast(value AS type)", "Cast a value and return null instead of failing on errors."),
-    ("unnest", "unnest(array_or_map)", "Expand arrays or maps into rows."),
+    (
+        "approx_distinct",
+        "approx_distinct(x)",
+        "Estimate the number of distinct input values.",
+    ),
+    (
+        "array_agg",
+        "array_agg(x)",
+        "Aggregate values into an array.",
+    ),
+    (
+        "cardinality",
+        "cardinality(x)",
+        "Return the number of elements in an array or map.",
+    ),
+    (
+        "coalesce",
+        "coalesce(value1, value2, ...)",
+        "Return the first non-null argument.",
+    ),
+    (
+        "count_if",
+        "count_if(condition)",
+        "Count rows where the condition evaluates to true.",
+    ),
+    (
+        "current_catalog",
+        "current_catalog()",
+        "Return the active catalog name.",
+    ),
+    (
+        "current_schema",
+        "current_schema()",
+        "Return the active schema name.",
+    ),
+    (
+        "date_add",
+        "date_add('unit', value, timestamp)",
+        "Add a time interval to a date or timestamp.",
+    ),
+    (
+        "date_diff",
+        "date_diff('unit', timestamp1, timestamp2)",
+        "Measure the interval between two dates or timestamps.",
+    ),
+    (
+        "date_trunc",
+        "date_trunc('unit', timestamp)",
+        "Truncate a timestamp to the requested unit.",
+    ),
+    (
+        "format_datetime",
+        "format_datetime(timestamp, format)",
+        "Render a timestamp as a formatted string.",
+    ),
+    (
+        "from_iso8601_timestamp",
+        "from_iso8601_timestamp(string)",
+        "Parse an ISO-8601 timestamp string.",
+    ),
+    (
+        "json_extract",
+        "json_extract(json, json_path)",
+        "Read JSON content using a JSON path expression.",
+    ),
+    (
+        "json_extract_scalar",
+        "json_extract_scalar(json, json_path)",
+        "Read a scalar JSON value as text.",
+    ),
+    (
+        "map_agg",
+        "map_agg(key, value)",
+        "Aggregate key-value pairs into a map.",
+    ),
+    (
+        "regexp_extract",
+        "regexp_extract(string, pattern)",
+        "Extract the first substring matched by a regular expression.",
+    ),
+    (
+        "regexp_replace",
+        "regexp_replace(string, pattern, replacement)",
+        "Replace regular expression matches in a string.",
+    ),
+    (
+        "try_cast",
+        "try_cast(value AS type)",
+        "Cast a value and return null instead of failing on errors.",
+    ),
+    (
+        "unnest",
+        "unnest(array_or_map)",
+        "Expand arrays or maps into rows.",
+    ),
 ];
 
 #[derive(Debug, Serialize)]
@@ -274,8 +355,8 @@ pub fn completion_context(
         .map(|token| token.to_ascii_uppercase());
 
     let clause = detect_clause(&tokens);
-    let expects_identifier =
-        matches!(tokens.last().map(String::as_str), Some(".") | Some(",")) || !current_word.is_empty();
+    let expects_identifier = matches!(tokens.last().map(String::as_str), Some(".") | Some(","))
+        || !current_word.is_empty();
     let expects_relation = matches!(
         preceding_keyword.as_deref(),
         Some("FROM") | Some("JOIN") | Some("USE") | Some("TABLE") | Some("INTO")
@@ -286,7 +367,8 @@ pub fn completion_context(
             "select" | "where" | "having" | "group_by" | "order_by" | "join_condition"
         );
     let within_string = state == ScanState::SingleQuote;
-    let within_quoted_identifier = matches!(state, ScanState::DoubleQuote | ScanState::BacktickQuote);
+    let within_quoted_identifier =
+        matches!(state, ScanState::DoubleQuote | ScanState::BacktickQuote);
     let suggestion_kinds = if within_string {
         Vec::new()
     } else if expects_relation {
@@ -334,12 +416,13 @@ pub fn complete_with_metadata(
     }
 
     let reference = extract_identifier_reference(sql, cursor_offset, &context.current_word);
-    let alias_analysis =
-        if !context.expects_relation && (context.expects_column || !reference.qualifier_segments.is_empty()) {
-            build_alias_analysis_for_cursor(sql, cursor_offset, dialect)
-        } else {
-            None
-        };
+    let alias_analysis = if !context.expects_relation
+        && (context.expects_column || !reference.qualifier_segments.is_empty())
+    {
+        build_alias_analysis_for_cursor(sql, cursor_offset, dialect)
+    } else {
+        None
+    };
 
     let mut items = HashMap::new();
     if reference.qualifier_segments.is_empty() {
@@ -407,7 +490,8 @@ fn add_unqualified_metadata_items(
     }
 
     if context.suggestion_kinds.contains(&"table") || context.suggestion_kinds.contains(&"view") {
-        let effective_schema = resolve_effective_schema(metadata, &effective_catalog, default_schema);
+        let effective_schema =
+            resolve_effective_schema(metadata, &effective_catalog, default_schema);
         let relations = if let Some(effective_schema) = effective_schema {
             metadata.tables_for_schema(&effective_catalog, &effective_schema)
         } else {
@@ -443,7 +527,9 @@ fn add_unqualified_metadata_items(
             }
         }
 
-        let Some(effective_schema) = resolve_effective_schema(metadata, &effective_catalog, default_schema) else {
+        let Some(effective_schema) =
+            resolve_effective_schema(metadata, &effective_catalog, default_schema)
+        else {
             return;
         };
         let columns = metadata.columns_for_schema(&effective_catalog, &effective_schema);
@@ -461,18 +547,38 @@ fn add_qualified_metadata_items(
     default_schema: Option<&str>,
 ) {
     let effective_catalog = resolve_effective_catalog(metadata, default_catalog);
-    let effective_schema =
-        effective_catalog.as_ref().and_then(|catalog| resolve_effective_schema(metadata, catalog, default_schema));
+    let effective_schema = effective_catalog
+        .as_ref()
+        .and_then(|catalog| resolve_effective_schema(metadata, catalog, default_schema));
 
-    let first_qualifier = reference.qualifier_segments.first().map(String::as_str).unwrap_or_default();
-    let second_qualifier = reference.qualifier_segments.get(1).map(String::as_str).unwrap_or_default();
-    let third_qualifier = reference.qualifier_segments.get(2).map(String::as_str).unwrap_or_default();
+    let first_qualifier = reference
+        .qualifier_segments
+        .first()
+        .map(String::as_str)
+        .unwrap_or_default();
+    let second_qualifier = reference
+        .qualifier_segments
+        .get(1)
+        .map(String::as_str)
+        .unwrap_or_default();
+    let third_qualifier = reference
+        .qualifier_segments
+        .get(2)
+        .map(String::as_str)
+        .unwrap_or_default();
 
     if reference.qualifier_segments.len() == 1 {
-        let alias_relations = alias_analysis
-            .and_then(|analysis| analysis.qualifier_relations.get(&normalize_lookup_key(first_qualifier)));
+        let alias_relations = alias_analysis.and_then(|analysis| {
+            analysis
+                .qualifier_relations
+                .get(&normalize_lookup_key(first_qualifier))
+        });
         if alias_analysis
-            .map(|analysis| analysis.known_qualifiers.contains(&normalize_lookup_key(first_qualifier)))
+            .map(|analysis| {
+                analysis
+                    .known_qualifiers
+                    .contains(&normalize_lookup_key(first_qualifier))
+            })
             .unwrap_or(false)
             && alias_relations.is_none()
         {
@@ -489,7 +595,11 @@ fn add_qualified_metadata_items(
             );
             if added > 0
                 || alias_analysis
-                    .map(|analysis| analysis.known_qualifiers.contains(&normalize_lookup_key(first_qualifier)))
+                    .map(|analysis| {
+                        analysis
+                            .known_qualifiers
+                            .contains(&normalize_lookup_key(first_qualifier))
+                    })
                     .unwrap_or(false)
             {
                 return;
@@ -497,7 +607,9 @@ fn add_qualified_metadata_items(
         }
 
         if !context.expects_relation {
-            if let (Some(catalog), Some(schema)) = (effective_catalog.as_deref(), effective_schema.as_deref()) {
+            if let (Some(catalog), Some(schema)) =
+                (effective_catalog.as_deref(), effective_schema.as_deref())
+            {
                 let columns = metadata.columns_for_table(catalog, schema, first_qualifier);
                 if add_column_items(items, &columns, reference.current_word.as_str()) > 0 {
                     return;
@@ -526,7 +638,8 @@ fn add_qualified_metadata_items(
     if reference.qualifier_segments.len() == 2 {
         if !context.expects_relation {
             if let Some(catalog) = effective_catalog.as_deref() {
-                let columns = metadata.columns_for_table(catalog, first_qualifier, second_qualifier);
+                let columns =
+                    metadata.columns_for_table(catalog, first_qualifier, second_qualifier);
                 if add_column_items(items, &columns, reference.current_word.as_str()) > 0 {
                     return;
                 }
@@ -544,12 +657,16 @@ fn add_qualified_metadata_items(
     }
 
     if reference.qualifier_segments.len() >= 3 && !context.expects_relation {
-        let columns = metadata.columns_for_table(first_qualifier, second_qualifier, third_qualifier);
+        let columns =
+            metadata.columns_for_table(first_qualifier, second_qualifier, third_qualifier);
         add_column_items(items, &columns, reference.current_word.as_str());
     }
 }
 
-fn add_keyword_items(items: &mut HashMap<String, CompletionSuggestion>, context: &CompletionContext) {
+fn add_keyword_items(
+    items: &mut HashMap<String, CompletionSuggestion>,
+    context: &CompletionContext,
+) {
     if !context.suggestion_kinds.contains(&"keyword") {
         return;
     }
@@ -578,7 +695,10 @@ fn add_keyword_items(items: &mut HashMap<String, CompletionSuggestion>, context:
     }
 }
 
-fn add_function_items(items: &mut HashMap<String, CompletionSuggestion>, context: &CompletionContext) {
+fn add_function_items(
+    items: &mut HashMap<String, CompletionSuggestion>,
+    context: &CompletionContext,
+) {
     if !context.suggestion_kinds.contains(&"function") {
         return;
     }
@@ -686,7 +806,9 @@ fn add_relation_items(
 
         let insert_parts = match insert_mode {
             RelationInsertMode::TableOnly => vec![relation.name.clone()],
-            RelationInsertMode::SchemaQualified => vec![relation.schema.clone(), relation.name.clone()],
+            RelationInsertMode::SchemaQualified => {
+                vec![relation.schema.clone(), relation.name.clone()]
+            }
         };
         let relation_kind = match relation.r#type {
             RelationType::Table => "table",
@@ -696,10 +818,7 @@ fn add_relation_items(
             items,
             format!(
                 "relation:{}:{}:{}:{}",
-                relation.catalog,
-                relation.schema,
-                relation.name,
-                relation_kind
+                relation.catalog, relation.schema, relation.name, relation_kind
             ),
             CompletionSuggestion {
                 label: label.clone(),
@@ -710,7 +829,11 @@ fn add_relation_items(
                 )),
                 documentation: Some(format!(
                     "{} `{}.{}.{}`",
-                    if relation_kind == "view" { "View" } else { "Table" },
+                    if relation_kind == "view" {
+                        "View"
+                    } else {
+                        "Table"
+                    },
                     relation.catalog,
                     relation.schema,
                     relation.name
@@ -825,7 +948,11 @@ fn resolve_relation_targets(
             if let Some(effective_schema) =
                 resolve_effective_schema(metadata, &effective_catalog, default_schema)
             {
-                return vec![(effective_catalog, effective_schema, relation.parts[0].clone())];
+                return vec![(
+                    effective_catalog,
+                    effective_schema,
+                    relation.parts[0].clone(),
+                )];
             }
         }
     }
@@ -844,7 +971,10 @@ fn resolve_effective_catalog(
     }
 
     if metadata.catalogs().len() == 1 {
-        return metadata.catalogs().first().map(|catalog| catalog.name.clone());
+        return metadata
+            .catalogs()
+            .first()
+            .map(|catalog| catalog.name.clone());
     }
 
     None
@@ -885,7 +1015,8 @@ fn build_alias_analysis_for_cursor(
         }) else {
             continue;
         };
-        let Some(statement) = resolve_statement_at_cursor(&statements, &fragments, cursor_offset) else {
+        let Some(statement) = resolve_statement_at_cursor(&statements, &fragments, cursor_offset)
+        else {
             continue;
         };
         if let Statement::Query(query) = statement {
@@ -1127,7 +1258,8 @@ fn is_suppressed_after_as(sql: &str, cursor_offset: usize) -> bool {
         scan_offset -= 1;
     }
 
-    previous_word_end > scan_offset && sql[scan_offset..previous_word_end].eq_ignore_ascii_case("AS")
+    previous_word_end > scan_offset
+        && sql[scan_offset..previous_word_end].eq_ignore_ascii_case("AS")
 }
 
 fn add_item(
@@ -1139,7 +1271,10 @@ fn add_item(
 }
 
 fn matches_prefix(candidate: &str, prefix: &str) -> bool {
-    prefix.is_empty() || candidate.to_ascii_lowercase().starts_with(&prefix.to_ascii_lowercase())
+    prefix.is_empty()
+        || candidate
+            .to_ascii_lowercase()
+            .starts_with(&prefix.to_ascii_lowercase())
 }
 
 fn normalize_lookup_key(value: &str) -> String {
@@ -1155,7 +1290,8 @@ fn quote_identifier_part(value: &str) -> String {
 }
 
 fn join_qualified_identifier(parts: &[String]) -> String {
-    parts.iter()
+    parts
+        .iter()
         .map(|part| quote_identifier_part(part))
         .collect::<Vec<_>>()
         .join(".")
@@ -1280,186 +1416,4 @@ fn ends_with_pair(tokens: &[String], left: &str, right: &str) -> bool {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::{complete_with_metadata, completion_context};
-    use crate::{
-        dialect::SqlDialectName,
-        metadata::{clear_completion_metadata, replace_completion_metadata},
-    };
-
-    #[test]
-    fn infers_from_clause_for_relation_completion() {
-        let context = completion_context("SELECT * FROM ord", "SELECT * FROM ord".len(), SqlDialectName::Trino);
-
-        assert_eq!(context.clause, "from");
-        assert!(context.expects_relation);
-        assert_eq!(context.current_word, "ord");
-    }
-
-    #[test]
-    fn tracks_cursor_inside_string_literals() {
-        let context = completion_context("SELECT 'hel", "SELECT 'hel".len(), SqlDialectName::Ansi);
-
-        assert!(context.within_string);
-        assert!(context.suggestion_kinds.is_empty());
-    }
-
-    #[test]
-    fn completes_relations_from_wasm_owned_metadata() {
-        clear_completion_metadata(None);
-        replace_completion_metadata(
-            "connection-1",
-            r#"{
-              "catalogs":[{"name":"sales"}],
-              "schemas":[{"catalog":"sales","name":"analytics"}],
-              "tables":[{"catalog":"sales","schema":"analytics","name":"orders","type":"table"}],
-              "columns":[]
-            }"#,
-        )
-        .unwrap();
-
-        let result = complete_with_metadata(
-            "connection-1",
-            "SELECT * FROM ord",
-            "SELECT * FROM ord".len(),
-            SqlDialectName::Trino,
-            Some("sales"),
-            Some("analytics"),
-            200,
-        )
-        .unwrap();
-
-        assert!(result.items.iter().any(|item| item.label == "orders"));
-    }
-
-    #[test]
-    fn completes_relations_after_from_or_join_keywords() {
-        clear_completion_metadata(None);
-        replace_completion_metadata(
-            "connection-1",
-            r#"{
-              "catalogs":[{"name":"sales"}],
-              "schemas":[{"catalog":"sales","name":"analytics"}],
-              "tables":[{"catalog":"sales","schema":"analytics","name":"orders","type":"table"}],
-              "columns":[]
-            }"#,
-        )
-        .unwrap();
-
-        let from_result = complete_with_metadata(
-            "connection-1",
-            "SELECT * FROM ",
-            "SELECT * FROM ".len(),
-            SqlDialectName::Trino,
-            Some("sales"),
-            Some("analytics"),
-            200,
-        )
-        .unwrap();
-        let join_result = complete_with_metadata(
-            "connection-1",
-            "SELECT * FROM sales.analytics.orders LEFT JOIN ",
-            "SELECT * FROM sales.analytics.orders LEFT JOIN ".len(),
-            SqlDialectName::Trino,
-            Some("sales"),
-            Some("analytics"),
-            200,
-        )
-        .unwrap();
-
-        assert!(from_result.items.iter().any(|item| item.label == "orders"));
-        assert!(join_result.items.iter().any(|item| item.label == "orders"));
-    }
-
-    #[test]
-    fn completes_alias_columns_from_wasm_owned_metadata() {
-        clear_completion_metadata(None);
-        replace_completion_metadata(
-            "connection-1",
-            r#"{
-              "catalogs":[{"name":"sales"}],
-              "schemas":[{"catalog":"sales","name":"analytics"}],
-              "tables":[{"catalog":"sales","schema":"analytics","name":"orders","type":"table"}],
-              "columns":[
-                {"catalog":"sales","schema":"analytics","table":"orders","name":"order_id","type":"bigint","nullable":false},
-                {"catalog":"sales","schema":"analytics","table":"orders","name":"customer_id","type":"bigint","nullable":false}
-              ]
-            }"#,
-        )
-        .unwrap();
-
-        let result = complete_with_metadata(
-            "connection-1",
-            "SELECT o. FROM sales.analytics.orders AS o",
-            "SELECT o.".len(),
-            SqlDialectName::Trino,
-            Some("sales"),
-            Some("analytics"),
-            200,
-        )
-        .unwrap();
-
-        assert!(result.items.iter().any(|item| item.label == "order_id"));
-        assert!(result.items.iter().any(|item| item.label == "customer_id"));
-    }
-
-    #[test]
-    fn completes_columns_after_where_keyword() {
-        clear_completion_metadata(None);
-        replace_completion_metadata(
-            "connection-1",
-            r#"{
-              "catalogs":[{"name":"sales"}],
-              "schemas":[{"catalog":"sales","name":"analytics"}],
-              "tables":[{"catalog":"sales","schema":"analytics","name":"orders","type":"table"}],
-              "columns":[
-                {"catalog":"sales","schema":"analytics","table":"orders","name":"order_id","type":"bigint","nullable":false},
-                {"catalog":"sales","schema":"analytics","table":"orders","name":"customer_id","type":"bigint","nullable":false}
-              ]
-            }"#,
-        )
-        .unwrap();
-
-        let result = complete_with_metadata(
-            "connection-1",
-            "SELECT * FROM sales.analytics.orders WHERE ",
-            "SELECT * FROM sales.analytics.orders WHERE ".len(),
-            SqlDialectName::Trino,
-            Some("sales"),
-            Some("analytics"),
-            200,
-        )
-        .unwrap();
-
-        assert!(result.items.iter().any(|item| item.label == "order_id"));
-        assert!(result.items.iter().any(|item| item.label == "customer_id"));
-    }
-
-    #[test]
-    fn suppresses_completion_after_as_aliases() {
-        clear_completion_metadata(None);
-        replace_completion_metadata(
-            "connection-1",
-            r#"{
-              "catalogs":[{"name":"sales"}],
-              "schemas":[{"catalog":"sales","name":"analytics"}],
-              "tables":[{"catalog":"sales","schema":"analytics","name":"orders","type":"table"}],
-              "columns":[]
-            }"#,
-        )
-        .unwrap();
-
-        let result = complete_with_metadata(
-            "connection-1",
-            "SELECT total AS ord",
-            "SELECT total AS ord".len(),
-            SqlDialectName::Trino,
-            Some("sales"),
-            Some("analytics"),
-            200,
-        )
-        .unwrap();
-
-        assert!(result.items.is_empty());
-    }
-}
+mod tests;

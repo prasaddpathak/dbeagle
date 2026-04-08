@@ -2,9 +2,10 @@
 
 ## Scope
 
-DBeagle is a read-only VS Code extension for querying and inspecting Trino data. V1 is intentionally narrow:
+DBeagle is a read-only VS Code extension for querying and inspecting SQL data from inside VS Code. V1 is intentionally narrow:
 
-- One driver: Trino
+- One shipped driver implementation: Trino
+- Shared connection storage, driver IDs, and dialect wiring are generalized for future engines, but non-Trino drivers are not shipped yet
 - Two SQL dialect modes in the parser: `trino` and `ansi`
 - One result surface: grid first, charting after finalization
 - No backward-compatibility shims, compatibility aliases, or runtime fallback data paths
@@ -15,7 +16,7 @@ Anything outside that surface belongs in backlog, not in the runtime.
 
 ```text
 VS Code extension host (TypeScript)
-  ├─ connection management and secrets
+  ├─ connection management, driver descriptors, and secrets
   ├─ query planning / read-only checks / execution orchestration
   ├─ result-session lifecycle and webview messaging
   ├─ Trino driver integration
@@ -65,19 +66,20 @@ This keeps result memory bounded and prevents abandoned editor sessions from acc
 - The SQL parser is loaded from `dist/sql-parser/sql_parser.js` only.
 - Passwords stay in VS Code `SecretStorage`; connection definitions stay in configuration.
 - Webviews use a restrictive CSP and escape rendered text before injecting it into HTML.
-- Runtime failures should fail loudly with actionable errors. V1 does not keep compatibility-mode or static-data fallbacks.
+- Runtime failures fail loudly with actionable errors.
+- V1 does not keep compatibility-mode readers, reconnect retries, silent empty-metadata snapshots, or static/manual runtime data paths.
 
 ## Source Layout
 
 ```text
 src/
-  connectionForm/      connection form host/session orchestration
-  drivers/             driver contracts, Trino driver, ingest helpers, Trino runtime/execution modules
+  connectionForm/      connection form host/session orchestration, message validation, and action execution
+  drivers/             driver contracts, descriptors, Trino driver, ingest helpers, Trino runtime/execution modules
   managers/            connection and driver managers
   native/              exact native loader and TS-native adapter
   providers/           tree view, gutters, editor-facing providers
-  query/               execution orchestration, diagnostics, history, text helpers, execution runner
-  results/             result-session state, chart/view helpers, webview host
+  query/               execution orchestration, diagnostics, history, parameter scope/state helpers, execution runner
+  results/             result-session state, chart/view helpers, webview host, message handling
   sql/                 parser types and module loader
 
 webview/
@@ -108,3 +110,4 @@ crates/sql-parser/src/
 - No compatibility aliases like `presto`.
 - No legacy native binding name resolution.
 - No manual metadata or hardcoded query results in production paths.
+- Released VSIX artifacts are currently built for `darwin-x64`, `linux-x64`, and `win32-x64`.

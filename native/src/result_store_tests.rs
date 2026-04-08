@@ -1,146 +1,146 @@
 use super::*;
 use crate::types::{
-  ChartRequest, ChartType, ColumnDefinition, ColumnSelector, FilterCriterion, FilterOperator,
-  IngestPage, SearchQuery, SortCriterion, SortDirection, ViewOptions,
+    ChartRequest, ChartType, ColumnDefinition, ColumnSelector, FilterCriterion, FilterOperator,
+    IngestPage, SearchQuery, SortCriterion, SortDirection, ViewOptions,
 };
 use serde_json::json;
 
 fn build_store() -> ResultStoreCore {
-  let mut store = ResultStoreCore::default();
-  store
-    .append_page(IngestPage {
-      columns: vec![
-        ColumnDefinition {
-          name: "id".to_string(),
-          column_type: Some("bigint".to_string()),
-        },
-        ColumnDefinition {
-          name: "name".to_string(),
-          column_type: Some("varchar".to_string()),
-        },
-        ColumnDefinition {
-          name: "score".to_string(),
-          column_type: Some("double".to_string()),
-        },
-      ],
-      rows: vec![
-        vec![json!(2), json!("Bob"), json!(7.2)],
-        vec![json!(1), json!("Alice"), json!(9.4)],
-        vec![json!(3), json!("Carla"), Value::Null],
-      ],
-    })
-    .expect("seed page should append");
-  store
+    let mut store = ResultStoreCore::default();
+    store
+        .append_page(IngestPage {
+            columns: vec![
+                ColumnDefinition {
+                    name: "id".to_string(),
+                    column_type: Some("bigint".to_string()),
+                },
+                ColumnDefinition {
+                    name: "name".to_string(),
+                    column_type: Some("varchar".to_string()),
+                },
+                ColumnDefinition {
+                    name: "score".to_string(),
+                    column_type: Some("double".to_string()),
+                },
+            ],
+            rows: vec![
+                vec![json!(2), json!("Bob"), json!(7.2)],
+                vec![json!(1), json!("Alice"), json!(9.4)],
+                vec![json!(3), json!("Carla"), Value::Null],
+            ],
+        })
+        .expect("seed page should append");
+    store
 }
 
 #[test]
 fn builds_pages_from_columnar_storage() {
-  let store = build_store();
-  let response = store.build_page_response(0, 2, &[0, 1, 2]);
+    let store = build_store();
+    let response = store.build_page_response(0, 2, &[0, 1, 2]);
 
-  assert_eq!(response.columns.len(), 3);
-  assert_eq!(response.rows.len(), 2);
-  assert_eq!(response.rows[0][1], json!("Bob"));
-  assert_eq!(response.total_rows, 3);
-  assert_eq!(response.visible_rows, 3);
+    assert_eq!(response.columns.len(), 3);
+    assert_eq!(response.rows.len(), 2);
+    assert_eq!(response.rows[0][1], json!("Bob"));
+    assert_eq!(response.total_rows, 3);
+    assert_eq!(response.visible_rows, 3);
 }
 
 #[test]
 fn filters_and_sorts_rows() {
-  let store = build_store();
-  let options = ViewOptions {
-    filters: vec![FilterCriterion {
-      column: ColumnSelector::Name("name".to_string()),
-      operator: FilterOperator::Contains,
-      value: Some(json!("a")),
-      case_sensitive: false,
-    }],
-    sort: vec![SortCriterion {
-      column: ColumnSelector::Name("id".to_string()),
-      direction: SortDirection::Asc,
-      nulls: NullsPosition::Last,
-    }],
-    search: None,
-  };
+    let store = build_store();
+    let options = ViewOptions {
+        filters: vec![FilterCriterion {
+            column: ColumnSelector::Name("name".to_string()),
+            operator: FilterOperator::Contains,
+            value: Some(json!("a")),
+            case_sensitive: false,
+        }],
+        sort: vec![SortCriterion {
+            column: ColumnSelector::Name("id".to_string()),
+            direction: SortDirection::Asc,
+            nulls: NullsPosition::Last,
+        }],
+        search: None,
+    };
 
-  let indices = store.build_view_indices(&options).expect("view indices");
-  let rows = indices
-    .iter()
-    .map(|row_index| store.materialize_row(*row_index))
-    .collect::<Vec<_>>();
+    let indices = store.build_view_indices(&options).expect("view indices");
+    let rows = indices
+        .iter()
+        .map(|row_index| store.materialize_row(*row_index))
+        .collect::<Vec<_>>();
 
-  assert_eq!(rows.len(), 2);
-  assert_eq!(rows[0][1], json!("Alice"));
-  assert_eq!(rows[1][1], json!("Carla"));
+    assert_eq!(rows.len(), 2);
+    assert_eq!(rows[0][1], json!("Alice"));
+    assert_eq!(rows[1][1], json!("Carla"));
 }
 
 #[test]
 fn filters_rows_with_search_terms() {
-  let store = build_store();
-  let options = ViewOptions {
-    search: Some(SearchQuery {
-      query: "bo".to_string(),
-      columns: vec![],
-      case_sensitive: false,
-    }),
-    ..ViewOptions::default()
-  };
+    let store = build_store();
+    let options = ViewOptions {
+        search: Some(SearchQuery {
+            query: "bo".to_string(),
+            columns: vec![],
+            case_sensitive: false,
+        }),
+        ..ViewOptions::default()
+    };
 
-  let indices = store.build_view_indices(&options).expect("search indices");
-  assert_eq!(indices, vec![0]);
+    let indices = store.build_view_indices(&options).expect("search indices");
+    assert_eq!(indices, vec![0]);
 }
 
 #[test]
 fn builds_aggregated_chart_categories() {
-  let store = build_store();
-  let response = store
-    .chart_rows(ChartRequest {
-      chart_type: ChartType::Bar,
-      x_column: ColumnSelector::Name("name".to_string()),
-      y_column: Some(ColumnSelector::Name("score".to_string())),
-      options: ViewOptions::default(),
-      limit: Some(10),
-    })
-    .expect("chart response");
+    let store = build_store();
+    let response = store
+        .chart_rows(ChartRequest {
+            chart_type: ChartType::Bar,
+            x_column: ColumnSelector::Name("name".to_string()),
+            y_column: Some(ColumnSelector::Name("score".to_string())),
+            options: ViewOptions::default(),
+            limit: Some(10),
+        })
+        .expect("chart response");
 
-  assert_eq!(response.categories.len(), 2);
-  assert_eq!(response.categories[0].label, "Alice");
-  assert!((response.categories[0].value - 9.4).abs() < f64::EPSILON);
+    assert_eq!(response.categories.len(), 2);
+    assert_eq!(response.categories[0].label, "Alice");
+    assert!((response.categories[0].value - 9.4).abs() < f64::EPSILON);
 }
 
 #[test]
 fn samples_scatter_chart_points() {
-  let mut store = ResultStoreCore::default();
-  store
-    .append_page(IngestPage {
-      columns: vec![
-        ColumnDefinition {
-          name: "x".to_string(),
-          column_type: Some("double".to_string()),
-        },
-        ColumnDefinition {
-          name: "y".to_string(),
-          column_type: Some("double".to_string()),
-        },
-      ],
-      rows: (0..8)
-        .map(|value| vec![json!(value), json!(value * 2)])
-        .collect(),
-    })
-    .expect("seed page should append");
+    let mut store = ResultStoreCore::default();
+    store
+        .append_page(IngestPage {
+            columns: vec![
+                ColumnDefinition {
+                    name: "x".to_string(),
+                    column_type: Some("double".to_string()),
+                },
+                ColumnDefinition {
+                    name: "y".to_string(),
+                    column_type: Some("double".to_string()),
+                },
+            ],
+            rows: (0..8)
+                .map(|value| vec![json!(value), json!(value * 2)])
+                .collect(),
+        })
+        .expect("seed page should append");
 
-  let response = store
-    .chart_rows(ChartRequest {
-      chart_type: ChartType::Scatter,
-      x_column: ColumnSelector::Name("x".to_string()),
-      y_column: Some(ColumnSelector::Name("y".to_string())),
-      options: ViewOptions::default(),
-      limit: Some(4),
-    })
-    .expect("chart response");
+    let response = store
+        .chart_rows(ChartRequest {
+            chart_type: ChartType::Scatter,
+            x_column: ColumnSelector::Name("x".to_string()),
+            y_column: Some(ColumnSelector::Name("y".to_string())),
+            options: ViewOptions::default(),
+            limit: Some(4),
+        })
+        .expect("chart response");
 
-  assert_eq!(response.points.len(), 4);
-  assert!(response.truncated);
-  assert_eq!(response.points[0].x, 0.0);
-  assert_eq!(response.points[3].y, 14.0);
+    assert_eq!(response.points.len(), 4);
+    assert!(response.truncated);
+    assert_eq!(response.points[0].x, 0.0);
+    assert_eq!(response.points[3].y, 14.0);
 }

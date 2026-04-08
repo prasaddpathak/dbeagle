@@ -99,11 +99,13 @@ describe('ConnectionStatusBar', () => {
         id: 'connection-1',
         name: 'Warehouse',
         driver: 'trino' as const,
-        host: 'localhost',
-        port: 8080,
-        catalog: 'sales',
-        schema: 'analytics',
-        ssl: true,
+        settings: {
+          host: 'localhost',
+          port: 8080,
+          catalog: 'sales',
+          schema: 'analytics',
+          ssl: true,
+        },
       },
     };
     const execution = {
@@ -134,11 +136,13 @@ describe('ConnectionStatusBar', () => {
         id: 'connection-1',
         name: 'Warehouse',
         driver: 'trino' as const,
-        host: 'localhost',
-        port: 8080,
-        catalog: 'sales',
-        schema: 'analytics',
-        ssl: true,
+        settings: {
+          host: 'localhost',
+          port: 8080,
+          catalog: 'sales',
+          schema: 'analytics',
+          ssl: true,
+        },
       },
     };
     const executionState = {

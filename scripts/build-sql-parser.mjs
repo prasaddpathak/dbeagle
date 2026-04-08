@@ -9,7 +9,6 @@ const scriptDirectory = path.dirname(fileURLToPath(import.meta.url));
 const workspaceRoot = path.resolve(scriptDirectory, '..');
 const crateDirectory = path.join(workspaceRoot, 'crates', 'sql-parser');
 const outDirectory = path.join(workspaceRoot, 'dist', 'sql-parser');
-const legacyOutDirectory = path.join(crateDirectory, 'dist');
 const releaseBuild = process.argv.includes('--release');
 const buildProfile = releaseBuild ? 'release' : 'debug';
 
@@ -135,7 +134,6 @@ function cleanGeneratedDirectory(directoryPath) {
 }
 
 cleanGeneratedDirectory(outDirectory);
-cleanGeneratedDirectory(legacyOutDirectory);
 
 logBuildLine('DBeagle SQL parser build');
 logBuildLine(`Profile: ${buildProfile}`);

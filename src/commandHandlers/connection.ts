@@ -38,7 +38,10 @@ export function registerConnectionCommands(
           await connectToConnection(dependencies, connection);
         });
       } catch (error) {
-        const message = error instanceof Error ? error.message : 'The Trino connection failed.';
+        const message =
+          error instanceof Error
+            ? error.message
+            : `The ${driverManager.getDriverDisplayName(connection.driver)} connection failed.`;
         await window.showErrorMessage(`Could not connect to ${connection.name}. ${message}`);
       }
     }),

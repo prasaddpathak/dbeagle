@@ -11,6 +11,7 @@ import {
 } from '../metadata/schemaScope';
 import type { SqlCompletionMetadataSnapshot, SqlParserBinding } from '../sql/types';
 import type { StoredConnectionConfig } from '../types/connections';
+import { getConnectionCatalog, getConnectionSchema } from '../types/connections';
 
 const METADATA_CACHE_TTL_MS = 5 * 60 * 1000;
 const METADATA_FETCH_DEBOUNCE_MS = 25;
@@ -51,8 +52,8 @@ function buildScopeKey(connection: StoredConnectionConfig): string {
 
   return JSON.stringify({
     activeSchemas,
-    catalog: connection.catalog,
-    schema: connection.schema,
+    catalog: getConnectionCatalog(connection),
+    schema: getConnectionSchema(connection),
   });
 }
 
@@ -138,12 +139,21 @@ export class SqlCompletionMetadataService extends Disposable {
       promise: syncPromise,
     });
 
-    void syncPromise.finally(() => {
-      const pending = this.pendingSnapshotSyncs.get(connection.id);
-      if (pending?.promise === syncPromise) {
-        this.pendingSnapshotSyncs.delete(connection.id);
-      }
-    });
+    void syncPromise
+      .then(
+        () => {
+          const pending = this.pendingSnapshotSyncs.get(connection.id);
+          if (pending?.promise === syncPromise) {
+            this.pendingSnapshotSyncs.delete(connection.id);
+          }
+        },
+        () => {
+          const pending = this.pendingSnapshotSyncs.get(connection.id);
+          if (pending?.promise === syncPromise) {
+            this.pendingSnapshotSyncs.delete(connection.id);
+          }
+        },
+      );
 
     return syncPromise;
   }
@@ -217,10 +227,10 @@ export class SqlCompletionMetadataService extends Disposable {
     snapshot: SqlCompletionMetadataSnapshot,
   ): CompletionMetadataDefaults {
     const catalog =
-      connection.catalog &&
-      isCatalogInConnectionScope(connection, connection.catalog) &&
-      snapshot.catalogs.some((catalogEntry) => catalogEntry.name === connection.catalog)
-        ? connection.catalog
+      getConnectionCatalog(connection) &&
+      isCatalogInConnectionScope(connection, getConnectionCatalog(connection) as string) &&
+      snapshot.catalogs.some((catalogEntry) => catalogEntry.name === getConnectionCatalog(connection))
+        ? getConnectionCatalog(connection)
         : snapshot.catalogs.length === 1
           ? snapshot.catalogs[0]?.name
           : undefined;
@@ -231,10 +241,10 @@ export class SqlCompletionMetadataService extends Disposable {
 
     const schemas = snapshot.schemas.filter((schema) => schema.catalog === catalog);
     const schema =
-      connection.schema &&
-      isSchemaInConnectionScope(connection, catalog, connection.schema) &&
-      schemas.some((schemaEntry) => schemaEntry.name === connection.schema)
-        ? connection.schema
+      getConnectionSchema(connection) &&
+      isSchemaInConnectionScope(connection, catalog, getConnectionSchema(connection) as string) &&
+      schemas.some((schemaEntry) => schemaEntry.name === getConnectionSchema(connection))
+        ? getConnectionSchema(connection)
         : schemas.length === 1
           ? schemas[0]?.name
           : undefined;
@@ -313,23 +323,25 @@ export class SqlCompletionMetadataService extends Disposable {
       return existing.promise;
     }
 
-    const promise = new Promise<readonly T[]>((resolve) => {
+    const promise = new Promise<readonly T[]>((resolve, reject) => {
       setTimeout(() => {
-        void load()
-          .catch((error: unknown) => {
-            console.warn(`DBeagle: metadata load failed for ${key}.`, error);
-            return [];
-          })
-          .then(resolve);
+        void load().then(resolve).catch((error: unknown) => {
+          const message = error instanceof Error ? error.message : String(error);
+          reject(new Error(`DBeagle could not load completion metadata for ${key}. ${message}`));
+        });
       }, METADATA_FETCH_DEBOUNCE_MS);
+    });
+    const guardedPromise = promise.catch((error) => {
+      cache.delete(key);
+      throw error;
     });
     // Cache the pending promise immediately so callers that arrive before the debounce
     // timer fires still reuse the same in-flight load instead of scheduling another one.
     cache.set(key, {
       expiresAt: now + METADATA_CACHE_TTL_MS,
-      promise,
+      promise: guardedPromise,
     });
 
-    return promise;
+    return guardedPromise;
   }
 }

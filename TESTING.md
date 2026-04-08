@@ -12,6 +12,8 @@ The repository treats the following commands as the V1 validation baseline:
 
 CI runs the five non-benchmark commands above.
 
+`src/query/parameterProtocol.ts` is intentionally excluded from coverage because it is a type-only message contract.
+
 ## Coverage Policy
 
 Vitest coverage is enabled through `@vitest/coverage-v8` and enforced in CI for the unit-testable core modules that the current suite exercises directly:
@@ -43,6 +45,7 @@ Current thresholds:
 - result-session lifecycle cleanup, export behavior, and active-session routing
 - results webview state transitions and browser-side event/message resolution
 - connection-form parsing and browser-side validation/render helpers
+- strict inbound webview message validation for connection, parameter, and result views
 - exact module-loader behavior for native binaries and the SQL parser
 
 ### Rust / Cargo
@@ -72,7 +75,9 @@ Automated tests do not replace the basic manual pass before cutting a VSIX:
 
 - add, edit, duplicate, and connect a Trino connection
 - run a multi-statement query from an editor
+- verify completion, outline, and diagnostics behavior in `sql`, `trino`, and `postgres` editors
 - verify mutation blocking in read-only mode
+- verify metadata failures surface clear errors instead of silently degrading
 - verify `resultGrid.maxRows` truncates with a clear session message
 - detach a result view, close the source document, and confirm the detached session survives until the panel closes
 - export CSV, JSON, and chart PNG from a finalized result

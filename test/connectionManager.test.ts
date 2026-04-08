@@ -5,6 +5,7 @@ const storedConnections = { value: [] as unknown[] };
 const storeSecret = vi.fn();
 const deleteSecret = vi.fn();
 const getSecret = vi.fn();
+const showWarningMessage = vi.fn();
 const updateConfiguration = vi.fn(async (_key: string, value: unknown) => {
   storedConnections.value = value as unknown[];
 });
@@ -45,6 +46,9 @@ vi.mock('vscode', () => ({
     Global: 1,
   },
   EventEmitter: MockEventEmitter,
+  window: {
+    showWarningMessage,
+  },
   workspace: {
     getConfiguration: vi.fn(() => ({
       get: vi.fn((_key: string, defaultValue: unknown) => storedConnections.value ?? defaultValue),
@@ -62,55 +66,76 @@ describe('ConnectionManager', () => {
     storeSecret.mockReset();
     deleteSecret.mockReset();
     getSecret.mockReset();
+    showWarningMessage.mockReset();
     updateConfiguration.mockClear();
   });
 
-  it('sanitizes, sorts, and persists connections with secrets', async () => {
+  it('sanitizes, preserves valid multi-driver entries, and persists connections with secrets', async () => {
     storedConnections.value = [
       {
         id: 'invalid',
         name: 'Broken',
-        driver: 'postgres',
+        driver: 'trino',
         host: 'db.example.com',
         port: 5432,
         ssl: true,
       },
       {
+        id: 'p',
+        name: 'Analytics',
+        driver: 'postgres',
+        settings: {
+          host: 'pg.example.com',
+          port: 5432,
+          database: 'warehouse',
+          ssl: true,
+        },
+      },
+      {
         id: 'b',
         name: 'Zulu',
         driver: 'trino',
-        host: 'zulu.example.com',
-        port: 8443,
+        settings: {
+          host: 'zulu.example.com',
+          port: 8443,
+          ssl: true,
+        },
         activeSchemas: [
           { catalog: 'sales', schema: 'analytics' },
           { catalog: 'sales', schema: 'analytics' },
           { catalog: '', schema: 'broken' },
         ],
-        ssl: true,
       },
       {
         id: 'a',
         name: 'Alpha',
         driver: 'trino',
-        host: 'alpha.example.com',
-        port: 8080,
-        ssl: false,
+        settings: {
+          host: 'alpha.example.com',
+          port: 8080,
+          ssl: false,
+        },
       },
     ];
 
     const { ConnectionManager } = await import('../src/managers/connectionManager');
     const manager = new ConnectionManager(createTestContext());
 
-    expect(manager.getConnections().map((connection) => connection.name)).toEqual(['Alpha', 'Zulu']);
-    expect(manager.getConnections()[1]?.activeSchemas).toEqual([{ catalog: 'sales', schema: 'analytics' }]);
+    expect(manager.getConnections().map((connection) => connection.name)).toEqual(['Alpha', 'Analytics', 'Zulu']);
+    expect(manager.getConnections()[2]?.activeSchemas).toEqual([{ catalog: 'sales', schema: 'analytics' }]);
+    expect(showWarningMessage).toHaveBeenCalledWith(
+      'DBeagle ignored 1 saved connection that use a legacy or unsupported format. Recreate them from the current connection form before release use.',
+    );
 
     const savedConnection = await manager.saveConnection({
       name: 'Beta',
       driver: 'trino',
-      host: 'beta.example.com',
-      port: 8080,
+      settings: {
+        host: 'beta.example.com',
+        port: 8080,
+        ssl: true,
+      },
       password: 'top-secret',
-      ssl: true,
     });
 
     expect(updateConfiguration).toHaveBeenCalledTimes(1);
@@ -118,7 +143,7 @@ describe('ConnectionManager', () => {
       `dbeagle.connection.password.${savedConnection.id}`,
       'top-secret',
     );
-    expect(manager.getConnections().map((connection) => connection.name)).toEqual(['Alpha', 'Beta', 'Zulu']);
+    expect(manager.getConnections().map((connection) => connection.name)).toEqual(['Alpha', 'Analytics', 'Beta', 'Zulu']);
   });
 
   it('updates the active schema scope for an existing connection', async () => {
@@ -127,9 +152,11 @@ describe('ConnectionManager', () => {
         id: 'a',
         name: 'Alpha',
         driver: 'trino',
-        host: 'alpha.example.com',
-        port: 8080,
-        ssl: false,
+        settings: {
+          host: 'alpha.example.com',
+          port: 8080,
+          ssl: false,
+        },
       },
     ];
 

@@ -9,10 +9,11 @@ import {
 } from 'vscode';
 
 import { COMMANDS } from '../constants';
+import { getSupportedSqlLanguageIds } from '../drivers/descriptors';
 import type { QueryExecutionManager } from '../query/executionManager';
 
 function isSupportedSqlDocument(document: TextDocument): boolean {
-  return ['sql', 'trino', 'postgres'].includes(document.languageId);
+  return getSupportedSqlLanguageIds().includes(document.languageId);
 }
 
 export class QueryAnnotationCodeLensProvider extends Disposable implements CodeLensProvider {

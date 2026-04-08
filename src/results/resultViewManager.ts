@@ -9,15 +9,12 @@ import {
   WebviewPanel,
   WebviewView,
   WebviewViewProvider,
-  commands,
-  env,
   window,
   workspace,
 } from 'vscode';
 
 import type { DBeagleConfiguration } from '../config';
 import type { NativeBinding } from '../native/nativeBinding';
-import { isResultChartType, isResultViewMode } from './charting';
 import {
   getDocumentLabel,
   QueryResultSession,
@@ -27,8 +24,8 @@ import type {
   ResultSessionHandle,
   ResultWebviewTarget,
 } from './types';
+import { handleResultViewMessage } from './resultViewMessageHandler';
 import {
-  buildDefaultExportUri,
   configureResultWebview,
   getResultWebviewHtml,
   isResultWebviewInboundMessage,
@@ -184,7 +181,7 @@ export class ResultViewManager implements WebviewViewProvider {
       return;
     }
 
-    const session = target.kind === 'panel' && target.sessionId
+    const session = target.kind === 'panel'
       ? this.sessions.get(target.sessionId)
       : this.getActiveSession();
 
@@ -197,122 +194,13 @@ export class ResultViewManager implements WebviewViewProvider {
       return;
     }
 
-    switch (rawMessage.type) {
-      case 'requestPage':
-        session.requestPage(rawMessage.pageIndex);
-        break;
-      case 'setPageSize':
-        session.setPageSize(rawMessage.pageSize);
-        break;
-      case 'rerunQuery':
-        await window.showTextDocument(session.getEditor().document, session.getEditor().viewColumn);
-        await commands.executeCommand('dbeagle.runQuery');
-        break;
-      case 'switchConnection':
-        await commands.executeCommand('dbeagle.connect');
-        break;
-      case 'setViewMode':
-        if (isResultViewMode(rawMessage.viewMode)) {
-          session.setViewMode(rawMessage.viewMode);
-        }
-        break;
-      case 'toggleSort':
-        session.toggleSort(rawMessage.columnIndex);
-        break;
-      case 'setFilter':
-        session.setFilter(rawMessage.columnIndex, rawMessage.value);
-        break;
-      case 'setSearch':
-        session.setSearchQuery(rawMessage.query);
-        break;
-      case 'setChartType':
-        if (isResultChartType(rawMessage.chartType)) {
-          session.setChartType(rawMessage.chartType);
-        }
-        break;
-      case 'setChartMapping':
-        session.setChartMapping(rawMessage.xColumnIndex, rawMessage.yColumnIndex);
-        break;
-      case 'selectCell':
-        session.selectCell(rawMessage.rowIndex, rawMessage.columnIndex);
-        break;
-      case 'copySelection': {
-        const text = session.getSelectedText();
-        if (text) {
-          await env.clipboard.writeText(text);
-          await window.showInformationMessage('Copied the selected result cell.');
-        }
-        break;
-      }
-      case 'copyText': {
-        if (rawMessage.text.trim().length > 0) {
-          await env.clipboard.writeText(rawMessage.text);
-          await window.showInformationMessage(rawMessage.label ?? 'Copied the selected results.');
-        }
-        break;
-      }
-      case 'copyError': {
-        const text = session.getErrorText();
-        if (text) {
-          await env.clipboard.writeText(text);
-          await window.showInformationMessage('Copied the query error.');
-        }
-        break;
-      }
-      case 'export':
-        await this.exportSession(session, rawMessage.format);
-        break;
-      case 'exportChart':
-        await this.exportChart(session, rawMessage.dataUrl);
-        break;
-      case 'cancel':
-        session.cancelQuery();
-        break;
-      case 'detach':
+    await handleResultViewMessage({
+      session,
+      message: rawMessage,
+      detachActiveSession: async () => {
         await this.detachActiveSession(this.getConfiguration());
-        break;
-      default:
-        break;
-    }
-  }
-
-  private async exportSession(session: QueryResultSession, format: 'csv' | 'json'): Promise<void> {
-    if (!session.toViewModel().canInteract) {
-      await window.showInformationMessage('Wait for the query to finish before exporting results.');
-      return;
-    }
-
-    const target = await window.showSaveDialog({
-      defaultUri: buildDefaultExportUri(session, format),
-      filters: format === 'csv' ? { CSV: ['csv'] } : { JSON: ['json'] },
-      saveLabel: format === 'csv' ? 'Export CSV' : 'Export JSON',
+      },
     });
-    if (!target) {
-      return;
-    }
-
-    const rowsExported = session.export(format, target.fsPath);
-    await window.showInformationMessage(`Exported ${rowsExported} row${rowsExported === 1 ? '' : 's'} to ${target.fsPath}.`);
-  }
-
-  private async exportChart(session: QueryResultSession, dataUrl: string): Promise<void> {
-    const [, base64Payload] = dataUrl.match(/^data:image\/png;base64,(.+)$/) ?? [];
-    if (!base64Payload) {
-      await window.showErrorMessage('Could not export the chart because the PNG payload was invalid.');
-      return;
-    }
-
-    const target = await window.showSaveDialog({
-      defaultUri: buildDefaultExportUri(session, 'png'),
-      filters: { PNG: ['png'] },
-      saveLabel: 'Export PNG',
-    });
-    if (!target) {
-      return;
-    }
-
-    await workspace.fs.writeFile(target, Uint8Array.from(Buffer.from(base64Payload, 'base64')));
-    await window.showInformationMessage(`Exported chart PNG to ${target.fsPath}.`);
   }
 
   private publishSession(sessionId: string): void {
@@ -341,7 +229,7 @@ export class ResultViewManager implements WebviewViewProvider {
   }
 
   private publishTarget(target: ResultWebviewTarget): void {
-    const session = target.kind === 'panel' && target.sessionId
+    const session = target.kind === 'panel'
       ? this.sessions.get(target.sessionId)
       : this.getActiveSession();
 

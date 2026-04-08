@@ -89,7 +89,7 @@ describe('query parameters', () => {
     expect(resolution.input?.sql).toBe('42 OR id = 42');
   });
 
-  it('resolves parameters from legacy parser offsets', () => {
+  it('resolves parameters from explicit parser occurrence boundaries', () => {
     const sql = 'SELECT $multiplier';
     const fields = buildParameterFieldState(
       [
@@ -98,8 +98,8 @@ describe('query parameters', () => {
           placeholder: '$multiplier',
           occurrences: [
             {
-              startOffset: sql.indexOf('$multiplier'),
-              endOffset: sql.indexOf('$multiplier') + '$multiplier'.length,
+              start: sql.indexOf('$multiplier'),
+              end: sql.indexOf('$multiplier') + '$multiplier'.length,
             },
           ],
         } as unknown as SqlNamedParameter,

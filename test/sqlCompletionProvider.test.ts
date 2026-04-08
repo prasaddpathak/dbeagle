@@ -71,6 +71,7 @@ const vscodeMocks = vi.hoisted(() => {
     Position,
     Range,
     window: {
+      showErrorMessage: vi.fn(),
       activeTextEditor: undefined as
         | {
             readonly document: {
@@ -202,11 +203,13 @@ function createActiveConnection() {
     id: 'connection-1',
     name: 'Warehouse',
     driver: 'trino' as const,
-    host: 'localhost',
-    port: 8080,
-    catalog: 'sales',
-    schema: 'analytics',
-    ssl: true,
+    settings: {
+      host: 'localhost',
+      port: 8080,
+      catalog: 'sales',
+      schema: 'analytics',
+      ssl: true,
+    },
   };
 }
 
@@ -292,25 +295,22 @@ async function advanceCompletionTimers() {
 }
 
 describe('SqlCompletionProvider', () => {
-  let consoleWarnSpy: ReturnType<typeof vi.spyOn>;
-
   beforeEach(() => {
     vi.useFakeTimers();
     vscodeMocks.commands.executeCommand.mockReset();
+    vscodeMocks.window.showErrorMessage.mockReset();
     vscodeMocks.window.activeTextEditor = undefined;
     vscodeMocks.workspace.onDidChangeTextDocument.mockClear();
     sqlParserMocks.clearCompletionMetadata.mockReset();
     sqlParserMocks.completeWithMetadata.mockReset().mockReturnValue(createCompletionResult([]));
     sqlParserMocks.completionContext.mockReset();
     sqlParserMocks.replaceCompletionMetadata.mockReset();
-    consoleWarnSpy = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
   });
 
   afterEach(() => {
     vi.useRealTimers();
     vscodeMocks.documentChangeListeners.clear();
     vscodeMocks.window.activeTextEditor = undefined;
-    consoleWarnSpy.mockRestore();
   });
 
   it('returns debounced keyword completions without syncing metadata', async () => {
@@ -348,7 +348,7 @@ describe('SqlCompletionProvider', () => {
       '__dbeagle_no_connection__',
       'sel',
       3,
-      'trino',
+      'ansi',
       undefined,
       undefined,
       200,
@@ -725,7 +725,7 @@ describe('SqlCompletionProvider', () => {
     expect(sqlParserMocks.replaceCompletionMetadata).toHaveBeenCalledTimes(1);
   });
 
-  it('logs metadata load failures while syncing an empty snapshot', async () => {
+  it('surfaces metadata load failures instead of syncing an empty snapshot', async () => {
     const driverManager = createDriverManager({
       getTables: vi.fn().mockRejectedValue(new Error('metadata outage')),
     });
@@ -748,23 +748,20 @@ describe('SqlCompletionProvider', () => {
     await advanceCompletionTimers();
     const result = await request;
 
-    expect(consoleWarnSpy).toHaveBeenCalledWith(
-      expect.stringContaining('metadata load failed'),
-      expect.any(Error),
+    expect(vscodeMocks.window.showErrorMessage).toHaveBeenCalledWith(
+      'DBeagle could not load completion metadata for connection-1:sales:analytics. metadata outage',
     );
-    expect(sqlParserMocks.replaceCompletionMetadata).toHaveBeenCalledWith(
-      'connection-1',
-      expect.objectContaining({
-        tables: [],
-      }),
-    );
-    expect(result?.items).toEqual([]);
+    expect(sqlParserMocks.replaceCompletionMetadata).not.toHaveBeenCalled();
+    expect(result).toBeUndefined();
   });
 
   it('filters synced metadata to the selected schema scope', async () => {
     const scopedConnection = {
       ...createActiveConnection(),
-      schema: undefined,
+      settings: {
+        ...createActiveConnection().settings,
+        schema: undefined,
+      },
       activeSchemas: [{ catalog: 'sales', schema: 'reporting' }],
     };
     const driverManager = createDriverManager({

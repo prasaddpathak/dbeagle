@@ -1,3 +1,4 @@
+import { getDriverDisplayName as getRegisteredDriverDisplayName } from './descriptors';
 import type { ConnectionDriverId, StoredConnectionConfig } from '../types/connections';
 
 export type DriverId = ConnectionDriverId;
@@ -55,9 +56,9 @@ export interface QueryResultPage {
   readonly stats?: QueryStats;
 }
 
-export interface ConnectionConfig extends StoredConnectionConfig {
+export type ConnectionConfig = StoredConnectionConfig & {
   readonly password?: string;
-}
+};
 
 export interface DatabaseConnection {
   readonly id: string;
@@ -129,10 +130,6 @@ export interface DatabaseDriver {
   ): Promise<readonly ColumnInfo[]>;
 }
 
-const DRIVER_DISPLAY_NAMES: Record<DriverId, string> = {
-  trino: 'Trino',
-};
-
 export function getDriverDisplayName(driverId: DriverId): string {
-  return DRIVER_DISPLAY_NAMES[driverId];
+  return getRegisteredDriverDisplayName(driverId);
 }

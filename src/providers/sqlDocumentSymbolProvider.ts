@@ -8,6 +8,7 @@ import {
   TextDocument,
 } from 'vscode';
 
+import { resolveSqlDialectForLanguageId } from '../drivers/descriptors';
 import { getSqlParserBinding } from '../sql/sqlParser';
 import type { SqlOutlineNode } from '../sql/types';
 
@@ -22,7 +23,7 @@ export class SqlDocumentSymbolProvider implements DocumentSymbolProvider {
 
     const sql = document.getText();
     const parserBinding = getSqlParserBinding();
-    const dialect = this.getDialect(document.languageId);
+    const dialect = resolveSqlDialectForLanguageId(document.languageId);
 
     try {
       const outline = parserBinding.buildQueryOutline(sql, dialect);
@@ -99,14 +100,5 @@ export class SqlDocumentSymbolProvider implements DocumentSymbolProvider {
     }
 
     return null;
-  }
-
-  private getDialect(languageId: string): 'ansi' | 'trino' {
-    switch (languageId) {
-      case 'trino':
-        return 'trino';
-      default:
-        return 'ansi';
-    }
   }
 }

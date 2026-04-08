@@ -2,6 +2,9 @@ import { describe, expect, it } from 'vitest';
 import { vi } from 'vitest';
 
 vi.mock('vscode', () => ({
+  ThemeIcon: class ThemeIcon {
+    constructor(readonly id: string) {}
+  },
   Uri: {
     joinPath: (base: { fsPath: string }, ...segments: string[]) => ({
       fsPath: [base.fsPath, ...segments].join('/'),

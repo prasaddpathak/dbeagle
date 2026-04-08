@@ -4,6 +4,7 @@ import { ConnectionFormManager } from './connectionForm/connectionFormManager';
 import { getConfiguration } from './config';
 import { registerCommands } from './commands';
 import { COMMANDS, VIEW_IDS } from './constants';
+import { getSupportedSqlLanguageIds } from './drivers/descriptors';
 import { DriverRegistry } from './drivers/registry';
 import { TrinoDriver } from './drivers/trinoDriver';
 import { ConnectionManager } from './managers/connectionManager';
@@ -24,6 +25,7 @@ import { initializeSqlParser } from './sql/sqlParser';
 import { ConnectionStatusBar } from './status/connectionStatusBar';
 
 let queryOutlineTreeView: TreeView<QueryOutlineItemState> | undefined;
+const SQL_LANGUAGE_SELECTORS = getSupportedSqlLanguageIds().map((language) => ({ language }));
 
 export async function activate(context: ExtensionContext): Promise<void> {
   const configuration = getConfiguration();
@@ -88,28 +90,16 @@ export async function activate(context: ExtensionContext): Promise<void> {
       },
     }),
     languages.registerCodeLensProvider(
-      [
-        { language: 'sql' },
-        { language: 'trino' },
-        { language: 'postgres' },
-      ],
+      SQL_LANGUAGE_SELECTORS,
       queryAnnotationCodeLensProvider,
     ),
     languages.registerCompletionItemProvider(
-      [
-        { language: 'sql' },
-        { language: 'trino' },
-        { language: 'postgres' },
-      ],
+      SQL_LANGUAGE_SELECTORS,
       sqlCompletionProvider,
       '.',
     ),
     languages.registerDocumentSymbolProvider(
-      [
-        { language: 'sql' },
-        { language: 'trino' },
-        { language: 'postgres' },
-      ],
+      SQL_LANGUAGE_SELECTORS,
       sqlDocumentSymbolProvider,
     ),
     commands.registerCommand(COMMANDS.revealOutlineItem, (args: { range: { start: number; end: number } }) => {

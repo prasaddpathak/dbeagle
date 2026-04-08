@@ -26,7 +26,9 @@ pub struct ReadOnlyStatementCheck {
 }
 
 pub fn check_read_only(sql: &str, dialect: SqlDialectName) -> ParserResult<ReadOnlyCheckResult> {
-    let statements = with_parser_dialect(dialect, |parser_dialect| Parser::parse_sql(parser_dialect, sql))?;
+    let statements = with_parser_dialect(dialect, |parser_dialect| {
+        Parser::parse_sql(parser_dialect, sql)
+    })?;
     let statement_checks = statements
         .iter()
         .enumerate()
@@ -41,7 +43,10 @@ pub fn check_read_only(sql: &str, dialect: SqlDialectName) -> ParserResult<ReadO
             },
         })
         .collect::<Vec<_>>();
-    let blocked_statement_count = statement_checks.iter().filter(|statement| !statement.read_only).count();
+    let blocked_statement_count = statement_checks
+        .iter()
+        .filter(|statement| !statement.read_only)
+        .count();
 
     Ok(ReadOnlyCheckResult {
         dialect,

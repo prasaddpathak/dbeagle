@@ -73,17 +73,19 @@ function createConnectionConfig(overrides: Partial<import('../src/drivers/interf
     id: 'connection-1',
     name: 'Local Trino',
     driver: 'trino' as const,
-    host: 'trino.example.com',
-    port: 8080,
-    user: 'analyst',
+    settings: {
+      host: 'trino.example.com',
+      port: 8080,
+      user: 'analyst',
+      ssl: false,
+      headers: {
+        'x-dbeagle-test': '1',
+      },
+      properties: {
+        query_max_run_time: '5m',
+      },
+    },
     password: 'secret',
-    ssl: false,
-    headers: {
-      'x-dbeagle-test': '1',
-    },
-    properties: {
-      query_max_run_time: '5m',
-    },
     ...overrides,
   };
 }
@@ -156,9 +158,20 @@ describe('TrinoDriver', () => {
     await expect(
       driver.testConnection(
         createConnectionConfig({
-          catalog: 'dbeagle',
-          schema: 'demo',
-          user: 'dbeagle',
+          settings: {
+            host: 'trino.example.com',
+            port: 8080,
+            catalog: 'dbeagle',
+            schema: 'demo',
+            user: 'dbeagle',
+            ssl: false,
+            headers: {
+              'x-dbeagle-test': '1',
+            },
+            properties: {
+              query_max_run_time: '5m',
+            },
+          },
         }),
       ),
     ).resolves.toEqual({
@@ -338,7 +351,23 @@ describe('TrinoDriver', () => {
 
     const { TrinoDriver } = await import('../src/drivers/trinoDriver');
     const driver = new TrinoDriver();
-    const resultPromise = driver.testConnection(createConnectionConfig({ timeoutSeconds: 1 }));
+    const resultPromise = driver.testConnection(
+      createConnectionConfig({
+        settings: {
+          host: 'trino.example.com',
+          port: 8080,
+          user: 'analyst',
+          ssl: false,
+          headers: {
+            'x-dbeagle-test': '1',
+          },
+          properties: {
+            query_max_run_time: '5m',
+          },
+          timeoutSeconds: 1,
+        },
+      }),
+    );
 
     await vi.advanceTimersByTimeAsync(1000);
 

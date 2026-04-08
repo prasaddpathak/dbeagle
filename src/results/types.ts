@@ -131,12 +131,21 @@ export type ResultViewWebviewInboundMessage =
   | { readonly type: 'cancel' }
   | { readonly type: 'detach' };
 
-export interface ResultWebviewTarget {
-  readonly kind: 'main' | 'panel';
+export interface MainResultWebviewTarget {
+  readonly kind: 'main';
   readonly webview: import('vscode').Webview;
-  readonly panel?: import('vscode').WebviewPanel;
-  readonly sessionId?: string;
 }
+
+export interface PanelResultWebviewTarget {
+  readonly kind: 'panel';
+  readonly webview: import('vscode').Webview;
+  readonly panel: import('vscode').WebviewPanel;
+  readonly sessionId: string;
+}
+
+export type ResultWebviewTarget =
+  | MainResultWebviewTarget
+  | PanelResultWebviewTarget;
 
 export interface QueryExecutionAnnotation {
   readonly kind: 'success' | 'failed' | 'cancelled';

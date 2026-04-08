@@ -2,6 +2,9 @@
 name = "dbeagle_sql_parser"
 version = "0.1.0"
 edition = "2021"
+description = "DBeagle SQL parser and completion engine compiled to WebAssembly."
+repository = "https://github.com/prasaddpathak/dbeagle"
+license = "MIT"
 
 [lib]
 crate-type = ["cdylib", "rlib"]

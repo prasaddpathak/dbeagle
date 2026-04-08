@@ -3,6 +3,11 @@ import { Disposable, StatusBarAlignment, StatusBarItem, window } from 'vscode';
 import { COMMANDS } from '../constants';
 import { ConnectionManager } from '../managers/connectionManager';
 import { QueryExecutionManager } from '../query/executionManager';
+import {
+  getConnectionCatalog,
+  getConnectionNetworkLocation,
+  getConnectionSchema,
+} from '../types/connections';
 
 function formatExecutionLabel(state: ReturnType<QueryExecutionManager['getExecutionState']>): string | undefined {
   if (state.activeExecutionCount === 0) {
@@ -45,10 +50,10 @@ export class ConnectionStatusBar implements Disposable {
     const executionLabel = formatExecutionLabel(executionState);
 
     if (activeConnection) {
-      const contextParts = [activeConnection.catalog, activeConnection.schema].filter(Boolean);
+      const contextParts = [getConnectionCatalog(activeConnection), getConnectionSchema(activeConnection)].filter(Boolean);
       const contextSuffix = contextParts.length > 0 ? ` • ${contextParts.join('.')}` : '';
       const executionSuffix = executionLabel ? ` • ${executionLabel}` : '';
-      const tooltipLines = [`${activeConnection.host}:${activeConnection.port}`];
+      const tooltipLines = [getConnectionNetworkLocation(activeConnection) ?? activeConnection.name];
 
       if (contextParts.length > 0) {
         tooltipLines.push(`Current context: ${contextParts.join('.')}`);

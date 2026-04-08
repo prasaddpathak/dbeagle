@@ -16,10 +16,12 @@ import {
   throwIfQueryFailed,
   withTimeoutGuard,
 } from './shared';
+import { requireTrinoConnectionConfig } from './config';
 
 export function createRuntimeState(config: ConnectionConfig, driverId: 'trino'): TrinoRuntimeState {
-  const user = trimOptional(config.user);
-  const password = trimOptional(config.password);
+  const trinoConfig = requireTrinoConnectionConfig(config);
+  const user = trimOptional(trinoConfig.settings.user);
+  const password = trimOptional(trinoConfig.password);
   if (password && !user) {
     throw new Error('Trino basic authentication requires a user name.');
   }
@@ -27,14 +29,14 @@ export function createRuntimeState(config: ConnectionConfig, driverId: 'trino'):
   const httpAgent = new http.Agent({ keepAlive: true });
   const httpsAgent = new https.Agent({ keepAlive: true });
   const client = Trino.create({
-    server: toServerUrl(config),
-    catalog: trimOptional(config.catalog),
-    schema: trimOptional(config.schema),
+    server: toServerUrl(trinoConfig),
+    catalog: trimOptional(trinoConfig.settings.catalog),
+    schema: trimOptional(trinoConfig.settings.schema),
     auth: password && user ? new BasicAuth(user, password) : undefined,
-    session: config.properties,
-    extraHeaders: config.headers,
+    session: trinoConfig.settings.properties,
+    extraHeaders: trinoConfig.settings.headers,
     // Phase 1.6 keeps TLS validation strict; finer certificate controls belong with future advanced connection settings.
-    ssl: config.ssl ? { rejectUnauthorized: true } : undefined,
+    ssl: trinoConfig.settings.ssl ? { rejectUnauthorized: true } : undefined,
   }) as unknown as TrinoWithInternals;
 
   client.client.clientConfig.httpAgent = httpAgent;
@@ -47,7 +49,7 @@ export function createRuntimeState(config: ConnectionConfig, driverId: 'trino'):
     connection: {
       id: config.id,
       driver: driverId,
-      config,
+      config: trinoConfig,
       connectedAt: new Date().toISOString(),
     },
   };

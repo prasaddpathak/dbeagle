@@ -15,6 +15,7 @@ import {
   workspace,
 } from 'vscode';
 
+import { getSupportedSqlLanguageIds, resolveSqlDialectForLanguageId } from '../drivers/descriptors';
 import { getSqlParserBinding } from '../sql/sqlParser';
 import type { SqlOffsetRange, SqlOutlineNode } from '../sql/types';
 import {
@@ -32,11 +33,7 @@ interface QueryOutlineTreeData {
   readonly childrenByParentId: ReadonlyMap<string, readonly QueryOutlineItemState[]>;
 }
 
-const SQL_DOCUMENT_SELECTOR: DocumentSelector = [
-  { language: 'sql' },
-  { language: 'trino' },
-  { language: 'postgres' },
-];
+const SQL_DOCUMENT_SELECTOR: DocumentSelector = getSupportedSqlLanguageIds().map((language) => ({ language }));
 
 export class QueryOutlineProvider implements TreeDataProvider<QueryOutlineItemState>, Disposable {
   private readonly onDidChangeTreeDataEmitter = new EventEmitter<QueryOutlineItemState | undefined | void>();
@@ -106,7 +103,7 @@ export class QueryOutlineProvider implements TreeDataProvider<QueryOutlineItemSt
   private buildOutlineTree(document: TextDocument): QueryOutlineTreeData {
     const sql = document.getText();
     const parserBinding = getSqlParserBinding();
-    const dialect = this.getDialect(document.languageId);
+    const dialect = resolveSqlDialectForLanguageId(document.languageId);
 
     try {
       const outline = parserBinding.buildQueryOutline(sql, dialect);
@@ -208,15 +205,6 @@ export class QueryOutlineProvider implements TreeDataProvider<QueryOutlineItemSt
     const langId = document.languageId;
     return (SQL_DOCUMENT_SELECTOR as readonly { language?: string }[])
       .some((selector) => selector.language === langId);
-  }
-
-  private getDialect(languageId: string): 'ansi' | 'trino' {
-    switch (languageId) {
-      case 'trino':
-        return 'trino';
-      default:
-        return 'ansi';
-    }
   }
 }
 

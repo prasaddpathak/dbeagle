@@ -171,16 +171,11 @@ thread_local! {
     static COMPLETION_METADATA_STORE: RefCell<HashMap<String, CompletionMetadataIndex>> = RefCell::new(HashMap::new());
 }
 
-pub fn replace_completion_metadata(
-    connection_id: &str,
-    metadata_json: &str,
-) -> ParserResult<()> {
+pub fn replace_completion_metadata(connection_id: &str, metadata_json: &str) -> ParserResult<()> {
     let snapshot = serde_json::from_str::<CompletionMetadataSnapshot>(metadata_json)?;
     let index = CompletionMetadataIndex::from_snapshot(snapshot);
     COMPLETION_METADATA_STORE.with(|store| {
-        store
-            .borrow_mut()
-            .insert(connection_id.to_string(), index);
+        store.borrow_mut().insert(connection_id.to_string(), index);
     });
     Ok(())
 }

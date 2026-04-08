@@ -276,7 +276,7 @@ describe('QueryParametersManager', () => {
     }
   });
 
-  it('resolves parameters when the parser returns startOffset and endOffset', async () => {
+  it('resolves parameters when the parser returns explicit occurrence boundaries', async () => {
     const sql = 'SELECT $multiplier';
     const editor = createEditor(createUri('file', '/workspace/query.sql'), sql);
     vscodeState.activeTextEditor = editor;
@@ -286,8 +286,8 @@ describe('QueryParametersManager', () => {
         placeholder: '$multiplier',
         occurrences: [
           {
-            startOffset: sql.indexOf('$multiplier'),
-            endOffset: sql.indexOf('$multiplier') + '$multiplier'.length,
+            start: sql.indexOf('$multiplier'),
+            end: sql.indexOf('$multiplier') + '$multiplier'.length,
           },
         ],
       },

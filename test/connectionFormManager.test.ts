@@ -1,6 +1,36 @@
 import type { ExtensionContext } from 'vscode';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
+function createTrinoConnection(
+  overrides: Partial<import('../src/types/connections').StoredConnectionConfig> = {},
+) {
+  return {
+    id: 'saved-1',
+    name: 'Warehouse',
+    driver: 'trino' as const,
+    settings: {
+      host: 'localhost',
+      port: 8080,
+      ssl: true,
+    },
+    ...overrides,
+  } as import('../src/types/connections').StoredConnectionConfig;
+}
+
+function createUnsupportedConnection() {
+  return {
+    id: 'saved-pg',
+    name: 'Warehouse PG',
+    driver: 'postgres' as const,
+    settings: {
+      host: 'postgres.example.com',
+      port: 5432,
+      database: 'warehouse',
+      ssl: true,
+    },
+  } as import('../src/types/connections').StoredConnectionConfig;
+}
+
 function createPanelHarness() {
   const disposeListeners: Array<() => void> = [];
   let receiveMessage: ((message: unknown) => void) | undefined;
@@ -95,14 +125,13 @@ describe('ConnectionFormManager', () => {
     const harness = createPanelHarness();
     vscodeMocks.createWebviewPanel.mockReturnValue(harness.panel);
 
-    const savedConnection = {
-      id: 'saved-1',
-      name: 'Warehouse',
-      driver: 'trino' as const,
-      host: 'trino.example.com',
-      port: 8443,
-      ssl: true,
-    };
+    const savedConnection = createTrinoConnection({
+      settings: {
+        host: 'trino.example.com',
+        port: 8443,
+        ssl: true,
+      },
+    });
     const connectionManager = {
       getPassword: vi.fn(),
       saveConnection: vi.fn().mockResolvedValue(savedConnection),
@@ -152,25 +181,29 @@ describe('ConnectionFormManager', () => {
     expect(driverManager.testConnection).toHaveBeenCalledWith(
       expect.objectContaining({
         name: 'Warehouse',
-        host: 'trino.example.com',
-        port: 8443,
         password: 'secret',
-        catalog: 'sales',
-        schema: 'analytics',
-        user: 'reader',
-        ssl: true,
-        headers: { 'X-Test': 'true' },
-        properties: { query_max_run_time: '5m' },
-        timeoutSeconds: 120,
+        settings: {
+          host: 'trino.example.com',
+          port: 8443,
+          catalog: 'sales',
+          schema: 'analytics',
+          user: 'reader',
+          ssl: true,
+          headers: { 'X-Test': 'true' },
+          properties: { query_max_run_time: '5m' },
+          timeoutSeconds: 120,
+        },
       }),
     );
     expect(connectionManager.saveConnection).toHaveBeenCalledWith(
       expect.objectContaining({
         name: 'Warehouse',
-        host: 'trino.example.com',
-        port: 8443,
         password: 'secret',
-        timeoutSeconds: 120,
+        settings: expect.objectContaining({
+          host: 'trino.example.com',
+          port: 8443,
+          timeoutSeconds: 120,
+        }),
       }),
     );
     expect(treeProvider.refresh).toHaveBeenCalledTimes(1);
@@ -190,14 +223,13 @@ describe('ConnectionFormManager', () => {
       () => new Promise(() => undefined) as ReturnType<typeof vscodeMocks.showInformationMessage>,
     );
 
-    const savedConnection = {
-      id: 'saved-1',
-      name: 'Warehouse',
-      driver: 'trino' as const,
-      host: 'trino.example.com',
-      port: 8443,
-      ssl: true,
-    };
+    const savedConnection = createTrinoConnection({
+      settings: {
+        host: 'trino.example.com',
+        port: 8443,
+        ssl: true,
+      },
+    });
     const connectionManager = {
       getPassword: vi.fn(),
       saveConnection: vi.fn().mockResolvedValue(savedConnection),
@@ -244,14 +276,7 @@ describe('ConnectionFormManager', () => {
     const harness = createPanelHarness();
     vscodeMocks.createWebviewPanel.mockReturnValue(harness.panel);
 
-    const sourceConnection = {
-      id: 'saved-1',
-      name: 'Warehouse',
-      driver: 'trino' as const,
-      host: 'localhost',
-      port: 8080,
-      ssl: true,
-    };
+    const sourceConnection = createTrinoConnection();
     const connectionManager = {
       getPassword: vi.fn().mockResolvedValue('secret'),
       updateConnection: vi.fn(),
@@ -293,9 +318,11 @@ describe('ConnectionFormManager', () => {
     expect(driverManager.testConnection).toHaveBeenCalledWith(
       expect.objectContaining({
         id: 'saved-1',
-        host: 'remote.example.com',
-        port: 8443,
         password: 'secret',
+        settings: expect.objectContaining({
+          host: 'remote.example.com',
+          port: 8443,
+        }),
       }),
     );
     expect(connectionManager.updateConnection).not.toHaveBeenCalled();
@@ -315,22 +342,16 @@ describe('ConnectionFormManager', () => {
     const harness = createPanelHarness();
     vscodeMocks.createWebviewPanel.mockReturnValue(harness.panel);
 
-    const sourceConnection = {
-      id: 'saved-1',
-      name: 'Warehouse',
-      driver: 'trino' as const,
-      host: 'localhost',
-      port: 8080,
-      ssl: true,
-    };
-    const duplicatedConnection = {
+    const sourceConnection = createTrinoConnection();
+    const duplicatedConnection = createTrinoConnection({
       id: 'saved-2',
       name: 'Warehouse Copy',
-      driver: 'trino' as const,
-      host: 'replica.example.com',
-      port: 8443,
-      ssl: true,
-    };
+      settings: {
+        host: 'replica.example.com',
+        port: 8443,
+        ssl: true,
+      },
+    });
     const connectionManager = {
       getPassword: vi.fn().mockResolvedValue('secret'),
       saveConnection: vi.fn().mockResolvedValue(duplicatedConnection),
@@ -378,8 +399,10 @@ describe('ConnectionFormManager', () => {
     expect(connectionManager.saveConnection).toHaveBeenCalledWith(
       expect.objectContaining({
         name: 'Warehouse Copy',
-        host: 'replica.example.com',
         password: 'secret',
+        settings: expect.objectContaining({
+          host: 'replica.example.com',
+        }),
       }),
     );
     expect(driverManager.connect).toHaveBeenCalledWith(duplicatedConnection);
@@ -392,5 +415,30 @@ describe('ConnectionFormManager', () => {
       connection: duplicatedConnection,
       connected: true,
     });
+  });
+
+  it('blocks unsupported drivers before opening edit or duplicate forms', async () => {
+    const connectionManager = {
+      getPassword: vi.fn(),
+    } as unknown as import('../src/managers/connectionManager').ConnectionManager;
+    const driverManager = {} as import('../src/managers/driverManager').DriverManager;
+    const treeProvider = {} as import('../src/providers/connectionTreeProvider').ConnectionTreeProvider;
+    const unsupportedConnection = createUnsupportedConnection();
+
+    const manager = new ConnectionFormManager(createContext(), connectionManager, driverManager, treeProvider);
+
+    await expect(manager.openEdit(unsupportedConnection)).resolves.toBeUndefined();
+    await expect(manager.openDuplicate(unsupportedConnection)).resolves.toBeUndefined();
+
+    expect(vscodeMocks.createWebviewPanel).not.toHaveBeenCalled();
+    expect(connectionManager.getPassword).not.toHaveBeenCalled();
+    expect(vscodeMocks.showErrorMessage).toHaveBeenNthCalledWith(
+      1,
+      'PostgreSQL connections cannot be edited in the current form yet.',
+    );
+    expect(vscodeMocks.showErrorMessage).toHaveBeenNthCalledWith(
+      2,
+      'PostgreSQL connections cannot be duplicated in the current form yet.',
+    );
   });
 });

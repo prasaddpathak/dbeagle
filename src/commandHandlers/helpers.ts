@@ -1,7 +1,9 @@
 import { ProgressLocation, TextDocument, window } from 'vscode';
 
-import type { StoredConnectionConfig } from '../types/connections';
 import { COMMANDS } from '../constants';
+import { DEFAULT_DRIVER_ID, getSupportedSqlLanguageIds } from '../drivers/descriptors';
+import type { StoredConnectionConfig } from '../types/connections';
+import { getConnectionCatalog, getConnectionNetworkLocation } from '../types/connections';
 import type { CommandRegistrationDependencies, ConnectionSelectionArg, ConnectionTreeRefreshArg, TablePreviewArg } from './types';
 
 export function formatDuration(milliseconds: number | undefined): string {
@@ -39,7 +41,7 @@ export function buildQualifiedTableName(catalog: string, schema: string, table: 
 }
 
 export function isLikelySqlDocument(document: TextDocument): boolean {
-  return ['sql', 'trino', 'postgres'].includes(document.languageId);
+  return getSupportedSqlLanguageIds().includes(document.languageId);
 }
 
 export function isConnectionSelectionArg(value: unknown): value is ConnectionSelectionArg {
@@ -81,15 +83,15 @@ export async function chooseConnection(
         label: connection.id === activeConnection?.id ? `$(check) ${connection.name}` : connection.name,
         description:
           connection.id === activeConnection?.id
-            ? `Active • ${connection.host}:${connection.port}`
-            : `${connection.host}:${connection.port}`,
-        detail: connection.catalog
-          ? `${driverManager.getDriverDisplayName(connection.driver)} • Catalog: ${connection.catalog}`
+            ? `Active • ${getConnectionNetworkLocation(connection) ?? driverManager.getDriverDisplayName(connection.driver)}`
+            : `${getConnectionNetworkLocation(connection) ?? driverManager.getDriverDisplayName(connection.driver)}`,
+        detail: getConnectionCatalog(connection)
+          ? `${driverManager.getDriverDisplayName(connection.driver)} • Catalog: ${getConnectionCatalog(connection)}`
           : `Saved ${driverManager.getDriverDisplayName(connection.driver)} connection`,
         connection,
       })),
       {
-        label: `Add new ${driverManager.getDriverDisplayName('trino')} connection`,
+        label: `Add new ${driverManager.getDriverDisplayName(DEFAULT_DRIVER_ID)} connection`,
         description: 'Create and save a connection',
         detail: 'Stored in DBeagle settings, password kept in SecretStorage',
         connection: 'create' as const,
@@ -124,10 +126,10 @@ export async function chooseSavedConnection(
       label: connection.id === activeConnection?.id ? `$(check) ${connection.name}` : connection.name,
       description:
         connection.id === activeConnection?.id
-          ? `Active • ${connection.host}:${connection.port}`
-          : `${connection.host}:${connection.port}`,
-      detail: connection.catalog
-        ? `${driverManager.getDriverDisplayName(connection.driver)} • Catalog: ${connection.catalog}`
+          ? `Active • ${getConnectionNetworkLocation(connection) ?? driverManager.getDriverDisplayName(connection.driver)}`
+          : `${getConnectionNetworkLocation(connection) ?? driverManager.getDriverDisplayName(connection.driver)}`,
+      detail: getConnectionCatalog(connection)
+        ? `${driverManager.getDriverDisplayName(connection.driver)} • Catalog: ${getConnectionCatalog(connection)}`
         : `Saved ${driverManager.getDriverDisplayName(connection.driver)} connection`,
       connection,
     })),

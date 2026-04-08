@@ -98,6 +98,22 @@ vi.mock('vscode', () => ({
 import { registerCommands } from '../src/commands';
 import { COMMANDS } from '../src/constants';
 
+function createTrinoConnection(
+  overrides: Partial<import('../src/types/connections').StoredConnectionConfig> = {},
+) {
+  return {
+    id: 'saved-1',
+    name: 'Warehouse',
+    driver: 'trino' as const,
+    settings: {
+      host: 'localhost',
+      port: 8080,
+      ssl: true,
+    },
+    ...overrides,
+  } as import('../src/types/connections').StoredConnectionConfig;
+}
+
 function createResultViewManager() {
   return {
     detachActiveSession: vi.fn(),
@@ -177,14 +193,13 @@ describe('registerCommands', () => {
   });
 
   it('opens the webview form when editing an existing connection', async () => {
-    const existingConnection = {
-      id: 'saved-1',
-      name: 'Warehouse',
-      driver: 'trino' as const,
-      host: 'localhost',
-      port: 8080,
-      ssl: false,
-    };
+    const existingConnection = createTrinoConnection({
+      settings: {
+        host: 'localhost',
+        port: 8080,
+        ssl: false,
+      },
+    });
     const connectionFormManager = createConnectionFormManager();
 
     registerCommands(
@@ -211,14 +226,13 @@ describe('registerCommands', () => {
   });
 
   it('opens the webview form when duplicating a connection', async () => {
-    const existingConnection = {
-      id: 'saved-1',
-      name: 'Warehouse',
-      driver: 'trino' as const,
-      host: 'localhost',
-      port: 8080,
-      ssl: false,
-    };
+    const existingConnection = createTrinoConnection({
+      settings: {
+        host: 'localhost',
+        port: 8080,
+        ssl: false,
+      },
+    });
     const connectionFormManager = createConnectionFormManager();
 
     registerCommands(
@@ -245,15 +259,14 @@ describe('registerCommands', () => {
   });
 
   it('updates the active schema scope from the schema selection command', async () => {
-    const existingConnection = {
-      id: 'saved-1',
-      name: 'Warehouse',
-      driver: 'trino' as const,
-      host: 'localhost',
-      port: 8080,
-      ssl: true,
+    const existingConnection = createTrinoConnection({
+      settings: {
+        host: 'localhost',
+        port: 8080,
+        ssl: true,
+      },
       activeSchemas: [{ catalog: 'sales', schema: 'analytics' }],
-    };
+    });
     const updateConnectionSchemaScope = vi.fn().mockResolvedValue(undefined);
     const refresh = vi.fn();
 
@@ -305,16 +318,15 @@ describe('registerCommands', () => {
   });
 
   it('connects to a selected saved connection and marks it active', async () => {
-    const selectedConnection = {
-      id: 'saved-1',
-      name: 'Warehouse',
-      driver: 'trino' as const,
-      host: 'localhost',
-      port: 8080,
-      catalog: 'sales',
-      schema: 'analytics',
-      ssl: true,
-    };
+    const selectedConnection = createTrinoConnection({
+      settings: {
+        host: 'localhost',
+        port: 8080,
+        catalog: 'sales',
+        schema: 'analytics',
+        ssl: true,
+      },
+    });
     const connect = vi.fn().mockResolvedValue(undefined);
     const setActiveConnection = vi.fn().mockResolvedValue(undefined);
     const getPassword = vi.fn().mockResolvedValue('secret');
@@ -360,16 +372,15 @@ describe('registerCommands', () => {
   });
 
   it('finishes the connect flow even if the success notification remains open', async () => {
-    const selectedConnection = {
-      id: 'saved-1',
-      name: 'Warehouse',
-      driver: 'trino' as const,
-      host: 'localhost',
-      port: 8080,
-      catalog: 'sales',
-      schema: 'analytics',
-      ssl: true,
-    };
+    const selectedConnection = createTrinoConnection({
+      settings: {
+        host: 'localhost',
+        port: 8080,
+        catalog: 'sales',
+        schema: 'analytics',
+        ssl: true,
+      },
+    });
     const connect = vi.fn().mockResolvedValue(undefined);
     const setActiveConnection = vi.fn().mockResolvedValue(undefined);
     const getPassword = vi.fn().mockResolvedValue('secret');
@@ -451,15 +462,14 @@ describe('registerCommands', () => {
   });
 
   it('previews a table from the connection tree', async () => {
-    const activeConnection = {
-      id: 'saved-1',
-      name: 'Warehouse',
-      driver: 'trino' as const,
-      host: 'localhost',
-      port: 8080,
-      ssl: true,
-      timeoutSeconds: 45,
-    };
+    const activeConnection = createTrinoConnection({
+      settings: {
+        host: 'localhost',
+        port: 8080,
+        ssl: true,
+        timeoutSeconds: 45,
+      },
+    });
     const execute = vi.fn().mockResolvedValue({
       columns: [{ name: 'order_id' }, { name: 'status' }],
       rows: [
@@ -524,14 +534,7 @@ describe('registerCommands', () => {
   });
 
   it('requires an active connection before previewing a table', async () => {
-    const savedConnection = {
-      id: 'saved-1',
-      name: 'Warehouse',
-      driver: 'trino' as const,
-      host: 'localhost',
-      port: 8080,
-      ssl: true,
-    };
+    const savedConnection = createTrinoConnection();
     const execute = vi.fn();
     const connectionFormManager = createConnectionFormManager();
 
@@ -571,14 +574,7 @@ describe('registerCommands', () => {
   });
 
   it('does not refresh the tree when a targeted schema refresh uses an inactive connection', async () => {
-    const savedConnection = {
-      id: 'saved-1',
-      name: 'Warehouse',
-      driver: 'trino' as const,
-      host: 'localhost',
-      port: 8080,
-      ssl: true,
-    };
+    const savedConnection = createTrinoConnection();
     const refresh = vi.fn();
     const connectionFormManager = createConnectionFormManager();
 

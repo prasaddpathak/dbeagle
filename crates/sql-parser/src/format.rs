@@ -15,7 +15,9 @@ pub struct FormatSqlResult {
 }
 
 pub fn format_sql(sql: &str, dialect: SqlDialectName) -> ParserResult<FormatSqlResult> {
-    let statements = with_parser_dialect(dialect, |parser_dialect| Parser::parse_sql(parser_dialect, sql))?;
+    let statements = with_parser_dialect(dialect, |parser_dialect| {
+        Parser::parse_sql(parser_dialect, sql)
+    })?;
     let formatted_sql = if statements.is_empty() {
         String::new()
     } else {

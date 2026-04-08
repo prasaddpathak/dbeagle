@@ -33,6 +33,7 @@ import {
   getTableCacheKey,
   toTreeItems,
 } from './connectionTreeItems';
+import { getConnectionCatalog, getConnectionSchema } from '../types/connections';
 
 export class ConnectionTreeProvider implements TreeDataProvider<ConnectionTreeItem> {
   private readonly onDidChangeTreeDataEmitter = new EventEmitter<ConnectionTreeItem | undefined | void>();
@@ -213,7 +214,7 @@ export class ConnectionTreeProvider implements TreeDataProvider<ConnectionTreeIt
       ];
     }
 
-    return visibleCatalogs.map((catalog) => createCatalogItem(connection.id, catalog, connection.catalog));
+    return visibleCatalogs.map((catalog) => createCatalogItem(connection.id, catalog, getConnectionCatalog(connection)));
   }
 
   private async loadCatalogChildren(element: ConnectionTreeItem): Promise<readonly ConnectionTreeItemState[]> {
@@ -244,7 +245,7 @@ export class ConnectionTreeProvider implements TreeDataProvider<ConnectionTreeIt
       ];
     }
 
-    return schemas.map((schema) => createSchemaItem(connection.id, schema, connection.schema));
+    return schemas.map((schema) => createSchemaItem(connection.id, schema, getConnectionSchema(connection)));
   }
 
   private async loadSchemaChildren(element: ConnectionTreeItem): Promise<readonly ConnectionTreeItemState[]> {

@@ -1,9 +1,6 @@
-import { randomUUID } from 'node:crypto';
-
 import {
   Disposable,
   ExtensionContext,
-  ProgressLocation,
   Uri,
   ViewColumn,
   Webview,
@@ -11,7 +8,6 @@ import {
   window,
 } from 'vscode';
 
-import type { ConnectionConfig, DriverHealthStatus } from '../drivers/interfaces';
 import { ConnectionManager } from '../managers/connectionManager';
 import { DriverManager } from '../managers/driverManager';
 import { ConnectionTreeProvider } from '../providers/connectionTreeProvider';
@@ -20,13 +16,14 @@ import {
   buildInitialValues,
   buildInitializeMessage,
   buildPasswordOptions,
-  parseConnectionForm,
-  type ParsedConnectionForm,
-  toConnectionConfig,
 } from './formValues';
+import { runConnectionFormAction } from './actions';
+import {
+  getDefaultConnectionFormDriverId,
+  getDriverDisplayName,
+  supportsConnectionForm,
+} from '../drivers/descriptors';
 import type {
-  ConnectionFormAction,
-  ConnectionFormInboundMessage,
   ConnectionFormMode,
   ConnectionFormOutboundMessage,
   ConnectionFormPasswordMode,
@@ -35,14 +32,9 @@ import type {
   ConnectionFormValues,
 } from './protocol';
 import { getConnectionFormHtml } from './webview';
+import { isConnectionFormAction, isConnectionFormInboundMessage } from './messages';
 
 const CONNECTION_FORM_VIEW_TYPE = 'dbeagle.connectionForm';
-const CONNECTION_FORM_ACTIONS: ReadonlySet<ConnectionFormAction> = new Set([
-  'test',
-  'save',
-  'saveAndConnect',
-]);
-
 interface ConnectionFormLaunchOptions {
   readonly mode: ConnectionFormMode;
   readonly title: string;
@@ -74,14 +66,6 @@ interface ActionResult {
   readonly connected?: boolean;
 }
 
-function isConnectionFormInboundMessage(value: unknown): value is ConnectionFormInboundMessage {
-  return !!value && typeof value === 'object' && 'type' in value;
-}
-
-function isConnectionFormAction(value: string): value is ConnectionFormAction {
-  return CONNECTION_FORM_ACTIONS.has(value as ConnectionFormAction);
-}
-
 export class ConnectionFormManager implements Disposable {
   private activeSession: ConnectionFormSession | undefined;
 
@@ -111,6 +95,13 @@ export class ConnectionFormManager implements Disposable {
     connection: StoredConnectionConfig,
     options: { readonly preferSaveAndConnect?: boolean } = {},
   ): Promise<ConnectionFormOutcome | undefined> {
+    if (!supportsConnectionForm(connection.driver)) {
+      await window.showErrorMessage(
+        `${getDriverDisplayName(connection.driver)} connections cannot be edited in the current form yet.`,
+      );
+      return undefined;
+    }
+
     const hasSavedPassword = Boolean(await this.connectionManager.getPassword(connection.id));
 
     return this.openSession({
@@ -128,6 +119,13 @@ export class ConnectionFormManager implements Disposable {
     connection: StoredConnectionConfig,
     options: { readonly preferSaveAndConnect?: boolean } = {},
   ): Promise<ConnectionFormOutcome | undefined> {
+    if (!supportsConnectionForm(connection.driver)) {
+      await window.showErrorMessage(
+        `${getDriverDisplayName(connection.driver)} connections cannot be duplicated in the current form yet.`,
+      );
+      return undefined;
+    }
+
     const hasSavedPassword = Boolean(await this.connectionManager.getPassword(connection.id));
 
     return this.openSession({
@@ -154,8 +152,7 @@ export class ConnectionFormManager implements Disposable {
             name: `${options.sourceConnection.name} Copy`,
           }
         : options.sourceConnection ?? {
-            driver: 'trino',
-            ssl: true,
+            driver: getDefaultConnectionFormDriverId(),
           },
       options.passwordMode,
     );
@@ -277,117 +274,18 @@ export class ConnectionFormManager implements Disposable {
     session: ConnectionFormSession,
     message: ConnectionFormRunActionMessage,
   ): Promise<ActionResult> {
-    const parsed = this.parseFormValues(session, message.form);
-    const draft = {
-      ...parsed.draft,
-      // Schema scope is managed through the dedicated Select Active Schemas flow.
-      // Preserve the source scope on edit/duplicate and start unscoped on create.
-      activeSchemas: session.options.sourceConnection?.activeSchemas,
-    };
-
-    if (message.action === 'test') {
-      const testResult = await this.verifyConnection(
-        toConnectionConfig(
-          session.options.sourceConnection?.id ?? randomUUID(),
-          draft,
-          parsed.resolvedPassword,
-        ),
-        'testing',
-      );
-      return {
-        message: testResult.message ?? `${parsed.draft.name} is reachable.`,
-      };
-    }
-
-    const verificationResult = await this.verifyConnection(
-      toConnectionConfig(
-        session.options.sourceConnection?.id ?? randomUUID(),
-        draft,
-        parsed.resolvedPassword,
-      ),
-      message.action === 'saveAndConnect' ? 'saving and connecting' : 'saving',
-    );
-
-    if (!verificationResult.ok) {
-      throw new Error(verificationResult.message ?? 'The connection test failed.');
-    }
-
-    let connection: StoredConnectionConfig;
-    if (session.options.mode === 'edit' && session.options.sourceConnection) {
-      connection = await this.connectionManager.updateConnection(
-        session.options.sourceConnection.id,
-        draft,
-        parsed.passwordUpdate,
-      );
-      await this.driverManager.disconnect(session.options.sourceConnection);
-    } else {
-      const password =
-        parsed.passwordUpdate.kind === 'set' ? parsed.passwordUpdate.value : parsed.resolvedPassword;
-      connection = await this.connectionManager.saveConnection({
-        ...draft,
-        password,
-      });
-    }
-
-    let connected = false;
-    if (message.action === 'saveAndConnect') {
-      try {
-        await this.driverManager.connect(connection);
-        await this.connectionManager.setActiveConnection(connection.id);
-        connected = true;
-      } catch (error) {
-        const errorMessage = error instanceof Error ? error.message : 'The connection failed after saving.';
-        this.connectionTreeProvider.refresh();
-        void window.showWarningMessage(
-          `Saved ${connection.name}, but automatic connect failed. ${errorMessage}`,
-        );
-        return {
-          message: `Saved ${connection.name}, but automatic connect failed.`,
-          connection,
-          connected: false,
-        };
-      }
-    }
-
-    this.connectionTreeProvider.refresh();
-    void window.showInformationMessage(
-      connected
-        ? `Tested, saved, and connected ${connection.name}.`
-        : session.options.mode === 'edit'
-          ? `Tested and updated connection ${connection.name}.`
-          : session.options.mode === 'duplicate'
-            ? `Tested and duplicated connection as ${connection.name}.`
-            : `Tested and saved connection ${connection.name}.`,
-    );
-
-    return {
-      message: connected ? `Connected to ${connection.name}.` : `Saved ${connection.name}.`,
-      connection,
-      connected,
-    };
-  }
-
-  private parseFormValues(session: ConnectionFormSession, form: ConnectionFormValues): ParsedConnectionForm {
-    return parseConnectionForm(form, session.existingPassword);
-  }
-
-  private async verifyConnection(
-    connection: ConnectionConfig,
-    actionLabel: string,
-  ): Promise<DriverHealthStatus> {
-    const result = await window.withProgress(
+    return runConnectionFormAction(
       {
-        location: ProgressLocation.Notification,
-        title: `Testing ${connection.name}`,
+        connectionManager: this.connectionManager,
+        driverManager: this.driverManager,
+        connectionTreeProvider: this.connectionTreeProvider,
       },
-      async () => this.driverManager.testConnection(connection),
+      {
+        options: session.options,
+        existingPassword: session.existingPassword,
+      },
+      message,
     );
-
-    if (!result.ok) {
-      throw new Error(`Could not verify ${connection.name} before ${actionLabel}. ${result.message ?? ''}`.trim());
-    }
-
-    return result;
   }
 
   private async postMessage(session: ConnectionFormSession, message: ConnectionFormOutboundMessage): Promise<void> {

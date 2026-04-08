@@ -7,11 +7,12 @@ import {
   window,
 } from 'vscode';
 
+import { getSupportedSqlLanguageIds } from '../drivers/descriptors';
 import type { QueryExecutionManager } from '../query/executionManager';
 import type { QueryExecutionAnnotation } from '../query/types';
 
 function isSupportedSqlEditor(editor: TextEditor): boolean {
-  return ['sql', 'trino', 'postgres'].includes(editor.document.languageId);
+  return getSupportedSqlLanguageIds().includes(editor.document.languageId);
 }
 
 function toDecorationEntries(annotations: readonly QueryExecutionAnnotation[]) {

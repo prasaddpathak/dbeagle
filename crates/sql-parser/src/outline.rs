@@ -66,8 +66,7 @@ impl<'a> RangeFinder<'a> {
     }
 
     fn next_range_for(&mut self, identifier: &str) -> OutlineRange {
-        if let Some(range) = self.find_unused_range(identifier, self.scan_offset, self.end_offset)
-        {
+        if let Some(range) = self.find_unused_range(identifier, self.scan_offset, self.end_offset) {
             return self.record_range(range);
         }
 
