@@ -1,4 +1,4 @@
-import { commands, window } from 'vscode';
+import { commands, Disposable, window } from 'vscode';
 
 import { getConfiguration } from '../config';
 import { COMMANDS, VIEW_IDS } from '../constants';
@@ -13,6 +13,12 @@ export function registerQueryCommands(
   dependencies: CommandRegistrationDependencies,
 ): CommandRegistrations {
   const { connectionManager, queryExecutionManager, queryParametersManager, resultViewManager } = dependencies;
+  let activeQueryStatusMessage: Disposable | undefined;
+
+  const showQueryStatusMessage = (message: string, timeoutMs: number): void => {
+    activeQueryStatusMessage?.dispose();
+    activeQueryStatusMessage = window.setStatusBarMessage(message, timeoutMs);
+  };
 
   return [
     commands.registerCommand(COMMANDS.runQuery, async () => {
@@ -36,16 +42,16 @@ export function registerQueryCommands(
       );
 
       if (result.outcome === 'success') {
-        window.setStatusBarMessage(result.message, QUERY_SUCCESS_MESSAGE_TIMEOUT_MS);
+        showQueryStatusMessage(result.message, QUERY_SUCCESS_MESSAGE_TIMEOUT_MS);
         return;
       }
 
       if (result.outcome === 'cancelled') {
-        window.setStatusBarMessage(result.message, QUERY_CANCELLED_MESSAGE_TIMEOUT_MS);
+        showQueryStatusMessage(result.message, QUERY_CANCELLED_MESSAGE_TIMEOUT_MS);
         return;
       }
 
-      window.setStatusBarMessage(result.message, QUERY_FAILED_MESSAGE_TIMEOUT_MS);
+      showQueryStatusMessage(result.message, QUERY_FAILED_MESSAGE_TIMEOUT_MS);
     }),
     commands.registerCommand(COMMANDS.clearQueryParameters, async () => {
       const editor = window.activeTextEditor;
@@ -64,6 +70,9 @@ export function registerQueryCommands(
     }),
     commands.registerCommand(COMMANDS.focusResults, async () => {
       await commands.executeCommand(`${VIEW_IDS.results}.focus`);
+    }),
+    new Disposable(() => {
+      activeQueryStatusMessage?.dispose();
     }),
   ];
 }

@@ -621,6 +621,53 @@ describe('registerCommands', () => {
     expect(showErrorMessage).not.toHaveBeenCalled();
   });
 
+  it('disposes the previous query status message before showing a new one', async () => {
+    const activeConnection = createTrinoConnection();
+    const executeEditorQuery = vi.fn()
+      .mockResolvedValueOnce({
+        outcome: 'failed',
+        message: 'Query failed for Warehouse. network timeout.',
+      })
+      .mockResolvedValueOnce({
+        outcome: 'success',
+        message: 'Query complete. Streamed 2 rows in 25ms.',
+      });
+    const firstStatusMessage = {
+      dispose: vi.fn(),
+    };
+    const secondStatusMessage = {
+      dispose: vi.fn(),
+    };
+    setStatusBarMessage
+      .mockReturnValueOnce(firstStatusMessage)
+      .mockReturnValueOnce(secondStatusMessage);
+    vscodeMocks.activeTextEditor = {
+      document: {
+        languageId: 'sql',
+      },
+    };
+
+    registerCommands(
+      {
+        getActiveConnection: vi.fn().mockReturnValue(activeConnection),
+      } as unknown as import('../src/managers/connectionManager').ConnectionManager,
+      {} as unknown as import('../src/managers/driverManager').DriverManager,
+      {} as unknown as import('../src/providers/connectionTreeProvider').ConnectionTreeProvider,
+      createConnectionFormManager(),
+      {} as import('../src/native/nativeBinding').NativeBinding,
+      { executeEditorQuery } as unknown as import('../src/query/executionManager').QueryExecutionManager,
+      createQueryParametersManager(),
+      createResultViewManager(),
+      createScratchService(),
+    );
+
+    await registeredCommands.get(COMMANDS.runQuery)?.();
+    await registeredCommands.get(COMMANDS.runQuery)?.();
+
+    expect(firstStatusMessage.dispose).toHaveBeenCalledTimes(1);
+    expect(secondStatusMessage.dispose).not.toHaveBeenCalled();
+  });
+
   it('previews a table from the connection tree', async () => {
     const activeConnection = createTrinoConnection({
       settings: {
