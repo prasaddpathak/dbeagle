@@ -11,6 +11,7 @@ const crateDirectory = path.join(workspaceRoot, 'crates', 'sql-parser');
 const outDirectory = path.join(workspaceRoot, 'dist', 'sql-parser');
 const legacyOutDirectory = path.join(crateDirectory, 'dist');
 const releaseBuild = process.argv.includes('--release');
+const buildProfile = releaseBuild ? 'release' : 'debug';
 
 const args = [
   'build',
@@ -23,6 +24,88 @@ const args = [
   'sql_parser',
   releaseBuild ? '--release' : '--dev',
 ];
+
+const wasmPackLineTransforms = [
+  {
+    pattern: /Checking for the Wasm target/u,
+    message: 'Verifying that the Rust WebAssembly target is available.',
+  },
+  {
+    pattern: /Compiling to Wasm/u,
+    message: 'Compiling the SQL parser crate to WebAssembly for the Node.js runtime.',
+  },
+  {
+    pattern: /Installing wasm-bindgen/u,
+    message: 'Ensuring the wasm-bindgen tooling is available for this build.',
+  },
+  {
+    pattern: /Optional fields missing from Cargo\.toml/u,
+    message:
+      "Packaging metadata note: crates/sql-parser/Cargo.toml is missing 'description', 'repository', and 'license' fields.",
+  },
+];
+
+function logBuildLine(message) {
+  console.log(`[INFO]: ${message}`);
+}
+
+function logBuildWarning(message) {
+  console.log(`[WARN]: ${message}`);
+}
+
+function formatDuration(durationMs) {
+  if (durationMs < 1000) {
+    return `${durationMs}ms`;
+  }
+
+  return `${(durationMs / 1000).toFixed(2)}s`;
+}
+
+function normalizeBuildLine(line) {
+  const trimmed = line.trim();
+  if (!trimmed) {
+    return undefined;
+  }
+
+  if (/Your wasm pkg is ready to publish at /u.test(trimmed)) {
+    return undefined;
+  }
+
+  if (/Done in /u.test(trimmed)) {
+    return undefined;
+  }
+
+  if (
+    /\[WARN\s+wasm_pack::install\]\s+could not download pre-built `wasm-bindgen`/u.test(trimmed)
+  ) {
+    return {
+      level: 'warn',
+      message:
+        'Toolchain note: no prebuilt wasm-bindgen binary is available for this platform, so Cargo will build it locally.',
+    };
+  }
+
+  const mappedLine = wasmPackLineTransforms.find(({ pattern }) => pattern.test(trimmed));
+  if (mappedLine) {
+    return {
+      level: 'info',
+      message: mappedLine.message,
+    };
+  }
+
+  return {
+    level: 'info',
+    message: trimmed.replace(/^\[(?:INFO|WARN[^\]]*)\]:?\s*/u, ''),
+  };
+}
+
+function collectBuildOutput(result) {
+  return [result.stdout, result.stderr]
+    .filter((value) => typeof value === 'string' && value.length > 0)
+    .flatMap((value) => value.split(/\r?\n/u))
+    .map((line) => normalizeBuildLine(line))
+    .filter((line) => line !== undefined);
+}
 
 function resolveRustupToolchainBinPath() {
   const result = spawnSync('rustup', ['which', 'rustc'], {
@@ -54,11 +137,28 @@ function cleanGeneratedDirectory(directoryPath) {
 cleanGeneratedDirectory(outDirectory);
 cleanGeneratedDirectory(legacyOutDirectory);
 
+logBuildLine('DBeagle SQL parser build');
+logBuildLine(`Profile: ${buildProfile}`);
+logBuildLine('Target runtime: nodejs');
+logBuildLine(`Output directory: ${outDirectory}`);
+logBuildLine('Preparing build directories.');
+
+const buildStartedAt = Date.now();
 const result = spawnSync('wasm-pack', args, {
   cwd: workspaceRoot,
   env,
-  stdio: 'inherit',
+  encoding: 'utf8',
+  maxBuffer: 10 * 1024 * 1024,
 });
+const buildDurationMs = Date.now() - buildStartedAt;
+
+for (const line of collectBuildOutput(result)) {
+  if (line.level === 'warn') {
+    logBuildWarning(line.message);
+  } else {
+    logBuildLine(line.message);
+  }
+}
 
 if (result.error) {
   if (result.error.code === 'ENOENT') {
@@ -69,6 +169,13 @@ if (result.error) {
     console.error(`DBeagle: failed to start wasm-pack. ${result.error.message}`);
   }
   process.exit(1);
+}
+
+if (result.status === 0) {
+  logBuildLine(`SQL parser build completed successfully in ${formatDuration(buildDurationMs)}.`);
+  logBuildLine(`Artifacts written to ${outDirectory}.`);
+} else {
+  console.error(`SQL parser build failed after ${formatDuration(buildDurationMs)}.`);
 }
 
 process.exit(result.status ?? 1);

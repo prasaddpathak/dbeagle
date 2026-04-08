@@ -49,6 +49,13 @@ const vscodeMocks = vi.hoisted(() => {
       Collapsed: 1,
       Expanded: 2,
     },
+    Uri: {
+      file: (fsPath: string) => ({
+        fsPath,
+        path: fsPath,
+        toString: () => fsPath,
+      }),
+    },
     showErrorMessage,
   };
 });
@@ -60,6 +67,7 @@ vi.mock('vscode', () => ({
   ThemeIcon: vscodeMocks.ThemeIcon,
   TreeItem: vscodeMocks.TreeItem,
   TreeItemCollapsibleState: vscodeMocks.TreeItemCollapsibleState,
+  Uri: vscodeMocks.Uri,
   window: {
     showErrorMessage: vscodeMocks.showErrorMessage,
   },
@@ -133,6 +141,11 @@ describe('ConnectionTreeProvider', () => {
     const rootItems = await provider.getChildren();
     expect(rootItems).toHaveLength(1);
     expect(rootItems[0].label).toBe('Warehouse');
+    expect(rootItems[0].iconPath).toEqual(
+      expect.objectContaining({
+        fsPath: expect.stringMatching(/trino\.png$/u),
+      }),
+    );
     expect(driverManager.getCatalogs).not.toHaveBeenCalled();
 
     const catalogItems = await provider.getChildren(rootItems[0]);
