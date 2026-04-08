@@ -1,11 +1,13 @@
-import type { TextEditor, Range } from 'vscode';
+import type { TextEditor, Range, Uri } from 'vscode';
 
 import type { ColumnMetadata, QueryResultPage } from '../drivers/interfaces';
 import type { NativeChartResponse } from '../native/nativeBinding';
 import type { ChartColumnOption, ResultChartType, ResultViewMode } from './charting';
 
 export interface ResultSessionDescriptor {
-  readonly editor: TextEditor;
+  readonly editor?: TextEditor;
+  readonly documentLabel?: string;
+  readonly documentUri?: Uri;
   readonly connectionName: string;
   readonly sql: string;
   readonly templateSql?: string;
@@ -15,6 +17,10 @@ export interface ResultSessionDescriptor {
   readonly statementType: string;
   readonly selectionUsed: boolean;
   readonly cancel: () => void;
+}
+
+export interface ResultSessionCreateOptions {
+  readonly revealInMainView?: boolean;
 }
 
 export interface ResultSessionCompletion {

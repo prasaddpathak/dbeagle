@@ -187,14 +187,23 @@ export class QueryResultSession {
   }
 
   getDocumentLabel(): string {
-    return getDocumentLabel(this.descriptor.editor);
+    if (this.descriptor.documentLabel?.trim()) {
+      return this.descriptor.documentLabel;
+    }
+
+    if (this.descriptor.editor) {
+      return getDocumentLabel(this.descriptor.editor);
+    }
+
+    const documentUri = this.descriptor.documentUri;
+    return path.basename(documentUri?.fsPath || documentUri?.path || 'Query');
   }
 
-  getDocumentUri(): Uri {
-    return this.descriptor.editor.document.uri;
+  getDocumentUri(): Uri | undefined {
+    return this.descriptor.documentUri ?? this.descriptor.editor?.document.uri;
   }
 
-  getEditor(): TextEditor {
+  getEditor(): TextEditor | undefined {
     return this.descriptor.editor;
   }
 
