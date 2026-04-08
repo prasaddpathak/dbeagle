@@ -29,6 +29,18 @@ describe('getConnectionDriverIcon', () => {
     );
   });
 
+  it('returns the registered MySQL asset path', () => {
+    const extensionUri = {
+      fsPath: '/extension-root',
+    } as import('vscode').Uri;
+
+    expect(getConnectionDriverIcon(extensionUri, 'mysql')).toEqual(
+      expect.objectContaining({
+        fsPath: '/extension-root/resources/icons/drivers/mysql.png',
+      }),
+    );
+  });
+
   it('throws when a driver icon is not registered', () => {
     const extensionUri = {
       fsPath: '/extension-root',

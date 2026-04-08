@@ -330,6 +330,17 @@ describe('QueryExecutionManager', () => {
       timeoutSeconds: 45,
     },
   };
+  const mysqlConnection = {
+    id: 'connection-mysql',
+    name: 'Warehouse MySQL',
+    driver: 'mysql' as const,
+    settings: {
+      host: 'localhost',
+      port: 3306,
+      ssl: true,
+      timeoutSeconds: 45,
+    },
+  };
 
   beforeEach(() => {
     sqlParserMocks.splitStatements.mockReset();
@@ -968,6 +979,45 @@ describe('QueryExecutionManager', () => {
       "SELECT CURRENT_DATE - INTERVAL '6' MONTH",
       'postgres',
     );
+  });
+
+  it('surfaces parser message text and location when MySQL validation fails', async () => {
+    sqlParserMocks.splitStatements.mockReturnValue([
+      {
+        index: 0,
+        text: 'WITH x AS (\nSELECT 1\nFROM demo',
+        startOffset: 0,
+        endOffset: 30,
+        terminated: false,
+      },
+    ]);
+    sqlParserMocks.parseSql.mockImplementation(() => {
+      throw 'sql parser error: INTERVAL requires a unit after the literal value at Line: 2, Column: 1';
+    });
+
+    const { manager } = createManager();
+    const editor = createEditor('WITH x AS (\nSELECT 1\nFROM demo');
+
+    const result = await manager.executeEditorQuery(editor as never, mysqlConnection, {
+      executeOnSelection: true,
+      resultGridPageSize: 1000,
+      queryTimeoutSeconds: 300,
+      blockMutations: true,
+      resultGridMaxRows: 100000,
+      resultGridDefaultView: 'grid',
+      resultGridDetachPosition: 'beside',
+      chartDefaultType: 'bar',
+      chartRespectTheme: true,
+      nativeThreads: 0,
+    });
+
+    expect(result.outcome).toBe('failed');
+    expect(result.message).toContain(
+      'sql parser error: INTERVAL requires a unit after the literal value at Line: 2, Column: 1',
+    );
+    const diagnostic = vscodeMocks.diagnosticCollection.set.mock.calls[0][1][0];
+    expect(diagnostic.range.start.line).toBe(1);
+    expect(diagnostic.range.start.character).toBe(0);
   });
 
   it('emits execution state changes while a query is running', async () => {

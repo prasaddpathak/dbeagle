@@ -54,6 +54,7 @@ describe('connection form values helpers', () => {
     expect(message.driverOptions).toEqual([
       { value: 'trino', label: 'Trino' },
       { value: 'postgres', label: 'PostgreSQL' },
+      { value: 'mysql', label: 'MySQL' },
     ]);
     expect(message.fields.catalog).toEqual({
       label: 'Database',
@@ -145,6 +146,56 @@ describe('connection form values helpers', () => {
       headers: '',
       properties: '',
       timeoutSeconds: '',
+    });
+  });
+
+  it('maps MySQL settings into the shared form fields while keeping schema hidden', () => {
+    const form = buildInitialValues(
+      {
+        id: 'mysql-1',
+        name: 'Warehouse MySQL',
+        driver: 'mysql',
+        settings: {
+          host: 'mysql.example.com',
+          port: 3306,
+          database: 'warehouse',
+          user: 'reader',
+          ssl: true,
+          timeoutSeconds: 30,
+        },
+      },
+      'clear',
+    );
+
+    const message = buildInitializeMessage(
+      {
+        mode: 'create',
+        title: 'New Connection',
+        description: 'Configure connection settings.',
+        passwordMode: 'clear',
+        passwordOptions: buildPasswordOptions('create', false),
+        preferredAction: 'save',
+      },
+      form,
+    );
+
+    expect(form).toMatchObject({
+      driver: 'mysql',
+      host: 'mysql.example.com',
+      port: '3306',
+      catalog: 'warehouse',
+      schema: '',
+      user: 'reader',
+      ssl: true,
+      timeoutSeconds: '30',
+    });
+    expect(message.fields.catalog).toEqual({
+      label: 'Database',
+      visible: true,
+    });
+    expect(message.fields.schema).toEqual({
+      label: 'Schema',
+      visible: false,
     });
   });
 });

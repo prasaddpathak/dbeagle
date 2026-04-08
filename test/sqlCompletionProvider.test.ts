@@ -228,6 +228,21 @@ function createPostgresActiveConnection() {
   };
 }
 
+function createMysqlActiveConnection() {
+  return {
+    id: 'connection-mysql',
+    name: 'Warehouse MySQL',
+    driver: 'mysql' as const,
+    settings: {
+      host: 'localhost',
+      port: 3306,
+      database: 'warehouse',
+      user: 'reader',
+      ssl: true,
+    },
+  };
+}
+
 function createConnectionManager(
   activeConnection?: ReturnType<typeof createActiveConnection>,
 ) {
@@ -410,6 +425,63 @@ describe('SqlCompletionProvider', () => {
       'selec',
       5,
       'postgres',
+      undefined,
+      undefined,
+      200,
+    );
+  });
+
+  it('uses the mysql dialect for active MySQL connections and mysql documents', async () => {
+    const provider = new SqlCompletionProvider(
+      createConnectionManager(createMysqlActiveConnection()),
+      createDriverManager({
+        getCatalogs: vi.fn().mockResolvedValue([{ name: 'warehouse' }]),
+        getSchemas: vi.fn().mockResolvedValue([{ catalog: 'warehouse', name: 'warehouse' }]),
+        getTables: vi.fn().mockResolvedValue([
+          {
+            catalog: 'warehouse',
+            schema: 'warehouse',
+            name: 'orders',
+            type: 'table' as const,
+          },
+        ]),
+        getSchemaColumns: vi.fn().mockResolvedValue([]),
+      }),
+    );
+    sqlParserMocks.completionContext.mockReturnValue(
+      createCompletionContext({
+        dialect: 'mysql',
+        cursorOffset: 6,
+        currentWord: 'selec',
+        suggestionKinds: ['keyword'],
+      }),
+    );
+    sqlParserMocks.completeWithMetadata.mockReturnValue(
+      createCompletionResult([
+        {
+          kind: 'keyword',
+          label: 'SELECT',
+          insertText: 'SELECT',
+          sortText: '2:select',
+        },
+      ]),
+    );
+
+    const request = provider.provideCompletionItems(
+      createDocument('selec', 'mysql'),
+      new vscodeMocks.Position(0, 5),
+      createCancellationToken() as unknown as import('vscode').CancellationToken,
+    );
+
+    await advanceCompletionTimers();
+    await request;
+
+    expect(sqlParserMocks.completionContext).toHaveBeenCalledWith('selec', 5, 'mysql');
+    expect(sqlParserMocks.completeWithMetadata).toHaveBeenCalledWith(
+      'connection-mysql',
+      'selec',
+      5,
+      'mysql',
       undefined,
       undefined,
       200,

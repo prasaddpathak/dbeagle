@@ -5,7 +5,7 @@ import type { ConnectionDriverId } from '../types/connections';
 const CONNECTION_DRIVER_ICONS: Record<ConnectionDriverId, string | ThemeIcon> = {
   trino: 'trino.png',
   postgres: 'postgresql.png',
-  mysql: new ThemeIcon('database'),
+  mysql: 'mysql.png',
   mssql: new ThemeIcon('database'),
   vertica: new ThemeIcon('database'),
 };

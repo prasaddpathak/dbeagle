@@ -177,6 +177,7 @@ describe('ConnectionFormManager', () => {
       driverOptions: [
         { value: 'trino', label: 'Trino' },
         { value: 'postgres', label: 'PostgreSQL' },
+        { value: 'mysql', label: 'MySQL' },
       ],
       form: expect.objectContaining({
         port: '8080',

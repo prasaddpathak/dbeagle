@@ -235,12 +235,12 @@ Note: The original plan called for `information_schema` plus `pg_catalog` intros
 
 ### 3.2 MySQL Driver
 
-- [ ] Implement using `mysql2`
-- [ ] Add connection pooling
-- [ ] Add SSL support
-- [ ] Spike and lock the paged-streaming approach before promising parity with Trino/PostgreSQL
-- [ ] Add schema introspection via `information_schema`
-- [ ] Decide how MySQL database names map into the shared metadata tree and schema-scope UX
+- [x] Implement using `mysql2`
+- [x] Add connection pooling
+- [x] Add SSL support
+- [x] Spike and lock the paged-streaming approach before promising parity with Trino/PostgreSQL
+- [x] Add schema introspection via `information_schema`
+- [x] Decide how MySQL database names map into the shared metadata tree and schema-scope UX
 
 ### 3.3 SQL Server Driver
 

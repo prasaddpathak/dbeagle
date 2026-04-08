@@ -89,17 +89,17 @@ const DRIVER_DESCRIPTOR_LIST: readonly DriverDescriptor[] = [
   {
     id: 'mysql',
     displayName: 'MySQL',
-    sqlDialect: 'ansi',
+    sqlDialect: 'mysql',
     defaultPort: 3306,
     defaultSsl: true,
-    supportedLanguageIds: ['sql'],
+    supportedLanguageIds: ['sql', 'mysql'],
     namespace: {
       catalogTerm: 'database',
       schemaTerm: 'database',
-      notes: 'MySQL treats schemas and databases as the same namespace. DBeagle keeps the shared model, but the dedicated MySQL phase will finalize the best tree UX for that mapping.',
+      notes: 'MySQL treats schemas and databases as the same namespace. DBeagle reuses the shared tree by mapping each database into both the catalog and schema slots.',
     },
     connectionForm: {
-      supported: false,
+      supported: true,
       catalogLabel: 'Database',
       schemaLabel: 'Schema',
       sslLabel: 'Use SSL / TLS',

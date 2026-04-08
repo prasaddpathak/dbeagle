@@ -132,4 +132,37 @@ mod tests {
             "SELECT CURRENT_DATE - INTERVAL '6 months'"
         );
     }
+
+    #[test]
+    fn parses_mysql_ctes_and_backtick_qualified_identifiers() {
+        let parsed = parse_sql(
+            "WITH monthly_revenue AS (
+                SELECT
+                    o.customer_id,
+                    DATE_TRUNC('month', o.created_at) AS month,
+                    SUM(o.order_total) AS total_revenue,
+                    COUNT(*) AS order_count
+                FROM `demo`.`dummy_orders` AS o
+                WHERE o.order_status IN ('delivered', 'shipped', 'packed')
+                GROUP BY o.customer_id, DATE_TRUNC('month', o.created_at)
+            )
+            SELECT
+                mr.customer_id,
+                mr.month,
+                mr.total_revenue,
+                AVG(mr.total_revenue) OVER (
+                    PARTITION BY mr.customer_id
+                    ORDER BY mr.month
+                ) AS rolling_average
+            FROM monthly_revenue AS mr",
+            SqlDialectName::Mysql,
+        )
+        .unwrap();
+
+        assert_eq!(parsed.statement_count, 1);
+        assert_eq!(parsed.statements[0].statement_type, "query");
+        assert!(parsed.statements[0]
+            .normalized_sql
+            .contains("FROM `demo`.`dummy_orders` AS o"));
+    }
 }

@@ -10,6 +10,13 @@ describe('resolveSqlDialectForEditorContext', () => {
         activeConnectionDriverId: 'postgres',
       }),
     ).toBe('postgres');
+
+    expect(
+      resolveSqlDialectForEditorContext({
+        languageId: 'sql',
+        activeConnectionDriverId: 'mysql',
+      }),
+    ).toBe('mysql');
   });
 
   it('falls back to the document language when there is no active connection', () => {
@@ -24,5 +31,11 @@ describe('resolveSqlDialectForEditorContext', () => {
         languageId: 'sql',
       }),
     ).toBe('ansi');
+
+    expect(
+      resolveSqlDialectForEditorContext({
+        languageId: 'mysql',
+      }),
+    ).toBe('mysql');
   });
 });

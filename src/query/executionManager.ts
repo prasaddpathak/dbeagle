@@ -24,6 +24,7 @@ import type { DriverManager } from '../managers/driverManager';
 import type { ResultViewManager } from '../results/resultViewManager';
 import { getSqlParserBinding } from '../sql/sqlParser';
 import { QueryHistoryStore } from './historyStore';
+import { getErrorMessage } from './errorMessages';
 import type { QueryParametersManager } from './queryParametersManager';
 import {
   extractLocation,
@@ -145,7 +146,7 @@ export class QueryExecutionManager extends Disposable {
             : inputRange,
       }));
     } catch (error) {
-      const message = error instanceof Error ? error.message : 'The SQL could not be parsed.';
+      const message = getErrorMessage(error, 'The SQL could not be parsed.');
       this.setDiagnostic(
         editor.document,
         input.hasParameters
@@ -268,71 +269,71 @@ export class QueryExecutionManager extends Disposable {
             });
           },
         );
-      } catch (error) {
-        const message = error instanceof Error ? error.message : 'The query execution failed.';
-        const lastStatement = statements[statementResults.length] ?? statements[statements.length - 1];
-        const fallbackRange = lastStatement?.range ?? inputRange;
+    } catch (error) {
+      const message = getErrorMessage(error, 'The query execution failed.');
+      const lastStatement = statements[statementResults.length] ?? statements[statements.length - 1];
+      const fallbackRange = lastStatement?.range ?? inputRange;
 
-        if (!(abortController.signal.aborted || message.toLowerCase().includes('cancelled'))) {
-          this.setDiagnostic(
-            editor.document,
-            input.hasParameters
-              ? fallbackRange
-              : toDiagnosticRange(
-                  editor.document,
-                  input.baseOffset + (lastStatement?.fragment.startOffset ?? 0),
-                  lastStatement?.fragment.text ?? input.sql,
-                  extractLocation(error),
-                  fallbackRange,
-                ),
-            message,
-          );
-        }
-        this.setExecutionAnnotations(
-          editor.document.uri,
-          lastStatement
-              ? [
-                this.createAnnotation(
-                  isCancelledExecution(abortController.signal.aborted, message) ? 'cancelled' : 'failed',
-                  toStatementStartRange(lastStatement.range),
-                  isCancelledExecution(abortController.signal.aborted, message) ? 'Cancelled' : '✕ Failed',
-                  isCancelledExecution(abortController.signal.aborted, message)
-                    ? `Cancelled on ${connection.name}.`
-                    : `Failed on ${connection.name}. ${message}`,
-                ),
-              ]
-            : [],
+      if (!(abortController.signal.aborted || message.toLowerCase().includes('cancelled'))) {
+        this.setDiagnostic(
+          editor.document,
+          input.hasParameters
+            ? fallbackRange
+            : toDiagnosticRange(
+                editor.document,
+                input.baseOffset + (lastStatement?.fragment.startOffset ?? 0),
+                lastStatement?.fragment.text ?? input.sql,
+                extractLocation(error),
+                fallbackRange,
+              ),
+          message,
         );
-        await this.history.record({
-          id: randomUUID(),
-          connectionId: connection.id,
-          connectionName: connection.name,
-          documentUri: editor.document.uri.toString(),
-          selectionUsed: input.selectionUsed,
-          statementCount: statements.length,
-          statementTypes: statements.map((statement) => statement.statementType),
-          sourceLength: input.templateSql.length,
-          outcome: isCancelledExecution(abortController.signal.aborted, message) ? 'cancelled' : 'failed',
-          startedAt,
-          completedAt: new Date().toISOString(),
-          totalRowCount: statementResults.reduce((total, statement) => total + statement.rowCount, 0),
-          totalExecutionTimeMs: statementResults.at(-1)?.executionTimeMs,
-          errorMessage: message,
-          statements: statementResults.map(toQueryHistoryStatement),
-        });
+      }
+      this.setExecutionAnnotations(
+        editor.document.uri,
+        lastStatement
+          ? [
+              this.createAnnotation(
+                isCancelledExecution(abortController.signal.aborted, message) ? 'cancelled' : 'failed',
+                toStatementStartRange(lastStatement.range),
+                isCancelledExecution(abortController.signal.aborted, message) ? 'Cancelled' : '✕ Failed',
+                isCancelledExecution(abortController.signal.aborted, message)
+                  ? `Cancelled on ${connection.name}.`
+                  : `Failed on ${connection.name}. ${message}`,
+              ),
+            ]
+          : [],
+      );
+      await this.history.record({
+        id: randomUUID(),
+        connectionId: connection.id,
+        connectionName: connection.name,
+        documentUri: editor.document.uri.toString(),
+        selectionUsed: input.selectionUsed,
+        statementCount: statements.length,
+        statementTypes: statements.map((statement) => statement.statementType),
+        sourceLength: input.templateSql.length,
+        outcome: isCancelledExecution(abortController.signal.aborted, message) ? 'cancelled' : 'failed',
+        startedAt,
+        completedAt: new Date().toISOString(),
+        totalRowCount: statementResults.reduce((total, statement) => total + statement.rowCount, 0),
+        totalExecutionTimeMs: statementResults.at(-1)?.executionTimeMs,
+        errorMessage: message,
+        statements: statementResults.map(toQueryHistoryStatement),
+      });
 
-        if (isCancelledExecution(abortController.signal.aborted, message)) {
-          return {
-            outcome: 'cancelled',
-            message: `Cancelled the query for ${connection.name}.`,
-          };
-        }
-
+      if (isCancelledExecution(abortController.signal.aborted, message)) {
         return {
-          outcome: 'failed',
-          message: `Query failed for ${connection.name}. ${message}`,
+          outcome: 'cancelled',
+          message: `Cancelled the query for ${connection.name}.`,
         };
       }
+
+      return {
+        outcome: 'failed',
+        message: `Query failed for ${connection.name}. ${message}`,
+      };
+    }
 
       this.clearDiagnostics(editor.document.uri);
 
