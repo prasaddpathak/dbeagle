@@ -1,7 +1,3 @@
-import {
-  buildLimitedSql as buildDriverLimitedSql,
-  buildTablePreviewSql as buildDriverTablePreviewSql,
-} from './sqlHelpers';
 import type {
   BoundedQueryRequest,
   CatalogInfo,
@@ -35,12 +31,12 @@ export class UnsupportedDriver implements DatabaseDriver {
     this.displayName = getDriverDisplayName(id);
   }
 
-  buildLimitedSql(sql: string, rowLimit: number): string {
-    return buildDriverLimitedSql(this.id, sql, rowLimit);
+  buildLimitedSql(_sql: string, _rowLimit: number): string {
+    throw new Error(buildNotImplementedMessage(this.id));
   }
 
-  buildTablePreviewSql(table: TableReference, rowLimit: number): string {
-    return buildDriverTablePreviewSql(this.id, table, rowLimit);
+  buildTablePreviewSql(_table: TableReference, _rowLimit: number): string {
+    throw new Error(buildNotImplementedMessage(this.id));
   }
 
   async connect(_config: ConnectionConfig): Promise<DatabaseConnection> {

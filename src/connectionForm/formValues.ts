@@ -38,13 +38,11 @@ export interface ParsedConnectionForm {
   readonly resolvedPassword: string | undefined;
 }
 
-function getConnectionFormDriverOptions(driver: ConnectionFormValues['driver']): readonly ConnectionFormDriverOption[] {
-  return [
-    {
-      value: driver,
-      label: getDriverDisplayName(driver),
-    },
-  ];
+function getLockedConnectionFormDriverOption(driver: ConnectionFormValues['driver']): ConnectionFormDriverOption {
+  return {
+    value: driver,
+    label: getDriverDisplayName(driver),
+  };
 }
 
 function buildFieldPresentation(driver: ConnectionFormValues['driver']): ConnectionFormFieldPresentation {
@@ -257,7 +255,7 @@ export function buildInitializeMessage(
     description: options.description,
     driverLabel: getDriverDisplayName(form.driver),
     driverLocked: true,
-    driverOptions: getConnectionFormDriverOptions(form.driver),
+    driverOptions: [getLockedConnectionFormDriverOption(form.driver)],
     preferredAction: options.preferredAction,
     passwordOptions: options.passwordOptions,
     actionLabels: {
@@ -324,7 +322,7 @@ export function parseConnectionForm(
   const timeoutSeconds = parseTimeoutSeconds(form.timeoutSeconds);
 
   return {
-    draft: toConnectionDraft(form.driver, {
+    draft: toConnectionDraft(form, {
       name,
       host,
       port: parsePort(form.port),
@@ -332,8 +330,6 @@ export function parseConnectionForm(
       schema,
       user,
       ssl: form.ssl,
-      headers: parseRecordInput('Header', form.headers),
-      properties: parseRecordInput('Session property', form.properties),
       timeoutSeconds,
     }),
     passwordUpdate,
@@ -342,7 +338,7 @@ export function parseConnectionForm(
 }
 
 function toConnectionDraft(
-  driver: ConnectionFormValues['driver'],
+  form: Pick<ConnectionFormValues, 'driver' | 'headers' | 'properties'>,
   values: {
     readonly name: string;
     readonly host: string;
@@ -351,16 +347,14 @@ function toConnectionDraft(
     readonly schema?: string;
     readonly user?: string;
     readonly ssl: boolean;
-    readonly headers?: Record<string, string>;
-    readonly properties?: Record<string, string>;
     readonly timeoutSeconds?: number;
   },
 ): ConnectionDraft {
-  switch (driver) {
+  switch (form.driver) {
     case 'trino':
       return {
         name: values.name,
-        driver,
+        driver: form.driver,
         settings: {
           host: values.host,
           port: values.port,
@@ -368,15 +362,15 @@ function toConnectionDraft(
           schema: values.schema,
           user: values.user,
           ssl: values.ssl,
-          headers: values.headers,
-          properties: values.properties,
+          headers: parseRecordInput('Header', form.headers),
+          properties: parseRecordInput('Session property', form.properties),
           timeoutSeconds: values.timeoutSeconds,
         },
       };
     case 'postgres':
       return {
         name: values.name,
-        driver,
+        driver: form.driver,
         settings: {
           host: values.host,
           port: values.port,
@@ -390,7 +384,7 @@ function toConnectionDraft(
     case 'mysql':
       return {
         name: values.name,
-        driver,
+        driver: form.driver,
         settings: {
           host: values.host,
           port: values.port,
@@ -403,7 +397,7 @@ function toConnectionDraft(
     case 'mssql':
       return {
         name: values.name,
-        driver,
+        driver: form.driver,
         settings: {
           host: values.host,
           port: values.port,
@@ -417,7 +411,7 @@ function toConnectionDraft(
     case 'vertica':
       return {
         name: values.name,
-        driver,
+        driver: form.driver,
         settings: {
           host: values.host,
           port: values.port,
