@@ -14,6 +14,7 @@ import { normalizeConnectionSchemaSelections } from '../metadata/schemaScope';
 import {
   ConnectionDraft,
   ConnectionPasswordUpdate,
+  ConnectionSchemaSelection,
   StoredConnectionConfig,
   TrinoConnectionSettings,
   isConnectionDriverId,
@@ -139,6 +140,32 @@ function parseStoredConnections(value: unknown): {
   };
 }
 
+function buildStoredConnectionConfig(
+  connectionId: string,
+  draft: ConnectionDraft,
+  activeSchemas: readonly ConnectionSchemaSelection[] | undefined,
+): StoredConnectionConfig {
+  const persistedBase = {
+    id: connectionId,
+    name: draft.name,
+    activeSchemas: normalizeConnectionSchemaSelections(activeSchemas),
+  };
+
+  if (draft.driver === 'trino') {
+    return {
+      ...persistedBase,
+      driver: draft.driver,
+      settings: draft.settings,
+    };
+  }
+
+  return {
+    ...persistedBase,
+    driver: draft.driver,
+    settings: draft.settings,
+  };
+}
+
 export class ConnectionManager {
   private readonly onDidChangeConnectionsEmitter = new EventEmitter<void>();
   private activeConnectionId: string | undefined;
@@ -184,22 +211,11 @@ export class ConnectionManager {
   }
 
   async saveConnection(draft: ConnectionDraft): Promise<StoredConnectionConfig> {
-    const storedConnection: StoredConnectionConfig =
-      draft.driver === 'trino'
-        ? {
-            id: randomUUID(),
-            name: draft.name,
-            driver: draft.driver,
-            settings: draft.settings,
-            activeSchemas: normalizeConnectionSchemaSelections(draft.activeSchemas),
-          }
-        : {
-            id: randomUUID(),
-            name: draft.name,
-            driver: draft.driver,
-            settings: draft.settings,
-            activeSchemas: normalizeConnectionSchemaSelections(draft.activeSchemas),
-          };
+    const storedConnection: StoredConnectionConfig = buildStoredConnectionConfig(
+      randomUUID(),
+      draft,
+      draft.activeSchemas,
+    );
 
     const connections = this.getConnections();
     connections.push(storedConnection);
@@ -226,24 +242,11 @@ export class ConnectionManager {
       throw new Error(`Connection ${connectionId} was not found.`);
     }
 
-    const updatedConnection: StoredConnectionConfig =
-      draft.driver === 'trino'
-        ? {
-            id: existingConnection.id,
-            name: draft.name,
-            driver: draft.driver,
-            settings: draft.settings,
-            activeSchemas:
-              normalizeConnectionSchemaSelections(draft.activeSchemas) ?? existingConnection.activeSchemas,
-          }
-        : {
-            id: existingConnection.id,
-            name: draft.name,
-            driver: draft.driver,
-            settings: draft.settings,
-            activeSchemas:
-              normalizeConnectionSchemaSelections(draft.activeSchemas) ?? existingConnection.activeSchemas,
-          };
+    const updatedConnection: StoredConnectionConfig = buildStoredConnectionConfig(
+      existingConnection.id,
+      draft,
+      normalizeConnectionSchemaSelections(draft.activeSchemas) ?? existingConnection.activeSchemas,
+    );
 
     const nextConnections = this.getConnections().map((connection) =>
       connection.id === connectionId ? updatedConnection : connection,

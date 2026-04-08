@@ -17,6 +17,20 @@ function createTrinoConnection(
   } as import('../src/types/connections').StoredConnectionConfig;
 }
 
+function createUnsupportedConnection() {
+  return {
+    id: 'saved-pg',
+    name: 'Warehouse PG',
+    driver: 'postgres' as const,
+    settings: {
+      host: 'postgres.example.com',
+      port: 5432,
+      database: 'warehouse',
+      ssl: true,
+    },
+  } as import('../src/types/connections').StoredConnectionConfig;
+}
+
 function createPanelHarness() {
   const disposeListeners: Array<() => void> = [];
   let receiveMessage: ((message: unknown) => void) | undefined;
@@ -401,5 +415,30 @@ describe('ConnectionFormManager', () => {
       connection: duplicatedConnection,
       connected: true,
     });
+  });
+
+  it('blocks unsupported drivers before opening edit or duplicate forms', async () => {
+    const connectionManager = {
+      getPassword: vi.fn(),
+    } as unknown as import('../src/managers/connectionManager').ConnectionManager;
+    const driverManager = {} as import('../src/managers/driverManager').DriverManager;
+    const treeProvider = {} as import('../src/providers/connectionTreeProvider').ConnectionTreeProvider;
+    const unsupportedConnection = createUnsupportedConnection();
+
+    const manager = new ConnectionFormManager(createContext(), connectionManager, driverManager, treeProvider);
+
+    await expect(manager.openEdit(unsupportedConnection)).resolves.toBeUndefined();
+    await expect(manager.openDuplicate(unsupportedConnection)).resolves.toBeUndefined();
+
+    expect(vscodeMocks.createWebviewPanel).not.toHaveBeenCalled();
+    expect(connectionManager.getPassword).not.toHaveBeenCalled();
+    expect(vscodeMocks.showErrorMessage).toHaveBeenNthCalledWith(
+      1,
+      'PostgreSQL connections cannot be edited in the current form yet.',
+    );
+    expect(vscodeMocks.showErrorMessage).toHaveBeenNthCalledWith(
+      2,
+      'PostgreSQL connections cannot be duplicated in the current form yet.',
+    );
   });
 });

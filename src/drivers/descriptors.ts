@@ -59,9 +59,14 @@ const DRIVER_DESCRIPTORS = new Map<ConnectionDriverId, DriverDescriptor>(
 
 export const DEFAULT_DRIVER_ID: ConnectionDriverId = 'trino';
 export const DEFAULT_SQL_DIALECT: SqlDialect = 'ansi';
+const CONNECTION_FORM_DRIVER_IDS: readonly ConnectionDriverId[] = ['trino'];
 
 export function getDefaultDriverDescriptor(): DriverDescriptor {
   return getDriverDescriptor(DEFAULT_DRIVER_ID);
+}
+
+export function getDefaultConnectionFormDriverId(): ConnectionDriverId {
+  return CONNECTION_FORM_DRIVER_IDS[0] ?? DEFAULT_DRIVER_ID;
 }
 
 export function getDriverDescriptor(driverId: ConnectionDriverId): DriverDescriptor {
@@ -79,6 +84,10 @@ export function getDriverDisplayName(driverId: ConnectionDriverId): string {
 
 export function getDriverSqlDialect(driverId: ConnectionDriverId): SqlDialect {
   return getDriverDescriptor(driverId).sqlDialect;
+}
+
+export function supportsConnectionForm(driverId: ConnectionDriverId): boolean {
+  return CONNECTION_FORM_DRIVER_IDS.includes(driverId);
 }
 
 export function getSupportedSqlLanguageIds(): readonly string[] {

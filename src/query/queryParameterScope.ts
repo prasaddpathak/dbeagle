@@ -31,7 +31,7 @@ export class QueryParameterScopeResolver {
     }
 
     const documentUri = editor.document.uri.toString();
-    const scopeKey = `${documentUri}:${editor.document.version}:${input.baseOffset}:${input.baseOffset + input.sql.length}`;
+    const scopeKey = `${documentUri}:${editor.document.version}:${executeOnSelection ? 'selection' : 'document'}:${input.baseOffset}:${input.baseOffset + input.sql.length}`;
     const cached = this.scopeCache.get(scopeKey);
     const parameters = cached ?? getSqlParserBinding().extractNamedParameters(input.sql);
 

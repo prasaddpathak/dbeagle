@@ -1,5 +1,10 @@
 import type { ConnectionConfig } from '../drivers/interfaces';
-import { DEFAULT_DRIVER_ID, getDriverDescriptor, getDriverDisplayName } from '../drivers/descriptors';
+import {
+  getDefaultConnectionFormDriverId,
+  getDriverDescriptor,
+  getDriverDisplayName,
+  supportsConnectionForm,
+} from '../drivers/descriptors';
 import type { ConnectionDraft, ConnectionPasswordUpdate, StoredConnectionConfig } from '../types/connections';
 import type {
   ConnectionFormInitializeMessage,
@@ -171,7 +176,10 @@ export function buildInitialValues(
   connection: Partial<StoredConnectionConfig>,
   passwordMode: ConnectionFormPasswordMode,
 ): ConnectionFormValues {
-  const driver = connection.driver ?? DEFAULT_DRIVER_ID;
+  const driver =
+    connection.driver && supportsConnectionForm(connection.driver)
+      ? connection.driver
+      : getDefaultConnectionFormDriverId();
   const descriptor = getDriverDescriptor(driver);
   const settings = connection.driver === 'trino' ? connection.settings : undefined;
 
@@ -226,7 +234,7 @@ export function parseConnectionForm(
   form: ConnectionFormValues,
   existingPassword: string | undefined,
 ): ParsedConnectionForm {
-  if (form.driver !== 'trino') {
+  if (!supportsConnectionForm(form.driver)) {
     throw new Error(`${getDriverDisplayName(form.driver)} connections are not supported by the current form yet.`);
   }
 

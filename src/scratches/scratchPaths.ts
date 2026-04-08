@@ -14,7 +14,12 @@ export function isScratchUriForRoot(scratchRootUri: Uri, uri: Uri): boolean {
     path.normalize(scratchRootUri.fsPath),
     path.normalize(uri.fsPath),
   );
-  if (!relativePath || relativePath.startsWith('..') || path.isAbsolute(relativePath)) {
+  if (
+    !relativePath ||
+    relativePath === '..' ||
+    relativePath.startsWith(`..${path.sep}`) ||
+    path.isAbsolute(relativePath)
+  ) {
     return false;
   }
 

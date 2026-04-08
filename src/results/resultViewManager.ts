@@ -181,7 +181,7 @@ export class ResultViewManager implements WebviewViewProvider {
       return;
     }
 
-    const session = target.kind === 'panel' && target.sessionId
+    const session = target.kind === 'panel'
       ? this.sessions.get(target.sessionId)
       : this.getActiveSession();
 
@@ -229,7 +229,7 @@ export class ResultViewManager implements WebviewViewProvider {
   }
 
   private publishTarget(target: ResultWebviewTarget): void {
-    const session = target.kind === 'panel' && target.sessionId
+    const session = target.kind === 'panel'
       ? this.sessions.get(target.sessionId)
       : this.getActiveSession();
 

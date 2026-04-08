@@ -18,7 +18,11 @@ import {
   buildPasswordOptions,
 } from './formValues';
 import { runConnectionFormAction } from './actions';
-import { DEFAULT_DRIVER_ID, getDriverDisplayName } from '../drivers/descriptors';
+import {
+  getDefaultConnectionFormDriverId,
+  getDriverDisplayName,
+  supportsConnectionForm,
+} from '../drivers/descriptors';
 import type {
   ConnectionFormMode,
   ConnectionFormOutboundMessage,
@@ -91,7 +95,7 @@ export class ConnectionFormManager implements Disposable {
     connection: StoredConnectionConfig,
     options: { readonly preferSaveAndConnect?: boolean } = {},
   ): Promise<ConnectionFormOutcome | undefined> {
-    if (connection.driver !== DEFAULT_DRIVER_ID) {
+    if (!supportsConnectionForm(connection.driver)) {
       await window.showErrorMessage(
         `${getDriverDisplayName(connection.driver)} connections cannot be edited in the current form yet.`,
       );
@@ -115,7 +119,7 @@ export class ConnectionFormManager implements Disposable {
     connection: StoredConnectionConfig,
     options: { readonly preferSaveAndConnect?: boolean } = {},
   ): Promise<ConnectionFormOutcome | undefined> {
-    if (connection.driver !== DEFAULT_DRIVER_ID) {
+    if (!supportsConnectionForm(connection.driver)) {
       await window.showErrorMessage(
         `${getDriverDisplayName(connection.driver)} connections cannot be duplicated in the current form yet.`,
       );
@@ -148,12 +152,7 @@ export class ConnectionFormManager implements Disposable {
             name: `${options.sourceConnection.name} Copy`,
           }
         : options.sourceConnection ?? {
-            driver: DEFAULT_DRIVER_ID,
-            settings: {
-              host: '',
-              port: 8080,
-              ssl: true,
-            },
+            driver: getDefaultConnectionFormDriverId(),
           },
       options.passwordMode,
     );
