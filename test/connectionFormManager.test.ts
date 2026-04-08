@@ -20,12 +20,13 @@ function createTrinoConnection(
 function createUnsupportedConnection() {
   return {
     id: 'saved-pg',
-    name: 'Warehouse PG',
-    driver: 'postgres' as const,
+    name: 'Warehouse SQL Server',
+    driver: 'mssql' as const,
     settings: {
-      host: 'postgres.example.com',
-      port: 5432,
+      host: 'sqlserver.example.com',
+      port: 1433,
       database: 'warehouse',
+      schema: 'dbo',
       ssl: true,
     },
   } as import('../src/types/connections').StoredConnectionConfig;
@@ -172,7 +173,11 @@ describe('ConnectionFormManager', () => {
     expect(harness.postedMessages()[0]).toMatchObject({
       type: 'initialize',
       mode: 'create',
-      driverLocked: true,
+      driverLocked: false,
+      driverOptions: [
+        { value: 'trino', label: 'Trino' },
+        { value: 'postgres', label: 'PostgreSQL' },
+      ],
       form: expect.objectContaining({
         port: '8080',
         ssl: true,
@@ -434,11 +439,11 @@ describe('ConnectionFormManager', () => {
     expect(connectionManager.getPassword).not.toHaveBeenCalled();
     expect(vscodeMocks.showErrorMessage).toHaveBeenNthCalledWith(
       1,
-      'PostgreSQL connections cannot be edited in the current form yet.',
+      'Microsoft SQL Server connections cannot be edited in the current form yet.',
     );
     expect(vscodeMocks.showErrorMessage).toHaveBeenNthCalledWith(
       2,
-      'PostgreSQL connections cannot be duplicated in the current form yet.',
+      'Microsoft SQL Server connections cannot be duplicated in the current form yet.',
     );
   });
 });

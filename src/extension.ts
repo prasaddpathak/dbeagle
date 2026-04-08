@@ -5,6 +5,7 @@ import { getConfiguration } from './config';
 import { registerCommands } from './commands';
 import { COMMANDS, VIEW_IDS } from './constants';
 import { getSupportedSqlLanguageIds } from './drivers/descriptors';
+import { PostgresDriver } from './drivers/postgresDriver';
 import { DriverRegistry } from './drivers/registry';
 import { TrinoDriver } from './drivers/trinoDriver';
 import { UnsupportedDriver } from './drivers/unsupportedDriver';
@@ -35,7 +36,7 @@ export async function activate(context: ExtensionContext): Promise<void> {
   const connectionManager = new ConnectionManager(context);
   const driverRegistry = new DriverRegistry([
     new TrinoDriver(),
-    new UnsupportedDriver('postgres'),
+    new PostgresDriver(),
     new UnsupportedDriver('mysql'),
     new UnsupportedDriver('mssql'),
   ]);
@@ -56,10 +57,10 @@ export async function activate(context: ExtensionContext): Promise<void> {
     queryParametersManager,
   );
   const sqlCompletionProvider = new SqlCompletionProvider(connectionManager, driverManager);
-  const queryOutlineProvider = new QueryOutlineProvider();
+  const queryOutlineProvider = new QueryOutlineProvider(connectionManager);
   const scratchService = new ScratchService(context);
   const scratchTreeProvider = new ScratchTreeProvider(scratchService);
-  const sqlDocumentSymbolProvider = new SqlDocumentSymbolProvider();
+  const sqlDocumentSymbolProvider = new SqlDocumentSymbolProvider(connectionManager);
   const queryAnnotationCodeLensProvider = new QueryAnnotationCodeLensProvider(queryExecutionManager);
   const queryAnnotationGutterDecorator = new QueryAnnotationGutterDecorator(context, queryExecutionManager);
   const connectionStatusBar = new ConnectionStatusBar(connectionManager, queryExecutionManager);

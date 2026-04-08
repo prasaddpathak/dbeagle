@@ -64,7 +64,7 @@ const DRIVER_DESCRIPTOR_LIST: readonly DriverDescriptor[] = [
   {
     id: 'postgres',
     displayName: 'PostgreSQL',
-    sqlDialect: 'ansi',
+    sqlDialect: 'postgres',
     defaultPort: 5432,
     defaultSsl: true,
     supportedLanguageIds: ['sql', 'postgres'],
@@ -74,7 +74,7 @@ const DRIVER_DESCRIPTOR_LIST: readonly DriverDescriptor[] = [
       notes: 'Each connection targets one PostgreSQL database. DBeagle maps that database into the shared catalog slot and keeps schemas as-is.',
     },
     connectionForm: {
-      supported: false,
+      supported: true,
       catalogLabel: 'Database',
       schemaLabel: 'Schema',
       sslLabel: 'Use SSL / TLS',
@@ -176,6 +176,12 @@ export function getDefaultDriverDescriptor(): DriverDescriptor {
 
 export function getDefaultConnectionFormDriverId(): ConnectionDriverId {
   return DRIVER_DESCRIPTOR_LIST.find((descriptor) => descriptor.connectionForm.supported)?.id ?? DEFAULT_DRIVER_ID;
+}
+
+export function getSupportedConnectionFormDriverIds(): readonly ConnectionDriverId[] {
+  return DRIVER_DESCRIPTOR_LIST
+    .filter((descriptor) => descriptor.connectionForm.supported)
+    .map((descriptor) => descriptor.id);
 }
 
 export function getDriverDescriptor(driverId: ConnectionDriverId): DriverDescriptor {

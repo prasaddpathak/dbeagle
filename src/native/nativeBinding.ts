@@ -1,5 +1,6 @@
 import { decode, encode } from '@msgpack/msgpack';
 import { loadNativeModule } from './module';
+import { normalizeNativePayload } from './serialization';
 import type {
   NativeBinding,
   NativeChartRequest,
@@ -28,7 +29,7 @@ export type {
 let cachedBinding: NativeBinding | undefined;
 
 function encodeMessagePack(value: unknown): Buffer {
-  return Buffer.from(encode(value));
+  return Buffer.from(encode(normalizeNativePayload(value)));
 }
 
 function decodeMessagePack<T>(value: Buffer): T {

@@ -534,9 +534,15 @@
     "parser:test": "cargo test -p dbeagle_sql_parser",
     "test:unit": "vitest run",
     "test:coverage": "vitest run --coverage",
-    "test:local:trino:up": "docker compose -f ./test/local/trino/docker-compose.yml up -d --build",
-    "test:local:trino:down": "docker compose -f ./test/local/trino/docker-compose.yml down -v",
+    "test:local:up": "docker compose -f ./test/local/docker-compose.yml up -d --build",
+    "test:local:down": "docker compose -f ./test/local/docker-compose.yml down -v",
+    "test:local:seed": "python3 ./test/local/seed_dummy_data.py all",
+    "test:local:trino:up": "docker compose -f ./test/local/docker-compose.yml up -d --build trino",
+    "test:local:trino:down": "docker compose -f ./test/local/docker-compose.yml rm -sfv trino",
     "test:local:trino:seed": "python3 ./test/local/seed_trino_dummy_data.py",
+    "test:local:postgres:up": "docker compose -f ./test/local/docker-compose.yml up -d postgres",
+    "test:local:postgres:down": "docker compose -f ./test/local/docker-compose.yml rm -sfv postgres",
+    "test:local:postgres:seed": "python3 ./test/local/seed_postgres_dummy_data.py",
     "bench:rust": "node ./scripts/check-rust-benchmarks.mjs",
     "package:vsix": "node ./scripts/package-vsix.mjs",
     "package": "vsce package",
@@ -545,6 +551,8 @@
   "devDependencies": {
     "@napi-rs/cli": "^2.18.4",
     "@types/node": "^24.0.0",
+    "@types/pg": "^8.20.0",
+    "@types/pg-cursor": "^2.7.2",
     "@types/vscode": "^1.96.0",
     "@typescript-eslint/eslint-plugin": "^8.25.0",
     "@typescript-eslint/parser": "^8.25.0",
@@ -559,6 +567,8 @@
   "dependencies": {
     "@msgpack/msgpack": "^3.1.2",
     "chart.js": "^4.5.1",
+    "pg": "^8.20.0",
+    "pg-cursor": "^2.19.0",
     "trino-client": "^0.2.9"
   },
   "overrides": {

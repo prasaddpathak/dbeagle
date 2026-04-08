@@ -1,5 +1,5 @@
 use serde::Serialize;
-use sqlparser::dialect::{AnsiDialect, Dialect, GenericDialect};
+use sqlparser::dialect::{AnsiDialect, Dialect, GenericDialect, PostgreSqlDialect};
 
 use crate::error::{ParserResult, SqlParserError};
 
@@ -7,6 +7,7 @@ use crate::error::{ParserResult, SqlParserError};
 #[serde(rename_all = "lowercase")]
 pub enum SqlDialectName {
     Ansi,
+    Postgres,
     Trino,
 }
 
@@ -16,9 +17,10 @@ impl SqlDialectName {
             None => Ok(Self::Trino),
             Some(value) if value.is_empty() => Ok(Self::Trino),
             Some(value) if value == "ansi" => Ok(Self::Ansi),
+            Some(value) if value == "postgres" => Ok(Self::Postgres),
             Some(value) if value == "trino" => Ok(Self::Trino),
             Some(value) => Err(SqlParserError::new(format!(
-                "Unsupported SQL dialect '{value}'. Expected one of: ansi, trino."
+                "Unsupported SQL dialect '{value}'. Expected one of: ansi, postgres, trino."
             ))),
         }
     }
@@ -31,6 +33,10 @@ pub fn with_parser_dialect<T>(
     match dialect_name {
         SqlDialectName::Ansi => {
             let dialect = AnsiDialect {};
+            callback(&dialect)
+        }
+        SqlDialectName::Postgres => {
+            let dialect = PostgreSqlDialect {};
             callback(&dialect)
         }
         SqlDialectName::Trino => {

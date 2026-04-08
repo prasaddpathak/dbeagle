@@ -213,6 +213,21 @@ function createActiveConnection() {
   };
 }
 
+function createPostgresActiveConnection() {
+  return {
+    id: 'connection-pg',
+    name: 'Warehouse PG',
+    driver: 'postgres' as const,
+    settings: {
+      host: 'localhost',
+      port: 5432,
+      catalog: 'app',
+      schema: 'public',
+      ssl: true,
+    },
+  };
+}
+
 function createConnectionManager(
   activeConnection?: ReturnType<typeof createActiveConnection>,
 ) {
@@ -354,6 +369,51 @@ describe('SqlCompletionProvider', () => {
       200,
     );
     expect(result?.items.map((item) => item.label)).toContain('SELECT');
+  });
+
+  it('uses the active connection dialect for generic sql documents', async () => {
+    const provider = new SqlCompletionProvider(
+      createConnectionManager(createPostgresActiveConnection()),
+      createDriverManager(),
+    );
+    sqlParserMocks.completionContext.mockReturnValue(
+      createCompletionContext({
+        dialect: 'postgres',
+        cursorOffset: 6,
+        currentWord: 'selec',
+        suggestionKinds: ['keyword'],
+      }),
+    );
+    sqlParserMocks.completeWithMetadata.mockReturnValue(
+      createCompletionResult([
+        {
+          kind: 'keyword',
+          label: 'SELECT',
+          insertText: 'SELECT',
+          sortText: '2:select',
+        },
+      ]),
+    );
+
+    const request = provider.provideCompletionItems(
+      createDocument('selec'),
+      new vscodeMocks.Position(0, 5),
+      createCancellationToken() as unknown as import('vscode').CancellationToken,
+    );
+
+    await advanceCompletionTimers();
+    await request;
+
+    expect(sqlParserMocks.completionContext).toHaveBeenCalledWith('selec', 5, 'postgres');
+    expect(sqlParserMocks.completeWithMetadata).toHaveBeenCalledWith(
+      'connection-pg',
+      'selec',
+      5,
+      'postgres',
+      undefined,
+      undefined,
+      200,
+    );
   });
 
   it('auto-triggers suggest when whitespace follows a Phase 2.2 context keyword', async () => {

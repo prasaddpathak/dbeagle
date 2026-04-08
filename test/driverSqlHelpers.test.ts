@@ -18,6 +18,18 @@ describe('driver SQL helpers', () => {
   it('quotes preview SQL per driver', () => {
     expect(
       buildTablePreviewSql(
+        'postgres',
+        {
+          catalog: 'warehouse',
+          schema: 'analytics',
+          table: 'orders',
+        },
+        100,
+      ),
+    ).toBe('SELECT * FROM "analytics"."orders" LIMIT 100');
+
+    expect(
+      buildTablePreviewSql(
         'trino',
         {
           catalog: 'sales',

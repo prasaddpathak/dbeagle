@@ -116,4 +116,20 @@ mod tests {
         assert_eq!(parsed.statements[0].source_sql, "SELECT * FROM demo");
         assert_eq!(parsed.statements[1].statement_type, "show_tables");
     }
+
+    #[test]
+    fn parses_postgres_interval_syntax_with_the_postgres_dialect() {
+        let parsed = parse_sql(
+            "SELECT CURRENT_DATE - INTERVAL '6 months'",
+            SqlDialectName::Postgres,
+        )
+        .unwrap();
+
+        assert_eq!(parsed.statement_count, 1);
+        assert_eq!(parsed.statements[0].statement_type, "query");
+        assert_eq!(
+            parsed.statements[0].normalized_sql,
+            "SELECT CURRENT_DATE - INTERVAL '6 months'"
+        );
+    }
 }

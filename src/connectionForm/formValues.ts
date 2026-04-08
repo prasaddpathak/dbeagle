@@ -4,6 +4,7 @@ import {
   getDefaultConnectionFormDriverId,
   getDriverDescriptor,
   getDriverDisplayName,
+  getSupportedConnectionFormDriverIds,
   supportsConnectionForm,
 } from '../drivers/descriptors';
 import type { ConnectionDraft, ConnectionPasswordUpdate, StoredConnectionConfig } from '../types/connections';
@@ -20,7 +21,7 @@ import type {
   ConnectionFormPasswordMode,
   ConnectionFormPasswordOption,
   ConnectionFormValues,
-} from './protocol';
+  } from './protocol';
 
 export interface ConnectionFormLaunchOptionsShape {
   readonly mode: ConnectionFormMode;
@@ -45,7 +46,7 @@ function getLockedConnectionFormDriverOption(driver: ConnectionFormValues['drive
   };
 }
 
-function buildFieldPresentation(driver: ConnectionFormValues['driver']): ConnectionFormFieldPresentation {
+export function buildFieldPresentation(driver: ConnectionFormValues['driver']): ConnectionFormFieldPresentation {
   const descriptor = getDriverConnectionFormDescriptor(driver);
   return {
     catalog: {
@@ -68,6 +69,13 @@ function buildFieldPresentation(driver: ConnectionFormValues['driver']): Connect
       helpText: descriptor.propertiesHelpText,
     },
   };
+}
+
+export function getConnectionFormDriverOptions(): readonly ConnectionFormDriverOption[] {
+  return getSupportedConnectionFormDriverIds().map((driverId) => ({
+    value: driverId,
+    label: getDriverDisplayName(driverId),
+  }));
 }
 
 export function sanitizeOptionalString(value: string): string | undefined {
@@ -244,18 +252,47 @@ export function buildInitialValues(
   };
 }
 
+export function applyConnectionFormDriver(
+  form: ConnectionFormValues,
+  driver: ConnectionFormValues['driver'],
+): ConnectionFormValues {
+  const previousDescriptor = getDriverDescriptor(form.driver);
+  const nextDescriptor = getDriverDescriptor(driver);
+  const previousPort = String(previousDescriptor.defaultPort);
+  const nextPort = String(nextDescriptor.defaultPort);
+
+  return {
+    ...form,
+    driver,
+    port:
+      form.port.trim().length === 0 || form.port.trim() === previousPort
+        ? nextPort
+        : form.port,
+    ssl: form.ssl === previousDescriptor.defaultSsl ? nextDescriptor.defaultSsl : form.ssl,
+    catalog: nextDescriptor.connectionForm.showCatalog ? form.catalog : '',
+    schema: nextDescriptor.connectionForm.showSchema ? form.schema : '',
+    headers: nextDescriptor.connectionForm.showHeaders ? form.headers : '',
+    properties: nextDescriptor.connectionForm.showProperties ? form.properties : '',
+  };
+}
+
 export function buildInitializeMessage(
   options: ConnectionFormLaunchOptionsShape,
   form: ConnectionFormValues,
 ): ConnectionFormInitializeMessage {
+  const driverOptions =
+    options.mode === 'create'
+      ? getConnectionFormDriverOptions()
+      : [getLockedConnectionFormDriverOption(form.driver)];
+
   return {
     type: 'initialize',
     mode: options.mode,
     title: options.title,
     description: options.description,
     driverLabel: getDriverDisplayName(form.driver),
-    driverLocked: true,
-    driverOptions: [getLockedConnectionFormDriverOption(form.driver)],
+    driverLocked: options.mode !== 'create' || driverOptions.length < 2,
+    driverOptions,
     preferredAction: options.preferredAction,
     passwordOptions: options.passwordOptions,
     actionLabels: {

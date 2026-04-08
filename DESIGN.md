@@ -4,9 +4,9 @@
 
 DBeagle is a read-only VS Code extension for querying and inspecting SQL data from inside VS Code. V1 is intentionally narrow:
 
-- One shipped driver implementation: Trino
-- Shared connection storage, driver IDs, and dialect wiring are generalized for future engines, but non-Trino drivers are not shipped yet
-- Two SQL dialect modes in the parser: `trino` and `ansi`
+- Two shipped driver implementations: Trino and PostgreSQL
+- Shared connection storage, driver IDs, and dialect wiring are generalized for future engines. Trino and PostgreSQL are shipped today; additional engines still build on the same shared model.
+- Three SQL dialect modes in the parser: `trino`, `postgres`, and `ansi`
 - One result surface: grid first, charting after finalization
 - No backward-compatibility shims, compatibility aliases, or runtime fallback data paths
 
