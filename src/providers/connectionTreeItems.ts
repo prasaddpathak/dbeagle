@@ -3,6 +3,7 @@ import {
   ThemeIcon,
   TreeItem,
   TreeItemCollapsibleState,
+  Uri,
 } from 'vscode';
 
 import { COMMANDS } from '../constants';
@@ -117,6 +118,7 @@ export function toTreeItems(states: readonly ConnectionTreeItemState[]): Connect
 export function createRootConnectionItem(
   connection: ReturnType<ConnectionManager['getConnections']>[number],
   isActive: boolean,
+  extensionUri: Uri,
 ): ConnectionTreeItem {
   return new ConnectionTreeItem({
     id: connection.id,
@@ -126,7 +128,7 @@ export function createRootConnectionItem(
     tooltip: `${connection.name}\n${getDriverDisplayName(connection.driver)} • ${connection.host}:${connection.port}`,
     collapsibleState: TreeItemCollapsibleState.Collapsed,
     contextValue: isActive ? 'dbeagle.connection.active' : 'dbeagle.connection.saved',
-    icon: getConnectionDriverIcon(connection.driver),
+    icon: getConnectionDriverIcon(extensionUri, connection.driver),
     connectionId: connection.id,
     command: isActive ? undefined : buildConnectCommandArguments(connection.id),
   });

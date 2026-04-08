@@ -1,3 +1,5 @@
+import path from 'node:path';
+
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const vscodeMocks = vi.hoisted(() => {
@@ -55,6 +57,14 @@ const vscodeMocks = vi.hoisted(() => {
         path: fsPath,
         toString: () => fsPath,
       }),
+      joinPath: (base: { fsPath: string; path?: string }, ...segments: string[]) => {
+        const fsPath = path.join(base.fsPath, ...segments);
+        return {
+          fsPath,
+          path: fsPath,
+          toString: () => fsPath,
+        };
+      },
     },
     showErrorMessage,
   };
@@ -129,6 +139,12 @@ function createDriverManager(overrides: Partial<import('../src/managers/driverMa
 }
 
 describe('ConnectionTreeProvider', () => {
+  const extensionUri = {
+    fsPath: '/extension-root',
+    path: '/extension-root',
+    toString: () => '/extension-root',
+  };
+
   beforeEach(() => {
     showErrorMessage.mockReset();
   });
@@ -136,14 +152,14 @@ describe('ConnectionTreeProvider', () => {
   it('lazily loads and caches connection metadata nodes', async () => {
     const connectionManager = createConnectionManager();
     const driverManager = createDriverManager();
-    const provider = new ConnectionTreeProvider(connectionManager, driverManager);
+    const provider = new ConnectionTreeProvider(connectionManager, driverManager, extensionUri as never);
 
     const rootItems = await provider.getChildren();
     expect(rootItems).toHaveLength(1);
     expect(rootItems[0].label).toBe('Warehouse');
     expect(rootItems[0].iconPath).toEqual(
       expect.objectContaining({
-        fsPath: expect.stringMatching(/trino\.png$/u),
+        fsPath: '/extension-root/resources/icons/drivers/trino.png',
       }),
     );
     expect(driverManager.getCatalogs).not.toHaveBeenCalled();
@@ -194,7 +210,7 @@ describe('ConnectionTreeProvider', () => {
       getActiveConnection: vi.fn().mockReturnValue(undefined),
     });
     const driverManager = createDriverManager();
-    const provider = new ConnectionTreeProvider(connectionManager, driverManager);
+    const provider = new ConnectionTreeProvider(connectionManager, driverManager, extensionUri as never);
 
     const rootItems = await provider.getChildren();
     const childItems = await provider.getChildren(rootItems[0]);
@@ -232,7 +248,7 @@ describe('ConnectionTreeProvider', () => {
         { catalog: 'sales', name: 'reporting' },
       ]),
     });
-    const provider = new ConnectionTreeProvider(connectionManager, driverManager);
+    const provider = new ConnectionTreeProvider(connectionManager, driverManager, extensionUri as never);
 
     const [connectionItem] = await provider.getChildren();
     const catalogItems = await provider.getChildren(connectionItem);
@@ -251,7 +267,7 @@ describe('ConnectionTreeProvider', () => {
     const driverManager = createDriverManager({
       getCatalogs,
     });
-    const provider = new ConnectionTreeProvider(connectionManager, driverManager);
+    const provider = new ConnectionTreeProvider(connectionManager, driverManager, extensionUri as never);
 
     const [connectionItem] = await provider.getChildren();
     const failedAttempt = await provider.getChildren(connectionItem);
