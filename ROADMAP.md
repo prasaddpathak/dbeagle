@@ -212,13 +212,15 @@ Note: SQL completion context and candidate generation now run in the WASM parser
 
 ### 3.0 Multi-Driver Core Hardening
 
-- [ ] Add typed connection settings and validation helpers for `postgres`, `mysql`, and `mssql` instead of treating non-Trino settings as generic records
+- [x] Add typed connection settings and validation helpers for `postgres`, `mysql`, and `mssql` instead of treating non-Trino settings as generic records
 - [ ] Unlock the shared connection form for multiple shipped drivers while keeping driver-specific advanced fields explicit
-- [ ] Register multiple runtime drivers in extension bootstrap and keep driver-specific health checks and messaging
-- [ ] Move identifier quoting, table preview SQL, and bounded-query wrapping behind driver-owned helpers instead of hardcoding Trino/ANSI assumptions
+- [x] Register multiple runtime drivers in extension bootstrap and keep driver-specific health checks and messaging
+- [x] Move identifier quoting, table preview SQL, and bounded-query wrapping behind driver-owned helpers instead of hardcoding Trino/ANSI assumptions
 - [ ] Normalize timeout, cancellation, pooling, and metadata-loading behavior across drivers without hiding engine-specific failure modes
-- [ ] Decide and document the shared namespace model for engines that differ on `catalog`, `database`, and `schema`
+- [x] Decide and document the shared namespace model for engines that differ on `catalog`, `database`, and `schema`
 - [ ] Reuse schema selection consistently in autocomplete, metadata search, and all driver introspection flows
+
+Note: The completed Phase 3.0 items establish the shared foundation only. The PostgreSQL, MySQL, and SQL Server runtimes registered during this phase still return explicit "not implemented yet" messages until Phases 3.1 through 3.3 land.
 
 ### 3.1 PostgreSQL Driver
 

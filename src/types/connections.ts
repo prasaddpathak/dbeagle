@@ -13,16 +13,38 @@ export interface ConnectionSchemaSelection {
   readonly schema: string;
 }
 
-export interface TrinoConnectionSettings {
+interface SharedNetworkConnectionSettings {
   readonly host: string;
   readonly port: number;
-  readonly catalog?: string;
-  readonly schema?: string;
   readonly user?: string;
   readonly ssl: boolean;
+  readonly timeoutSeconds?: number;
+}
+
+export interface TrinoConnectionSettings extends SharedNetworkConnectionSettings {
+  readonly catalog?: string;
+  readonly schema?: string;
   readonly properties?: Record<string, string>;
   readonly headers?: Record<string, string>;
-  readonly timeoutSeconds?: number;
+}
+
+export interface PostgresConnectionSettings extends SharedNetworkConnectionSettings {
+  readonly database?: string;
+  readonly schema?: string;
+}
+
+export interface MySqlConnectionSettings extends SharedNetworkConnectionSettings {
+  readonly database?: string;
+}
+
+export interface MssqlConnectionSettings extends SharedNetworkConnectionSettings {
+  readonly database?: string;
+  readonly schema?: string;
+}
+
+export interface VerticaConnectionSettings extends SharedNetworkConnectionSettings {
+  readonly database?: string;
+  readonly schema?: string;
 }
 
 export interface StoredConnectionConfigBase {
@@ -37,12 +59,32 @@ export interface TrinoStoredConnectionConfig extends StoredConnectionConfigBase 
   readonly settings: TrinoConnectionSettings;
 }
 
-export interface FutureStoredConnectionConfig extends StoredConnectionConfigBase {
-  readonly driver: Exclude<ConnectionDriverId, 'trino'>;
-  readonly settings: Record<string, unknown>;
+export interface PostgresStoredConnectionConfig extends StoredConnectionConfigBase {
+  readonly driver: 'postgres';
+  readonly settings: PostgresConnectionSettings;
 }
 
-export type StoredConnectionConfig = TrinoStoredConnectionConfig | FutureStoredConnectionConfig;
+export interface MySqlStoredConnectionConfig extends StoredConnectionConfigBase {
+  readonly driver: 'mysql';
+  readonly settings: MySqlConnectionSettings;
+}
+
+export interface MssqlStoredConnectionConfig extends StoredConnectionConfigBase {
+  readonly driver: 'mssql';
+  readonly settings: MssqlConnectionSettings;
+}
+
+export interface VerticaStoredConnectionConfig extends StoredConnectionConfigBase {
+  readonly driver: 'vertica';
+  readonly settings: VerticaConnectionSettings;
+}
+
+export type StoredConnectionConfig =
+  | TrinoStoredConnectionConfig
+  | PostgresStoredConnectionConfig
+  | MySqlStoredConnectionConfig
+  | MssqlStoredConnectionConfig
+  | VerticaStoredConnectionConfig;
 
 export interface TrinoConnectionDraft {
   readonly name: string;
@@ -52,15 +94,44 @@ export interface TrinoConnectionDraft {
   readonly password?: string;
 }
 
-export interface FutureConnectionDraft {
+export interface PostgresConnectionDraft {
   readonly name: string;
-  readonly driver: Exclude<ConnectionDriverId, 'trino'>;
+  readonly driver: 'postgres';
   readonly activeSchemas?: readonly ConnectionSchemaSelection[];
-  readonly settings: Record<string, unknown>;
+  readonly settings: PostgresConnectionSettings;
   readonly password?: string;
 }
 
-export type ConnectionDraft = TrinoConnectionDraft | FutureConnectionDraft;
+export interface MySqlConnectionDraft {
+  readonly name: string;
+  readonly driver: 'mysql';
+  readonly activeSchemas?: readonly ConnectionSchemaSelection[];
+  readonly settings: MySqlConnectionSettings;
+  readonly password?: string;
+}
+
+export interface MssqlConnectionDraft {
+  readonly name: string;
+  readonly driver: 'mssql';
+  readonly activeSchemas?: readonly ConnectionSchemaSelection[];
+  readonly settings: MssqlConnectionSettings;
+  readonly password?: string;
+}
+
+export interface VerticaConnectionDraft {
+  readonly name: string;
+  readonly driver: 'vertica';
+  readonly activeSchemas?: readonly ConnectionSchemaSelection[];
+  readonly settings: VerticaConnectionSettings;
+  readonly password?: string;
+}
+
+export type ConnectionDraft =
+  | TrinoConnectionDraft
+  | PostgresConnectionDraft
+  | MySqlConnectionDraft
+  | MssqlConnectionDraft
+  | VerticaConnectionDraft;
 
 export type ConnectionPasswordUpdate =
   | { readonly kind: 'preserve' }
@@ -82,6 +153,25 @@ export function isTrinoConnectionConfig(
   connection: Pick<StoredConnectionConfig, 'driver'> | Pick<ConnectionDraft, 'driver'>,
 ): connection is TrinoStoredConnectionConfig | TrinoConnectionDraft {
   return connection.driver === 'trino';
+}
+
+export function usesDatabaseNameAsCatalog(
+  connection: Pick<StoredConnectionConfig, 'driver'> | Pick<ConnectionDraft, 'driver'>,
+): connection is
+  | PostgresStoredConnectionConfig
+  | PostgresConnectionDraft
+  | MySqlStoredConnectionConfig
+  | MySqlConnectionDraft
+  | MssqlStoredConnectionConfig
+  | MssqlConnectionDraft
+  | VerticaStoredConnectionConfig
+  | VerticaConnectionDraft {
+  return (
+    connection.driver === 'postgres' ||
+    connection.driver === 'mysql' ||
+    connection.driver === 'mssql' ||
+    connection.driver === 'vertica'
+  );
 }
 
 export function getConnectionSettingsRecord(
@@ -119,14 +209,40 @@ export function getConnectionPort(
 }
 
 export function getConnectionCatalog(
-  connection: Pick<StoredConnectionConfig, 'settings'> | Pick<ConnectionDraft, 'settings'>,
+  connection:
+    | Pick<StoredConnectionConfig, 'driver' | 'settings'>
+    | Pick<ConnectionDraft, 'driver' | 'settings'>,
 ): string | undefined {
-  return getOptionalStringSetting(connection, 'catalog');
+  if (isTrinoConnectionConfig(connection)) {
+    return getOptionalStringSetting(connection, 'catalog');
+  }
+
+  if (usesDatabaseNameAsCatalog(connection)) {
+    return getOptionalStringSetting(connection, 'database');
+  }
+
+  return undefined;
+}
+
+export function getConnectionDatabase(
+  connection:
+    | Pick<StoredConnectionConfig, 'driver' | 'settings'>
+    | Pick<ConnectionDraft, 'driver' | 'settings'>,
+): string | undefined {
+  return usesDatabaseNameAsCatalog(connection)
+    ? getOptionalStringSetting(connection, 'database')
+    : undefined;
 }
 
 export function getConnectionSchema(
-  connection: Pick<StoredConnectionConfig, 'settings'> | Pick<ConnectionDraft, 'settings'>,
+  connection:
+    | Pick<StoredConnectionConfig, 'driver' | 'settings'>
+    | Pick<ConnectionDraft, 'driver' | 'settings'>,
 ): string | undefined {
+  if (connection.driver === 'mysql') {
+    return undefined;
+  }
+
   return getOptionalStringSetting(connection, 'schema');
 }
 

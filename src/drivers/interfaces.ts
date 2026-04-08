@@ -97,10 +97,19 @@ export interface ColumnInfo {
   readonly nullable?: boolean;
 }
 
+export interface TableReference {
+  readonly catalog: string;
+  readonly schema: string;
+  readonly table: string;
+}
+
 export interface DatabaseDriver {
   readonly id: DriverId;
   readonly displayName: string;
   readonly features: DriverFeatures;
+
+  buildLimitedSql(sql: string, rowLimit: number): string;
+  buildTablePreviewSql(table: TableReference, rowLimit: number): string;
 
   connect(config: ConnectionConfig): Promise<DatabaseConnection>;
   disconnect(connection: DatabaseConnection): Promise<void>;

@@ -116,6 +116,8 @@ function handleInitialize(message: ConnectionFormInitializeMessage): void {
     description: message.description,
     driverLabel: message.driverLabel,
     driverLocked: message.driverLocked,
+    driverOptions: message.driverOptions,
+    fields: message.fields,
     preferredAction: message.preferredAction,
     passwordOptions: message.passwordOptions,
     form: message.form,

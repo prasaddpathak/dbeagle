@@ -116,6 +116,9 @@ describe('DriverManager', () => {
       features: {
         supportsCancellation: true,
       },
+      buildLimitedSql: (sql, rowLimit) => `SELECT * FROM (${sql}) AS limited LIMIT ${rowLimit}`,
+      buildTablePreviewSql: ({ catalog, schema, table }, rowLimit) =>
+        `SELECT * FROM "${catalog}"."${schema}"."${table}" LIMIT ${rowLimit}`,
       connect,
       disconnect,
       testConnection: async (connection) => testConnection(connection),
@@ -165,6 +168,36 @@ describe('DriverManager', () => {
     expect(testConnection).toHaveBeenCalledWith(
       expect.objectContaining({
         id: 'stored-1',
+        settings: expect.objectContaining({
+          timeoutSeconds: 300,
+        }),
+      }),
+    );
+  });
+
+  it('applies the configured default timeout to non-Trino connections too', async () => {
+    const manager = createManager({
+      ...createDriver(),
+      id: 'postgres',
+      displayName: 'PostgreSQL',
+    });
+
+    await manager.testConnection({
+      id: 'stored-pg',
+      name: 'Warehouse PG',
+      driver: 'postgres',
+      password: 'secret',
+      settings: {
+        host: 'localhost',
+        port: 5432,
+        ssl: true,
+        timeoutSeconds: undefined,
+      },
+    });
+
+    expect(testConnection).toHaveBeenCalledWith(
+      expect.objectContaining({
+        id: 'stored-pg',
         settings: expect.objectContaining({
           timeoutSeconds: 300,
         }),
@@ -354,5 +387,23 @@ describe('DriverManager', () => {
       timeoutSeconds: 300,
       abortSignal: undefined,
     });
+  });
+
+  it('delegates preview SQL generation to the driver', () => {
+    const manager = createManager(createDriver());
+
+    expect(
+      manager.buildTablePreviewSql(
+        {
+          driver: 'trino',
+        },
+        {
+          catalog: 'sales',
+          schema: 'analytics',
+          table: 'orders',
+        },
+        0,
+      ),
+    ).toBe('SELECT * FROM "sales"."analytics"."orders" LIMIT 1');
   });
 });

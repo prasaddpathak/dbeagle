@@ -14,12 +14,13 @@ import type {
   QueryResultPage,
   SchemaInfo,
   StreamQueryRequest,
+  TableReference,
   TableInfo,
 } from '../drivers/interfaces';
 import { normalizeConnectionSchemaSelections } from '../metadata/schemaScope';
 import { ConnectionManager } from './connectionManager';
 import type { StoredConnectionConfig } from '../types/connections';
-import { isTrinoConnectionConfig } from '../types/connections';
+import { getConnectionTimeoutSeconds, isTrinoConnectionConfig } from '../types/connections';
 
 function normalizeRecord(value: Record<string, string> | undefined): Record<string, string> | undefined {
   if (!value) {
@@ -36,12 +37,13 @@ function normalizeRecord(value: Record<string, string> | undefined): Record<stri
 
 function normalizeConnectionSignatureConfig(connection: ConnectionConfig): unknown {
   if (!isTrinoConnectionConfig(connection)) {
+    const settingsRecord = connection.settings as unknown as Readonly<Record<string, unknown>>;
     return {
       ...connection,
-      settings: Object.keys(connection.settings)
+      settings: Object.keys(settingsRecord)
         .sort()
         .reduce<Record<string, unknown>>((normalized, key) => {
-          normalized[key] = connection.settings[key];
+          normalized[key] = settingsRecord[key];
           return normalized;
         }, {}),
     };
@@ -95,18 +97,27 @@ export class DriverManager {
   }
 
   private withResolvedTimeout(connection: ConnectionConfig): ConnectionConfig {
-    if (!isTrinoConnectionConfig(connection)) {
+    if (getConnectionTimeoutSeconds(connection) !== undefined) {
       return connection;
     }
 
     const configuration = getConfiguration();
-    return {
-      ...connection,
-      settings: {
-        ...connection.settings,
-        timeoutSeconds: connection.settings.timeoutSeconds ?? configuration.queryTimeoutSeconds,
-      },
-    };
+    switch (connection.driver) {
+      case 'trino':
+      case 'postgres':
+      case 'mysql':
+      case 'mssql':
+      case 'vertica':
+        return {
+          ...connection,
+          settings: {
+            ...connection.settings,
+            timeoutSeconds: configuration.queryTimeoutSeconds,
+          },
+        };
+      default:
+        return connection;
+    }
   }
 
   async resolveConnectionConfig(connection: StoredConnectionConfig): Promise<ConnectionConfig> {
@@ -224,6 +235,14 @@ export class DriverManager {
     const driver = this.requireDriver(connection);
     const runtimeConnection = await this.ensureConnected(connection);
     return driver.getColumns(runtimeConnection, catalog, schema, table);
+  }
+
+  buildTablePreviewSql(
+    connection: Pick<StoredConnectionConfig, 'driver'>,
+    table: TableReference,
+    rowLimit: number,
+  ): string {
+    return this.requireDriver(connection).buildTablePreviewSql(table, Math.max(1, Math.trunc(rowLimit)));
   }
 
   createBoundedQueryRequest(
