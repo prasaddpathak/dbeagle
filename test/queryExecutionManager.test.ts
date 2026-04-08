@@ -312,10 +312,12 @@ describe('QueryExecutionManager', () => {
     id: 'connection-1',
     name: 'Warehouse',
     driver: 'trino' as const,
-    host: 'localhost',
-    port: 8080,
-    ssl: true,
-    timeoutSeconds: 45,
+    settings: {
+      host: 'localhost',
+      port: 8080,
+      ssl: true,
+      timeoutSeconds: 45,
+    },
   };
 
   beforeEach(() => {

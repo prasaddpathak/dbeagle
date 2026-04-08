@@ -13,6 +13,7 @@ import type {
   QueryResult,
   QueryResultPage,
 } from '../interfaces';
+import { requireTrinoConnectionConfig } from './config';
 
 export interface InternalTrinoClientConfig {
   timeout?: number;
@@ -45,7 +46,8 @@ export interface QueryErrorLocation {
 }
 
 export function toServerUrl(config: ConnectionConfig): string {
-  return `${config.ssl ? 'https' : 'http'}://${config.host}:${config.port}`;
+  const trinoConfig = requireTrinoConnectionConfig(config);
+  return `${trinoConfig.settings.ssl ? 'https' : 'http'}://${trinoConfig.settings.host}:${trinoConfig.settings.port}`;
 }
 
 export function trimOptional(value: string | undefined): string | undefined {
@@ -54,10 +56,11 @@ export function trimOptional(value: string | undefined): string | undefined {
 }
 
 export function buildHealthCheckSuccessMessage(config: ConnectionConfig): string {
-  const serverUrl = toServerUrl(config);
-  const user = trimOptional(config.user);
-  const catalog = trimOptional(config.catalog);
-  const schema = trimOptional(config.schema);
+  const trinoConfig = requireTrinoConnectionConfig(config);
+  const serverUrl = toServerUrl(trinoConfig);
+  const user = trimOptional(trinoConfig.settings.user);
+  const catalog = trimOptional(trinoConfig.settings.catalog);
+  const schema = trimOptional(trinoConfig.settings.schema);
   const defaultContext = catalog && schema ? `${catalog}.${schema}` : catalog ?? schema;
 
   if (user && defaultContext) {
@@ -196,13 +199,14 @@ export function toPage(
 }
 
 export function buildQuery(config: ConnectionConfig, sql: string): TrinoQuery {
+  const trinoConfig = requireTrinoConnectionConfig(config);
   return {
     query: sql,
-    catalog: trimOptional(config.catalog),
-    schema: trimOptional(config.schema),
-    user: trimOptional(config.user),
-    session: config.properties,
-    extraHeaders: config.headers,
+    catalog: trimOptional(trinoConfig.settings.catalog),
+    schema: trimOptional(trinoConfig.settings.schema),
+    user: trimOptional(trinoConfig.settings.user),
+    session: trinoConfig.settings.properties,
+    extraHeaders: trinoConfig.settings.headers,
   };
 }
 

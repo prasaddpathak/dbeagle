@@ -26,6 +26,7 @@ export default defineConfig({
         'src/extension.ts',
         'src/constants.ts',
         'src/connectionForm/protocol.ts',
+        'src/query/parameterProtocol.ts',
         'src/query/types.ts',
       ],
       thresholds: {

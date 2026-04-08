@@ -19,8 +19,8 @@ pub use dialect::SqlDialectName;
 pub use error::{ParserResult, SqlParserError};
 pub use format::{format_sql, FormatSqlResult};
 pub use metadata::{
-    clear_completion_metadata, replace_completion_metadata, CompletionCatalog,
-    CompletionColumn, CompletionMetadataSnapshot, CompletionSchema, CompletionTable, RelationType,
+    clear_completion_metadata, replace_completion_metadata, CompletionCatalog, CompletionColumn,
+    CompletionMetadataSnapshot, CompletionSchema, CompletionTable, RelationType,
 };
 pub use outline::{build_query_outline, OutlineNode, OutlineRange, OutlineStatement, QueryOutline};
 pub use parameters::{extract_named_parameters, NamedParameter, NamedParameterOccurrence};
@@ -119,6 +119,7 @@ fn execute_to_json<T: serde::Serialize>(
     callback: impl FnOnce() -> ParserResult<T>,
 ) -> Result<String, JsValue> {
     let value = callback().map_err(|error| JsValue::from_str(&error.to_string()))?;
-    serde_json::to_string(&value)
-        .map_err(|error| JsValue::from_str(&format!("Failed to serialize SQL parser result: {error}")))
+    serde_json::to_string(&value).map_err(|error| {
+        JsValue::from_str(&format!("Failed to serialize SQL parser result: {error}"))
+    })
 }

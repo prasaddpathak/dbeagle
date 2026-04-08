@@ -1,3 +1,4 @@
+import { DEFAULT_DRIVER_ID, getDriverDisplayName } from '../../src/drivers/descriptors';
 import type {
   ConnectionFormAction,
   ConnectionFormActionLabelSet,
@@ -45,13 +46,13 @@ export const defaultState: AppState = {
   initialized: false,
   title: 'Connection',
   description: 'Loading connection form...',
-  driverLabel: 'Trino',
+  driverLabel: getDriverDisplayName(DEFAULT_DRIVER_ID),
   driverLocked: true,
   preferredAction: 'save',
   passwordOptions: [],
   form: {
     name: '',
-    driver: 'trino',
+    driver: DEFAULT_DRIVER_ID,
     host: '',
     port: '8080',
     catalog: '',

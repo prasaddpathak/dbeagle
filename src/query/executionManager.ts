@@ -18,6 +18,7 @@ import {
 } from 'vscode';
 
 import type { DBeagleConfiguration } from '../config';
+import { getDriverSqlDialect } from '../drivers/descriptors';
 import type { StoredConnectionConfig } from '../types/connections';
 import type { DriverManager } from '../managers/driverManager';
 import type { ResultViewManager } from '../results/resultViewManager';
@@ -124,12 +125,13 @@ export class QueryExecutionManager extends Disposable {
 
     const startedAt = new Date().toISOString();
     const parser = getSqlParserBinding();
+    const dialect = getDriverSqlDialect(connection.driver);
     const inputRange = this.toInputRange(editor.document, input);
     let statements: QueryExecutionStatementPlan[];
 
     try {
       const splitStatements = parser.splitStatements(input.sql);
-      const parsedSql = parser.parseSql(input.sql, 'trino');
+      const parsedSql = parser.parseSql(input.sql, dialect);
       const templateStatements = input.hasParameters ? parser.splitStatements(input.templateSql) : splitStatements;
       const canUseStatementRanges = templateStatements.length === splitStatements.length;
 
@@ -187,7 +189,7 @@ export class QueryExecutionManager extends Disposable {
     }
 
     if (configuration.blockMutations) {
-      const readOnlyCheck = parser.checkReadOnly(input.sql, 'trino');
+      const readOnlyCheck = parser.checkReadOnly(input.sql, dialect);
       const blockedStatement = readOnlyCheck.statements.find((statement) => !statement.readOnly);
       if (blockedStatement) {
         const blockedPlan = statements[blockedStatement.index];

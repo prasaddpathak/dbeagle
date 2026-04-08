@@ -214,20 +214,12 @@ export function formatParameterValue(value: QueryParameterValueState): string {
 }
 
 function getOccurrenceBoundary(
-  occurrence: { readonly start?: number; readonly end?: number; readonly startOffset?: number; readonly endOffset?: number },
+  occurrence: { readonly start?: number; readonly end?: number },
   edge: 'start' | 'end',
 ): number | undefined {
   if (edge === 'start') {
-    return typeof occurrence.start === 'number'
-      ? occurrence.start
-      : typeof occurrence.startOffset === 'number'
-        ? occurrence.startOffset
-        : undefined;
+    return typeof occurrence.start === 'number' ? occurrence.start : undefined;
   }
 
-  return typeof occurrence.end === 'number'
-    ? occurrence.end
-    : typeof occurrence.endOffset === 'number'
-      ? occurrence.endOffset
-      : undefined;
+  return typeof occurrence.end === 'number' ? occurrence.end : undefined;
 }

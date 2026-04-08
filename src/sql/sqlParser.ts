@@ -1,3 +1,4 @@
+import { DEFAULT_SQL_DIALECT } from '../drivers/descriptors';
 import { loadSqlParserModule } from './module';
 import type {
   FormatSqlResult,
@@ -48,21 +49,9 @@ function normalizeNamedParameters(raw: unknown): SqlNamedParameter[] {
       const bounds = occurrence as {
         readonly start?: unknown;
         readonly end?: unknown;
-        readonly startOffset?: unknown;
-        readonly endOffset?: unknown;
       };
-      const start =
-        typeof bounds.start === 'number'
-          ? bounds.start
-          : typeof bounds.startOffset === 'number'
-            ? bounds.startOffset
-            : undefined;
-      const end =
-        typeof bounds.end === 'number'
-          ? bounds.end
-          : typeof bounds.endOffset === 'number'
-            ? bounds.endOffset
-            : undefined;
+      const start = typeof bounds.start === 'number' ? bounds.start : undefined;
+      const end = typeof bounds.end === 'number' ? bounds.end : undefined;
       if (start === undefined || end === undefined) {
         continue;
       }
@@ -87,8 +76,8 @@ export function initializeSqlParser(): SqlParserBinding {
 
   const parserModule = loadSqlParserModule();
   cachedParserBinding = {
-    parseSql: (sql, dialect = 'trino') => parseResult<ParseSqlResult>(parserModule.parse_sql(sql, dialect)),
-    completionContext: (sql, cursorOffset, dialect = 'trino') =>
+    parseSql: (sql, dialect = DEFAULT_SQL_DIALECT) => parseResult<ParseSqlResult>(parserModule.parse_sql(sql, dialect)),
+    completionContext: (sql, cursorOffset, dialect = DEFAULT_SQL_DIALECT) =>
       parseResult<SqlCompletionContext>(parserModule.completion_context(sql, cursorOffset, dialect)),
     replaceCompletionMetadata: (connectionId, snapshot) => {
       parserModule.replace_completion_metadata(connectionId, JSON.stringify(snapshot));
@@ -100,7 +89,7 @@ export function initializeSqlParser(): SqlParserBinding {
       connectionId,
       sql,
       cursorOffset,
-      dialect = 'trino',
+      dialect = DEFAULT_SQL_DIALECT,
       defaultCatalog,
       defaultSchema,
       maxItems,
@@ -116,11 +105,11 @@ export function initializeSqlParser(): SqlParserBinding {
           maxItems,
         ),
       ),
-    checkReadOnly: (sql, dialect = 'trino') =>
+    checkReadOnly: (sql, dialect = DEFAULT_SQL_DIALECT) =>
       parseResult<ReadOnlyCheckResult>(parserModule.check_read_only(sql, dialect)),
-    formatSql: (sql, dialect = 'trino') => parseResult<FormatSqlResult>(parserModule.format_sql(sql, dialect)),
+    formatSql: (sql, dialect = DEFAULT_SQL_DIALECT) => parseResult<FormatSqlResult>(parserModule.format_sql(sql, dialect)),
     splitStatements: (sql) => parseResult<SqlSplitStatement[]>(parserModule.split_statements(sql)),
-    buildQueryOutline: (sql, dialect = 'trino') =>
+    buildQueryOutline: (sql, dialect = DEFAULT_SQL_DIALECT) =>
       parseResult<SqlQueryOutline>(parserModule.build_query_outline(sql, dialect)),
     extractNamedParameters: (sql) =>
       normalizeNamedParameters(parseResult<unknown>(parserModule.extract_named_parameters(sql))),

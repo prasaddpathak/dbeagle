@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 
 import { ExtensionContext, Uri, Webview, workspace } from 'vscode';
 
+import { isResultChartType, isResultViewMode } from './charting';
 import type { QueryResultSession } from './session';
 import type { ResultViewWebviewInboundMessage } from './types';
 
@@ -11,7 +12,53 @@ function createNonce(): string {
 }
 
 export function isResultWebviewInboundMessage(value: unknown): value is ResultViewWebviewInboundMessage {
-  return !!value && typeof value === 'object' && 'type' in value;
+  if (!value || typeof value !== 'object' || !('type' in value)) {
+    return false;
+  }
+
+  const candidate = value as Record<string, unknown>;
+  const isFiniteNumber = (entry: unknown): entry is number =>
+    typeof entry === 'number' && Number.isFinite(entry);
+
+  switch (candidate.type) {
+    case 'ready':
+    case 'rerunQuery':
+    case 'switchConnection':
+    case 'copySelection':
+    case 'copyError':
+    case 'cancel':
+    case 'detach':
+      return true;
+    case 'requestPage':
+      return isFiniteNumber(candidate.pageIndex);
+    case 'setPageSize':
+      return isFiniteNumber(candidate.pageSize);
+    case 'setViewMode':
+      return typeof candidate.viewMode === 'string' && isResultViewMode(candidate.viewMode);
+    case 'toggleSort':
+      return isFiniteNumber(candidate.columnIndex);
+    case 'setFilter':
+      return isFiniteNumber(candidate.columnIndex) && typeof candidate.value === 'string';
+    case 'setSearch':
+      return typeof candidate.query === 'string';
+    case 'setChartType':
+      return typeof candidate.chartType === 'string' && isResultChartType(candidate.chartType);
+    case 'setChartMapping':
+      return (
+        (candidate.xColumnIndex === undefined || isFiniteNumber(candidate.xColumnIndex)) &&
+        (candidate.yColumnIndex === undefined || isFiniteNumber(candidate.yColumnIndex))
+      );
+    case 'selectCell':
+      return isFiniteNumber(candidate.rowIndex) && isFiniteNumber(candidate.columnIndex);
+    case 'copyText':
+      return typeof candidate.text === 'string' && (candidate.label === undefined || typeof candidate.label === 'string');
+    case 'export':
+      return candidate.format === 'csv' || candidate.format === 'json';
+    case 'exportChart':
+      return typeof candidate.dataUrl === 'string';
+    default:
+      return false;
+  }
 }
 
 export function buildDefaultExportUri(

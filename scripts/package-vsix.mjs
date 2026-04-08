@@ -31,11 +31,8 @@ if (!target || !outputArgument || outputArgument.startsWith('--')) {
 const outputPath = path.resolve(workspaceRoot, outputArgument);
 
 const nativeBinaryByTarget = {
-  'darwin-arm64': 'index.darwin-arm64.node',
   'darwin-x64': 'index.darwin-x64.node',
-  'linux-arm64': 'index.linux-arm64-gnu.node',
   'linux-x64': 'index.linux-x64-gnu.node',
-  'win32-arm64': 'index.win32-arm64-msvc.node',
   'win32-x64': 'index.win32-x64-msvc.node',
 };
 
@@ -86,7 +83,6 @@ try {
       '--out',
       outputPath,
       '--no-dependencies',
-      '--allow-missing-repository',
       '--skip-license',
     ],
     {

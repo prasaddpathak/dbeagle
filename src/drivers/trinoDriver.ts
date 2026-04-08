@@ -13,6 +13,7 @@ import type {
   TableInfo,
 } from './interfaces';
 import { executeTrinoQuery, streamTrinoQuery } from './trino/execution';
+import { requireTrinoConnectionConfig } from './trino/config';
 import { loadCatalogs, loadColumns, loadSchemaColumns, loadSchemas, loadTables } from './trino/metadata';
 import { buildHealthCheckSuccessMessage, type TrinoRuntimeState } from './trino/shared';
 import {
@@ -52,11 +53,12 @@ export class TrinoDriver implements DatabaseDriver {
   }
 
   async testConnection(config: ConnectionConfig): Promise<DriverHealthStatus> {
-    const state = createRuntimeState(config, this.id);
+    const trinoConfig = requireTrinoConnectionConfig(config);
+    const state = createRuntimeState(trinoConfig, this.id);
 
     try {
-      await runHealthCheck(state, config.timeoutSeconds);
-      return { ok: true, message: buildHealthCheckSuccessMessage(config) };
+      await runHealthCheck(state, trinoConfig.settings.timeoutSeconds);
+      return { ok: true, message: buildHealthCheckSuccessMessage(trinoConfig) };
     } catch (error) {
       return {
         ok: false,
@@ -136,10 +138,11 @@ export class TrinoDriver implements DatabaseDriver {
   }
 
   private async connectInternal(config: ConnectionConfig): Promise<DatabaseConnection> {
-    const state = createRuntimeState(config, this.id);
+    const trinoConfig = requireTrinoConnectionConfig(config);
+    const state = createRuntimeState(trinoConfig, this.id);
 
     try {
-      await runHealthCheck(state, config.timeoutSeconds);
+      await runHealthCheck(state, trinoConfig.settings.timeoutSeconds);
     } catch (error) {
       disposeRuntimeState(state);
       throw error;

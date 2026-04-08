@@ -179,13 +179,15 @@ mod tests {
 
     #[test]
     fn ignores_unsupported_placeholder_shapes() {
-        let parameters = extract_named_parameters(
-            "SELECT $customer_id, $1, :named, ?, $also_valid_2 FROM demo",
-        );
+        let parameters =
+            extract_named_parameters("SELECT $customer_id, $1, :named, ?, $also_valid_2 FROM demo");
 
         assert_eq!(parameters.len(), 2);
         assert_eq!(
-            parameters.iter().map(|parameter| parameter.name.as_str()).collect::<Vec<_>>(),
+            parameters
+                .iter()
+                .map(|parameter| parameter.name.as_str())
+                .collect::<Vec<_>>(),
             vec!["customer_id", "also_valid_2"]
         );
     }

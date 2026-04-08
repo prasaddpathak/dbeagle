@@ -8,6 +8,7 @@ import type {
   TableInfo,
 } from '../interfaces';
 import { escapeSqlIdentifier, escapeSqlString, inferTableType } from './shared';
+import { requireTrinoDatabaseConnection } from './config';
 
 type MetadataExecutor = (request: BoundedQueryRequest) => Promise<QueryResult>;
 
@@ -15,12 +16,13 @@ function buildMetadataRequest(
   connection: DatabaseConnection,
   sql: string,
 ): BoundedQueryRequest {
+  const trinoConnection = requireTrinoDatabaseConnection(connection);
   return {
     kind: 'bounded',
     sql,
     rowLimit: 10_000,
     purpose: 'metadata',
-    timeoutSeconds: connection.config.timeoutSeconds,
+    timeoutSeconds: trinoConnection.config.settings.timeoutSeconds,
   };
 }
 

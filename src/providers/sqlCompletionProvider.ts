@@ -15,6 +15,11 @@ import {
   workspace,
 } from 'vscode';
 
+import {
+  getDriverSqlDialect,
+  getSupportedSqlLanguageIds,
+  resolveSqlDialectForLanguageId,
+} from '../drivers/descriptors';
 import type { ConnectionManager } from '../managers/connectionManager';
 import type { DriverManager } from '../managers/driverManager';
 import { getSqlParserBinding } from '../sql/sqlParser';
@@ -28,7 +33,7 @@ import { SqlCompletionMetadataService } from './sqlCompletionMetadata';
 
 const COMPLETION_CONTEXT_DEBOUNCE_MS = 60;
 const MAX_COMPLETION_ITEMS = 200;
-const SUPPORTED_SQL_LANGUAGE_IDS = new Set(['sql', 'trino', 'postgres']);
+const SUPPORTED_SQL_LANGUAGE_IDS = new Set(getSupportedSqlLanguageIds());
 const IDENTIFIER_CHARACTER_PATTERN = /[A-Za-z0-9_$]/u;
 const AUTO_TRIGGER_CONTEXT_PATTERN =
   /\b(?:SELECT|FROM|JOIN|LEFT\s+JOIN|RIGHT\s+JOIN|INNER\s+JOIN|FULL\s+JOIN|FULL\s+OUTER\s+JOIN|CROSS\s+JOIN|NATURAL\s+JOIN|WHERE)$/iu;
@@ -131,10 +136,6 @@ function toReplacementRange(
   );
 }
 
-function resolveCompletionDialect(_document: TextDocument): SqlDialect {
-  return 'trino';
-}
-
 function isAutoTriggerWhitespace(text: string): boolean {
   return text.length > 0 && /^\s+$/u.test(text);
 }
@@ -215,6 +216,7 @@ export class SqlCompletionProvider extends Disposable implements CompletionItemP
   private readonly metadataService: SqlCompletionMetadataService;
   private readonly contextResolver: DebouncedCompletionContextResolver;
   private readonly parser: SqlParserBinding;
+  private lastMetadataErrorMessage: string | undefined;
 
   constructor(
     connectionManager: ConnectionManager,
@@ -251,7 +253,10 @@ export class SqlCompletionProvider extends Disposable implements CompletionItemP
 
     const sql = document.getText();
     const cursorOffset = document.offsetAt(position);
-    const dialect = resolveCompletionDialect(document);
+    const activeConnection = this.metadataService.getActiveConnection();
+    const dialect = activeConnection
+      ? getDriverSqlDialect(activeConnection.driver)
+      : resolveSqlDialectForLanguageId(document.languageId);
     const completionContext =
       (await this.contextResolver.resolve(document.uri.toString(), sql, cursorOffset, dialect, token)) ??
       createFallbackContext(sql, cursorOffset, dialect);
@@ -260,16 +265,23 @@ export class SqlCompletionProvider extends Disposable implements CompletionItemP
       return undefined;
     }
 
-    const activeConnection = this.metadataService.getActiveConnection();
     let defaultCatalog: string | undefined;
     let defaultSchema: string | undefined;
 
     if (activeConnection && shouldSyncCompletionMetadata(completionContext)) {
-      const defaults = await this.metadataService.ensureCompletionMetadata(activeConnection, {
-        includeColumns: shouldIncludeColumns(completionContext),
-      });
-      defaultCatalog = defaults.catalog;
-      defaultSchema = defaults.schema;
+      try {
+        const defaults = await this.metadataService.ensureCompletionMetadata(activeConnection, {
+          includeColumns: shouldIncludeColumns(completionContext),
+        });
+        this.lastMetadataErrorMessage = undefined;
+        defaultCatalog = defaults.catalog;
+        defaultSchema = defaults.schema;
+      } catch (error) {
+        if (!token.isCancellationRequested) {
+          this.reportMetadataError(error);
+        }
+        return undefined;
+      }
     }
 
     if (token.isCancellationRequested) {
@@ -338,7 +350,7 @@ export class SqlCompletionProvider extends Disposable implements CompletionItemP
       completionContext = this.parser.completionContext(
         sql,
         change.rangeOffset + change.text.length,
-        resolveCompletionDialect(event.document),
+        resolveSqlDialectForLanguageId(event.document.languageId),
       );
     } catch {
       return;
@@ -355,5 +367,18 @@ export class SqlCompletionProvider extends Disposable implements CompletionItemP
     // Text change events can arrive before VS Code updates the visible selection, so
     // triggering directly from the edit context is more reliable than checking the cursor.
     await commands.executeCommand('editor.action.triggerSuggest');
+  }
+
+  private reportMetadataError(error: unknown): void {
+    const message =
+      error instanceof Error
+        ? error.message
+        : 'DBeagle could not load SQL completion metadata.';
+    if (message === this.lastMetadataErrorMessage) {
+      return;
+    }
+
+    this.lastMetadataErrorMessage = message;
+    void window.showErrorMessage(message);
   }
 }

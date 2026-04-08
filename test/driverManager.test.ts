@@ -17,9 +17,11 @@ function createStoredConnection(overrides: Partial<import('../src/types/connecti
     id: 'stored-1',
     name: 'Warehouse',
     driver: 'trino' as const,
-    host: 'localhost',
-    port: 8080,
-    ssl: false,
+    settings: {
+      host: 'localhost',
+      port: 8080,
+      ssl: false,
+    },
     ...overrides,
   };
 }
@@ -28,13 +30,21 @@ function createRuntimeConnection(
   config: import('../src/drivers/interfaces').ConnectionConfig,
   overrides: Partial<DatabaseConnection> = {},
 ): DatabaseConnection {
+  const normalizedConfig =
+    config.driver === 'trino'
+      ? {
+          ...config,
+          settings: {
+            ...config.settings,
+            timeoutSeconds: config.settings.timeoutSeconds ?? 300,
+          },
+        }
+      : config;
+
   return {
     id: config.id,
     driver: config.driver,
-    config: {
-      ...config,
-      timeoutSeconds: config.timeoutSeconds ?? 300,
-    },
+    config: normalizedConfig,
     connectedAt: new Date(0).toISOString(),
     ...overrides,
   };
@@ -47,6 +57,12 @@ describe('DriverManager', () => {
   const testConnection = vi.fn();
   const execute = vi.fn();
   const stream = vi.fn();
+  const cancel = vi.fn();
+  const getCatalogs = vi.fn();
+  const getSchemas = vi.fn();
+  const getTables = vi.fn();
+  const getSchemaColumns = vi.fn();
+  const getColumns = vi.fn();
 
   beforeEach(() => {
     getPassword.mockReset();
@@ -55,6 +71,12 @@ describe('DriverManager', () => {
     testConnection.mockReset();
     execute.mockReset();
     stream.mockReset();
+    cancel.mockReset();
+    getCatalogs.mockReset();
+    getSchemas.mockReset();
+    getTables.mockReset();
+    getSchemaColumns.mockReset();
+    getColumns.mockReset();
 
     testConnection.mockResolvedValue({ ok: true });
     execute.mockResolvedValue({
@@ -71,6 +93,12 @@ describe('DriverManager', () => {
         isLast: true,
       };
     });
+    cancel.mockResolvedValue(undefined);
+    getCatalogs.mockResolvedValue([]);
+    getSchemas.mockResolvedValue([]);
+    getTables.mockResolvedValue([]);
+    getSchemaColumns.mockResolvedValue([]);
+    getColumns.mockResolvedValue([]);
   });
 
   function createManager(driver: DatabaseDriver): DriverManager {
@@ -95,12 +123,12 @@ describe('DriverManager', () => {
       stream: async function* (connection, request) {
         yield* stream(connection, request);
       },
-      cancel: async () => undefined,
-      getCatalogs: async () => [],
-      getSchemas: async () => [],
-      getTables: async () => [],
-      getSchemaColumns: async () => [],
-      getColumns: async () => [],
+      cancel: async (connection, queryId) => cancel(connection, queryId),
+      getCatalogs: async (connection) => getCatalogs(connection),
+      getSchemas: async (connection, catalog) => getSchemas(connection, catalog),
+      getTables: async (connection, catalog, schema) => getTables(connection, catalog, schema),
+      getSchemaColumns: async (connection, catalog, schema) => getSchemaColumns(connection, catalog, schema),
+      getColumns: async (connection, catalog, schema, table) => getColumns(connection, catalog, schema, table),
     };
   }
 
@@ -128,20 +156,31 @@ describe('DriverManager', () => {
     await manager.testConnection({
       ...storedConnection,
       password: 'secret',
-      timeoutSeconds: undefined,
+      settings: {
+        ...storedConnection.settings,
+        timeoutSeconds: undefined,
+      },
     });
 
     expect(testConnection).toHaveBeenCalledWith(
       expect.objectContaining({
         id: 'stored-1',
-        timeoutSeconds: 300,
+        settings: expect.objectContaining({
+          timeoutSeconds: 300,
+        }),
       }),
     );
   });
 
   it('disconnects and reconnects when the resolved config changes', async () => {
     const initialStoredConnection = createStoredConnection();
-    const updatedStoredConnection = createStoredConnection({ host: 'remote.example.com' });
+    const updatedStoredConnection = createStoredConnection({
+      settings: {
+        host: 'remote.example.com',
+        port: 8080,
+        ssl: false,
+      },
+    });
     const initialConfig = { ...initialStoredConnection, password: 'secret' };
     const updatedConfig = { ...updatedStoredConnection, password: 'secret' };
     const initialRuntimeConnection = createRuntimeConnection(initialConfig, { connectedAt: new Date(0).toISOString() });
@@ -159,81 +198,54 @@ describe('DriverManager', () => {
     expect(reconnected).toBe(updatedRuntimeConnection);
   });
 
-  it('reconnects and retries bounded work after a transient failure', async () => {
+  it('surfaces bounded work failures without retrying', async () => {
     const storedConnection = createStoredConnection();
     const resolvedConfig = { ...storedConnection, password: 'secret' };
-    const firstRuntimeConnection = createRuntimeConnection(resolvedConfig, {
-      connectedAt: new Date(0).toISOString(),
-    });
-    const secondRuntimeConnection = createRuntimeConnection(resolvedConfig, {
-      connectedAt: new Date(1).toISOString(),
-    });
-    const retryableError = Object.assign(new Error('socket hang up'), { code: 'ECONNRESET' });
-    const expectedResult = {
-      columns: [{ name: 'value' }],
-      rows: [[1]],
-      rowCount: 1,
-      truncated: false,
-    };
+    const runtimeConnection = createRuntimeConnection(resolvedConfig);
+    const connectionError = new Error('socket hang up');
 
     getPassword.mockResolvedValue('secret');
-    connect.mockResolvedValueOnce(firstRuntimeConnection).mockResolvedValueOnce(secondRuntimeConnection);
-    execute.mockRejectedValueOnce(retryableError).mockResolvedValueOnce(expectedResult);
+    connect.mockResolvedValue(runtimeConnection);
+    execute.mockRejectedValueOnce(connectionError);
     const manager = createManager(createDriver());
 
-    const result = await manager.execute(storedConnection, {
-      kind: 'bounded',
-      sql: 'SELECT 1',
-      rowLimit: 1,
-      purpose: 'preview',
-    });
-
-    expect(result).toEqual(expectedResult);
-    expect(connect).toHaveBeenCalledTimes(2);
-    expect(disconnect).toHaveBeenCalledWith(firstRuntimeConnection);
+    await expect(
+      manager.execute(storedConnection, {
+        kind: 'bounded',
+        sql: 'SELECT 1',
+        rowLimit: 1,
+        purpose: 'preview',
+      }),
+    ).rejects.toThrow('socket hang up');
+    expect(connect).toHaveBeenCalledTimes(1);
+    expect(disconnect).not.toHaveBeenCalled();
   });
 
-  it('retries a stream once when the transient failure happens before the first page', async () => {
+  it('surfaces stream failures without retrying', async () => {
     const storedConnection = createStoredConnection();
     const resolvedConfig = { ...storedConnection, password: 'secret' };
-    const firstRuntimeConnection = createRuntimeConnection(resolvedConfig, {
-      connectedAt: new Date(0).toISOString(),
-    });
-    const secondRuntimeConnection = createRuntimeConnection(resolvedConfig, {
-      connectedAt: new Date(1).toISOString(),
-    });
-    const retryableError = Object.assign(new Error('socket hang up'), { code: 'ECONNRESET' });
-    const expectedPage = {
-      columns: [{ name: 'value' }],
-      rows: [[1]],
-      pageNumber: 0,
-      isLast: true,
-    };
+    const runtimeConnection = createRuntimeConnection(resolvedConfig);
+    const connectionError = new Error('socket hang up');
 
     getPassword.mockResolvedValue('secret');
-    connect.mockResolvedValueOnce(firstRuntimeConnection).mockResolvedValueOnce(secondRuntimeConnection);
-    stream
-      .mockImplementationOnce(async function* () {
-        yield* [];
-        throw retryableError;
-      })
-      .mockImplementationOnce(async function* () {
-        yield expectedPage;
-      });
+    connect.mockResolvedValue(runtimeConnection);
+    stream.mockImplementationOnce(async function* () {
+      yield* [];
+      throw connectionError;
+    });
     const manager = createManager(createDriver());
 
-    const pages = [];
-    for await (const page of manager.stream(storedConnection, {
-      kind: 'stream',
-      sql: 'SELECT 1',
-      pageSize: 1,
-    })) {
-      pages.push(page);
-    }
-
-    expect(pages).toEqual([expectedPage]);
-    expect(connect).toHaveBeenCalledTimes(2);
-    expect(disconnect).toHaveBeenCalledWith(firstRuntimeConnection);
+    await expect(async () => {
+      for await (const page of manager.stream(storedConnection, {
+        kind: 'stream',
+        sql: 'SELECT 1',
+        pageSize: 1,
+      })) {
+        void page;
+      }
+    }).rejects.toThrow('socket hang up');
+    expect(connect).toHaveBeenCalledTimes(1);
+    expect(disconnect).not.toHaveBeenCalled();
   });
 
   it('does not restart a stream after it has already yielded rows', async () => {
@@ -268,5 +280,79 @@ describe('DriverManager', () => {
     }).rejects.toThrow('socket hang up');
     expect(connect).toHaveBeenCalledTimes(1);
     expect(disconnect).not.toHaveBeenCalled();
+  });
+
+  it('reuses one runtime connection for metadata delegation and cancellation', async () => {
+    const storedConnection = createStoredConnection();
+    const resolvedConfig = { ...storedConnection, password: 'secret' };
+    const runtimeConnection = createRuntimeConnection(resolvedConfig);
+
+    getPassword.mockResolvedValue('secret');
+    connect.mockResolvedValue(runtimeConnection);
+    getCatalogs.mockResolvedValue([{ name: 'sales' }]);
+    getSchemas.mockResolvedValue([{ catalog: 'sales', name: 'analytics' }]);
+    getTables.mockResolvedValue([{ catalog: 'sales', schema: 'analytics', name: 'orders', type: 'table' }]);
+    getSchemaColumns.mockResolvedValue([
+      { catalog: 'sales', schema: 'analytics', table: 'orders', name: 'order_id', type: 'bigint' },
+    ]);
+    getColumns.mockResolvedValue([
+      { catalog: 'sales', schema: 'analytics', table: 'orders', name: 'order_id', type: 'bigint' },
+    ]);
+    const manager = createManager(createDriver());
+
+    await expect(manager.getCatalogs(storedConnection)).resolves.toEqual([{ name: 'sales' }]);
+    await expect(manager.getSchemas(storedConnection, 'sales')).resolves.toEqual([
+      { catalog: 'sales', name: 'analytics' },
+    ]);
+    await expect(manager.getTables(storedConnection, 'sales', 'analytics')).resolves.toEqual([
+      { catalog: 'sales', schema: 'analytics', name: 'orders', type: 'table' },
+    ]);
+    await expect(manager.getSchemaColumns(storedConnection, 'sales', 'analytics')).resolves.toEqual([
+      { catalog: 'sales', schema: 'analytics', table: 'orders', name: 'order_id', type: 'bigint' },
+    ]);
+    await expect(manager.getColumns(storedConnection, 'sales', 'analytics', 'orders')).resolves.toEqual([
+      { catalog: 'sales', schema: 'analytics', table: 'orders', name: 'order_id', type: 'bigint' },
+    ]);
+
+    await manager.cancel(storedConnection, 'query-1');
+    await manager.disconnect(storedConnection);
+
+    expect(connect).toHaveBeenCalledTimes(1);
+    expect(getCatalogs).toHaveBeenCalledWith(runtimeConnection);
+    expect(getSchemas).toHaveBeenCalledWith(runtimeConnection, 'sales');
+    expect(getTables).toHaveBeenCalledWith(runtimeConnection, 'sales', 'analytics');
+    expect(getSchemaColumns).toHaveBeenCalledWith(runtimeConnection, 'sales', 'analytics');
+    expect(getColumns).toHaveBeenCalledWith(runtimeConnection, 'sales', 'analytics', 'orders');
+    expect(cancel).toHaveBeenCalledWith(runtimeConnection, 'query-1');
+    expect(disconnect).toHaveBeenCalledWith(runtimeConnection);
+  });
+
+  it('normalizes bounded and streaming request helpers', () => {
+    const manager = createManager(createDriver());
+
+    expect(
+      manager.createBoundedQueryRequest('SELECT 1', {
+        rowLimit: 0,
+        purpose: 'preview',
+      }),
+    ).toEqual({
+      kind: 'bounded',
+      sql: 'SELECT 1',
+      rowLimit: 1,
+      purpose: 'preview',
+      timeoutSeconds: undefined,
+    });
+
+    expect(
+      manager.createStreamQueryRequest('SELECT 2', {
+        pageSize: 0,
+      }),
+    ).toEqual({
+      kind: 'stream',
+      sql: 'SELECT 2',
+      pageSize: 1,
+      timeoutSeconds: 300,
+      abortSignal: undefined,
+    });
   });
 });

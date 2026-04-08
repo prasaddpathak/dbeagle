@@ -1,4 +1,5 @@
 import { getConfiguration } from '../config';
+import { getDriverDisplayName } from '../drivers/descriptors';
 import type { DriverRegistry } from '../drivers/registry';
 import type {
   BoundedQueryRequest,
@@ -15,32 +16,10 @@ import type {
   StreamQueryRequest,
   TableInfo,
 } from '../drivers/interfaces';
-import { getDriverDisplayName } from '../drivers/interfaces';
 import { normalizeConnectionSchemaSelections } from '../metadata/schemaScope';
 import { ConnectionManager } from './connectionManager';
 import type { StoredConnectionConfig } from '../types/connections';
-
-const TRANSIENT_CONNECTION_ERROR_CODES = new Set([
-  'ECONNRESET',
-  'ECONNREFUSED',
-  'EPIPE',
-  'ETIMEDOUT',
-  'ESOCKETTIMEDOUT',
-  'UND_ERR_CONNECT_TIMEOUT',
-  'UND_ERR_SOCKET',
-]);
-
-const TRANSIENT_CONNECTION_ERROR_PATTERNS = [
-  /\b(?:socket hang up|network error|network interruption)\b/i,
-  /\b(?:connection (?:closed|lost|reset|refused|terminated))\b/i,
-  /\b(?:ECONNRESET|ECONNREFUSED|EPIPE|ETIMEDOUT|ESOCKETTIMEDOUT|UND_ERR_CONNECT_TIMEOUT|UND_ERR_SOCKET)\b/i,
-  /\bno active .+ runtime exists\b/i,
-];
-
-const NON_RETRYABLE_CONNECTION_ERROR_PATTERNS = [
-  /\bcancelled\b/i,
-  /\bexceeded the configured timeout\b/i,
-];
+import { isTrinoConnectionConfig } from '../types/connections';
 
 function normalizeRecord(value: Record<string, string> | undefined): Record<string, string> | undefined {
   if (!value) {
@@ -55,85 +34,35 @@ function normalizeRecord(value: Record<string, string> | undefined): Record<stri
     }, {});
 }
 
-function getConnectionSignature(connection: ConnectionConfig): string {
-  // Keep this list explicit so unrelated config growth does not churn connection reuse;
-  // add new connection-shaping fields here when ConnectionConfig changes.
-  return JSON.stringify({
+function normalizeConnectionSignatureConfig(connection: ConnectionConfig): unknown {
+  if (!isTrinoConnectionConfig(connection)) {
+    return {
+      ...connection,
+      settings: Object.keys(connection.settings)
+        .sort()
+        .reduce<Record<string, unknown>>((normalized, key) => {
+          normalized[key] = connection.settings[key];
+          return normalized;
+        }, {}),
+    };
+  }
+
+  return {
     id: connection.id,
     name: connection.name,
     driver: connection.driver,
-    host: connection.host,
-    port: connection.port,
-    catalog: connection.catalog,
-    schema: connection.schema,
     activeSchemas: normalizeConnectionSchemaSelections(connection.activeSchemas),
-    user: connection.user,
     password: connection.password,
-    ssl: connection.ssl,
-    timeoutSeconds: connection.timeoutSeconds,
-    headers: normalizeRecord(connection.headers),
-    properties: normalizeRecord(connection.properties),
-  });
+    settings: {
+      ...connection.settings,
+      headers: normalizeRecord(connection.settings.headers),
+      properties: normalizeRecord(connection.settings.properties),
+    },
+  };
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null;
-}
-
-function getErrorChain(error: unknown): readonly unknown[] {
-  const seen = new Set<unknown>();
-  const chain: unknown[] = [];
-  let current: unknown = error;
-
-  while (current !== undefined && !seen.has(current)) {
-    chain.push(current);
-    seen.add(current);
-
-    if (!isRecord(current) || !('cause' in current)) {
-      break;
-    }
-
-    current = current.cause;
-  }
-
-  return chain;
-}
-
-function getErrorCode(error: unknown): string | undefined {
-  return isRecord(error) && typeof error.code === 'string' ? error.code.toUpperCase() : undefined;
-}
-
-function getErrorMessage(error: unknown): string | undefined {
-  if (error instanceof Error) {
-    return error.message;
-  }
-
-  return typeof error === 'string' ? error : undefined;
-}
-
-function isTransientConnectionError(error: unknown): boolean {
-  const errorChain = getErrorChain(error);
-
-  for (const candidate of errorChain) {
-    const message = getErrorMessage(candidate);
-    if (message && NON_RETRYABLE_CONNECTION_ERROR_PATTERNS.some((pattern) => pattern.test(message))) {
-      return false;
-    }
-  }
-
-  for (const candidate of errorChain) {
-    const code = getErrorCode(candidate);
-    if (code && TRANSIENT_CONNECTION_ERROR_CODES.has(code)) {
-      return true;
-    }
-
-    const message = getErrorMessage(candidate);
-    if (message && TRANSIENT_CONNECTION_ERROR_PATTERNS.some((pattern) => pattern.test(message))) {
-      return true;
-    }
-  }
-
-  return false;
+function getConnectionSignature(connection: ConnectionConfig): string {
+  return JSON.stringify(normalizeConnectionSignatureConfig(connection));
 }
 
 export class DriverManager {
@@ -165,22 +94,26 @@ export class DriverManager {
     return getDriverDisplayName(driverId);
   }
 
-  private withResolvedTimeout<T extends { readonly timeoutSeconds?: number }>(
-    connection: T,
-  ): T & { readonly timeoutSeconds: number } {
-    const configuration = getConfiguration();
+  private withResolvedTimeout(connection: ConnectionConfig): ConnectionConfig {
+    if (!isTrinoConnectionConfig(connection)) {
+      return connection;
+    }
 
+    const configuration = getConfiguration();
     return {
       ...connection,
-      timeoutSeconds: connection.timeoutSeconds ?? configuration.queryTimeoutSeconds,
+      settings: {
+        ...connection.settings,
+        timeoutSeconds: connection.settings.timeoutSeconds ?? configuration.queryTimeoutSeconds,
+      },
     };
   }
 
   async resolveConnectionConfig(connection: StoredConnectionConfig): Promise<ConnectionConfig> {
-    return {
-      ...this.withResolvedTimeout(connection),
+    return this.withResolvedTimeout({
+      ...connection,
       password: await this.connectionManager.getPassword(connection.id),
-    };
+    });
   }
 
   async testConnection(connection: ConnectionConfig): Promise<DriverHealthStatus> {
@@ -213,9 +146,9 @@ export class DriverManager {
   }
 
   async execute(connection: StoredConnectionConfig, request: BoundedQueryRequest): Promise<QueryResult> {
-    return this.withAutoReconnect(connection, async (runtimeConnection, driver) =>
-      driver.execute(runtimeConnection, request),
-    );
+    const driver = this.requireDriver(connection);
+    const runtimeConnection = await this.ensureConnected(connection);
+    return driver.execute(runtimeConnection, request);
   }
 
   async *stream(
@@ -223,29 +156,8 @@ export class DriverManager {
     request: StreamQueryRequest,
   ): AsyncIterable<QueryResultPage> {
     const driver = this.requireDriver(connection);
-    let retried = false;
-
-    while (true) {
-      let emittedAnyPage = false;
-
-      try {
-        const runtimeConnection = await this.ensureConnected(connection);
-
-        for await (const page of driver.stream(runtimeConnection, request)) {
-          emittedAnyPage = true;
-          yield page;
-        }
-
-        return;
-      } catch (error) {
-        if (retried || emittedAnyPage || !isTransientConnectionError(error)) {
-          throw error;
-        }
-
-        retried = true;
-        await this.disconnect(connection);
-      }
-    }
+    const runtimeConnection = await this.ensureConnected(connection);
+    yield* driver.stream(runtimeConnection, request);
   }
 
   async disconnect(connection: Pick<StoredConnectionConfig, 'id' | 'driver'>): Promise<void> {
@@ -272,15 +184,15 @@ export class DriverManager {
   }
 
   async getCatalogs(connection: StoredConnectionConfig): Promise<readonly CatalogInfo[]> {
-    return this.withAutoReconnect(connection, async (runtimeConnection, driver) =>
-      driver.getCatalogs(runtimeConnection),
-    );
+    const driver = this.requireDriver(connection);
+    const runtimeConnection = await this.ensureConnected(connection);
+    return driver.getCatalogs(runtimeConnection);
   }
 
   async getSchemas(connection: StoredConnectionConfig, catalog: string): Promise<readonly SchemaInfo[]> {
-    return this.withAutoReconnect(connection, async (runtimeConnection, driver) =>
-      driver.getSchemas(runtimeConnection, catalog),
-    );
+    const driver = this.requireDriver(connection);
+    const runtimeConnection = await this.ensureConnected(connection);
+    return driver.getSchemas(runtimeConnection, catalog);
   }
 
   async getTables(
@@ -288,9 +200,9 @@ export class DriverManager {
     catalog: string,
     schema: string,
   ): Promise<readonly TableInfo[]> {
-    return this.withAutoReconnect(connection, async (runtimeConnection, driver) =>
-      driver.getTables(runtimeConnection, catalog, schema),
-    );
+    const driver = this.requireDriver(connection);
+    const runtimeConnection = await this.ensureConnected(connection);
+    return driver.getTables(runtimeConnection, catalog, schema);
   }
 
   async getSchemaColumns(
@@ -298,9 +210,9 @@ export class DriverManager {
     catalog: string,
     schema: string,
   ): Promise<readonly ColumnInfo[]> {
-    return this.withAutoReconnect(connection, async (runtimeConnection, driver) =>
-      driver.getSchemaColumns(runtimeConnection, catalog, schema),
-    );
+    const driver = this.requireDriver(connection);
+    const runtimeConnection = await this.ensureConnected(connection);
+    return driver.getSchemaColumns(runtimeConnection, catalog, schema);
   }
 
   async getColumns(
@@ -309,9 +221,9 @@ export class DriverManager {
     schema: string,
     table: string,
   ): Promise<readonly ColumnInfo[]> {
-    return this.withAutoReconnect(connection, async (runtimeConnection, driver) =>
-      driver.getColumns(runtimeConnection, catalog, schema, table),
-    );
+    const driver = this.requireDriver(connection);
+    const runtimeConnection = await this.ensureConnected(connection);
+    return driver.getColumns(runtimeConnection, catalog, schema, table);
   }
 
   createBoundedQueryRequest(
@@ -348,27 +260,5 @@ export class DriverManager {
       timeoutSeconds: options.timeoutSeconds ?? configuration.queryTimeoutSeconds,
       abortSignal: options.abortSignal,
     };
-  }
-
-  private async withAutoReconnect<T>(
-    connection: StoredConnectionConfig,
-    operation: (runtimeConnection: DatabaseConnection, driver: DatabaseDriver) => Promise<T>,
-  ): Promise<T> {
-    const driver = this.requireDriver(connection);
-    let retried = false;
-
-    while (true) {
-      try {
-        const runtimeConnection = await this.ensureConnected(connection);
-        return await operation(runtimeConnection, driver);
-      } catch (error) {
-        if (retried || !isTransientConnectionError(error)) {
-          throw error;
-        }
-
-        retried = true;
-        await this.disconnect(connection);
-      }
-    }
   }
 }

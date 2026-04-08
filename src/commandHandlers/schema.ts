@@ -4,6 +4,11 @@ import { getConfiguration } from '../config';
 import { COMMANDS, VIEW_IDS } from '../constants';
 import { normalizeConnectionSchemaSelections } from '../metadata/schemaScope';
 import {
+  getConnectionCatalog,
+  getConnectionSchema,
+  getConnectionTimeoutSeconds,
+} from '../types/connections';
+import {
   buildQualifiedTableName,
   formatDuration,
   formatPreview,
@@ -36,8 +41,10 @@ export function registerSchemaCommands(
             title: `Loading schemas for ${connection.name}`,
           },
           async () => {
-            const catalogs = connection.catalog
-              ? [{ name: connection.catalog }]
+            const defaultCatalog = getConnectionCatalog(connection);
+            const defaultSchema = getConnectionSchema(connection);
+            const catalogs = defaultCatalog
+              ? [{ name: defaultCatalog }]
               : await driverManager.getCatalogs(connection);
 
             const schemaGroups = await Promise.all(
@@ -52,8 +59,8 @@ export function registerSchemaCommands(
                 label: schema.name,
                 description: catalog,
                 detail:
-                  connection.catalog === catalog
-                    ? connection.schema === schema.name
+                  defaultCatalog === catalog
+                    ? defaultSchema === schema.name
                       ? 'Default catalog and schema'
                       : 'Default catalog'
                     : undefined,
@@ -147,7 +154,7 @@ export function registerSchemaCommands(
               driverManager.createBoundedQueryRequest(previewSql, {
                 rowLimit: 100,
                 purpose: 'preview',
-                timeoutSeconds: connection.timeoutSeconds ?? getConfiguration().queryTimeoutSeconds,
+                timeoutSeconds: getConnectionTimeoutSeconds(connection) ?? getConfiguration().queryTimeoutSeconds,
               }),
             ),
         );
@@ -209,7 +216,8 @@ export function registerSchemaCommands(
                     ),
                   )
                 : catalogs;
-            const selectedCatalog = activeConnection.catalog ?? scopedCatalogs[0]?.name ?? catalogs[0]?.name;
+            const selectedCatalog =
+              getConnectionCatalog(activeConnection) ?? scopedCatalogs[0]?.name ?? catalogs[0]?.name;
 
             progress.report({
               message: `Loaded ${scopedCatalogs.length} catalog${scopedCatalogs.length === 1 ? '' : 's'}`,
@@ -237,7 +245,8 @@ export function registerSchemaCommands(
                     ),
                   )
                 : schemas;
-            const selectedSchema = activeConnection.schema ?? scopedSchemas[0]?.name ?? schemas[0]?.name;
+            const selectedSchema =
+              getConnectionSchema(activeConnection) ?? scopedSchemas[0]?.name ?? schemas[0]?.name;
 
             progress.report({
               message: `${selectedCatalog}: ${scopedSchemas.length} schema${scopedSchemas.length === 1 ? '' : 's'}`,

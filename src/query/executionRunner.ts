@@ -4,6 +4,7 @@ import type { DBeagleConfiguration } from '../config';
 import type { DriverManager } from '../managers/driverManager';
 import type { ResultViewManager } from '../results/resultViewManager';
 import type { StoredConnectionConfig } from '../types/connections';
+import { getConnectionTimeoutSeconds } from '../types/connections';
 import { statementLabel } from './text';
 import type { QueryExecutionStatementPlan, QueryExecutionStatementResult } from './types';
 
@@ -80,7 +81,7 @@ export async function runStatementExecution(options: {
 
       const request = options.driverManager.createStreamQueryRequest(statement.fragment.text, {
         pageSize: options.configuration.resultGridPageSize,
-        timeoutSeconds: options.connection.timeoutSeconds ?? options.configuration.queryTimeoutSeconds,
+        timeoutSeconds: getConnectionTimeoutSeconds(options.connection) ?? options.configuration.queryTimeoutSeconds,
         abortSignal: statementAbortController.signal,
       });
 

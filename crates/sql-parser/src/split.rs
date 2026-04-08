@@ -154,6 +154,9 @@ mod tests {
 
         assert_eq!(statements.len(), 2);
         assert_eq!(statements[0].text, "SELECT 1");
-        assert_eq!(statements[1].text, "/* outer /* inner */ still comment */ SELECT 2");
+        assert_eq!(
+            statements[1].text,
+            "/* outer /* inner */ still comment */ SELECT 2"
+        );
     }
 }

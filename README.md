@@ -40,7 +40,8 @@ More specifically, it is for people who already work in VS Code and regularly ne
 
 The current product scope is intentionally narrow and focused:
 
-- Trino-first connection management with secure credential storage
+- driver-shaped connection management with secure credential storage
+- one shipped runtime driver today: Trino
 - SQL execution from the active editor or selection
 - read-only query validation before execution
 - streamed result ingestion with paging, search, filtering, sorting, and export
@@ -48,6 +49,7 @@ The current product scope is intentionally narrow and focused:
 - result views that stay attached to the editor or detach into their own panel
 - charting for finalized result sets
 - query cancellation, execution timing, and diagnostics
+- fail-loudly runtime behavior with no compatibility shims, silent retries, or manual/static runtime data
 
 ## What DBeagle Is Not
 
@@ -76,10 +78,12 @@ If you want the implementation details, see [DESIGN.md](./DESIGN.md).
 
 V1 is intentionally constrained:
 
-- one shipped driver: Trino
+- one shipped driver implementation: Trino
+- shared driver descriptors and persisted connection models are already generalized for future engines
 - parser dialects focused on `trino` and `ansi`
 - read-only exploration over administration
 - one primary result surface: grid first, charts after finalization
+- no backward-compatibility readers, compatibility aliases, or fail-soft runtime fallbacks
 
 That narrow scope is what makes the positioning and product behavior coherent.
 
@@ -107,7 +111,8 @@ See [TESTING.md](./TESTING.md) for validation policy and benchmark budgets.
 
 - `npm run package:vsix -- --target <target> --output <path>`
 - CI validates every change.
-- Tagged releases package platform-specific VSIX artifacts.
+- Tagged releases currently package `darwin-x64`, `linux-x64`, and `win32-x64` VSIX artifacts.
+- Local source builds still load the exact host-native binary when that binary has been built into `native/`.
 
 ## Roadmap
 

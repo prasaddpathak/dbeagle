@@ -24,6 +24,7 @@ import {
   withClientTimeout,
   withClientTimeoutStream,
 } from './runtime';
+import { requireTrinoDatabaseConnection } from './config';
 
 export async function executeTrinoQuery(options: {
   readonly state: TrinoRuntimeState;
@@ -31,14 +32,15 @@ export async function executeTrinoQuery(options: {
   readonly request: BoundedQueryRequest;
   readonly cancelQuery: (queryId: string) => Promise<void>;
 }): Promise<QueryResult> {
-  const timeoutSeconds = options.request.timeoutSeconds ?? options.connection.config.timeoutSeconds;
+  const connection = requireTrinoDatabaseConnection(options.connection);
+  const timeoutSeconds = options.request.timeoutSeconds ?? connection.config.settings.timeoutSeconds;
   const querySql =
     options.request.purpose === 'preview' || options.request.purpose === 'chart'
       ? buildLimitedSql(options.request.sql, options.request.rowLimit)
       : options.request.sql;
 
   return withClientTimeout(options.state, timeoutSeconds, async () => {
-    const iterator = await options.state.client.query(buildQuery(options.connection.config, querySql));
+    const iterator = await options.state.client.query(buildQuery(connection.config, querySql));
     const lifecycle = createQueryLifecycle(undefined, timeoutSeconds);
     const columnsFallback: QueryResult['columns'] = [];
     const rows: (readonly unknown[])[] = [];
@@ -99,9 +101,10 @@ export async function* streamTrinoQuery(options: {
   readonly request: StreamQueryRequest;
   readonly cancelQuery: (queryId: string) => Promise<void>;
 }): AsyncGenerator<QueryResultPage> {
-  const timeoutSeconds = options.request.timeoutSeconds ?? options.connection.config.timeoutSeconds;
+  const connection = requireTrinoDatabaseConnection(options.connection);
+  const timeoutSeconds = options.request.timeoutSeconds ?? connection.config.settings.timeoutSeconds;
   const streamPages = async function* (): AsyncGenerator<QueryResultPage> {
-    const iterator = await options.state.client.query(buildQuery(options.connection.config, options.request.sql));
+    const iterator = await options.state.client.query(buildQuery(connection.config, options.request.sql));
     const lifecycle = createQueryLifecycle(options.request.abortSignal, timeoutSeconds);
     const bufferedRows: (readonly unknown[])[] = [];
     let columns: QueryResult['columns'] = [];
@@ -174,10 +177,10 @@ export async function* streamTrinoQuery(options: {
         yield toPage(
           pageNumber,
           columns,
-          [...bufferedRows],
-          true,
-          {
-            id: lastResult?.id ?? lifecycle.queryId ?? options.connection.id,
+            [...bufferedRows],
+            true,
+            {
+            id: lastResult?.id ?? lifecycle.queryId ?? connection.id,
             stats: lastResult?.stats,
           },
         );

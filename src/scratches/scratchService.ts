@@ -1,4 +1,4 @@
-import { mkdir, readdir, rename, stat, unlink, writeFile } from 'node:fs/promises';
+import { readdir, rename, stat, unlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 
 import {
@@ -15,7 +15,22 @@ import {
 
 const SCRATCH_DIRECTORY_NAME = 'scratches';
 const SCRATCH_RECENCY_KEY = 'dbeagle.scratchRecency';
-const SCRATCH_FILE_EXTENSION = '.sql';
+export {
+  describeScratchActivity,
+  formatScratchTimestamp,
+} from './scratchPresentation';
+import {
+  compareScratchEntries,
+} from './scratchPresentation';
+import {
+  SCRATCH_FILE_EXTENSION,
+  buildNextScratchPath,
+  ensureScratchRoot,
+  isScratchUriForRoot,
+  normalizeScratchFileName,
+  pathExists,
+  toScratchMetadataKey,
+} from './scratchPaths';
 
 type ScratchRecencyMap = Record<string, string>;
 
@@ -25,39 +40,6 @@ export interface ScratchEntry {
   readonly relativePath: string;
   readonly modifiedAt: string;
   readonly lastOpenedAt?: string;
-}
-
-export function compareScratchEntries(left: ScratchEntry, right: ScratchEntry): number {
-  const leftOpenedAt = parseTimestamp(left.lastOpenedAt);
-  const rightOpenedAt = parseTimestamp(right.lastOpenedAt);
-  if (leftOpenedAt !== rightOpenedAt) {
-    return rightOpenedAt - leftOpenedAt;
-  }
-
-  const leftModifiedAt = parseTimestamp(left.modifiedAt);
-  const rightModifiedAt = parseTimestamp(right.modifiedAt);
-  if (leftModifiedAt !== rightModifiedAt) {
-    return rightModifiedAt - leftModifiedAt;
-  }
-
-  return left.fileName.localeCompare(right.fileName);
-}
-
-export function formatScratchTimestamp(value: string | undefined): string {
-  const date = value ? new Date(value) : undefined;
-  if (!date || Number.isNaN(date.getTime())) {
-    return 'unknown';
-  }
-
-  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`;
-}
-
-export function describeScratchActivity(entry: Pick<ScratchEntry, 'lastOpenedAt' | 'modifiedAt'>): string {
-  if (entry.lastOpenedAt) {
-    return `Opened ${formatScratchTimestamp(entry.lastOpenedAt)}`;
-  }
-
-  return `Modified ${formatScratchTimestamp(entry.modifiedAt)}`;
 }
 
 export class ScratchService extends Disposable {
@@ -101,24 +83,12 @@ export class ScratchService extends Disposable {
   }
 
   isScratchUri(uri: Uri): boolean {
-    if (typeof uri.fsPath !== 'string' || uri.fsPath.length === 0) {
-      return false;
-    }
-
-    const relativePath = path.relative(
-      path.normalize(this.scratchRootUri.fsPath),
-      path.normalize(uri.fsPath),
-    );
-    if (!relativePath || relativePath.startsWith('..') || path.isAbsolute(relativePath)) {
-      return false;
-    }
-
-    return normalizeRelativePath(relativePath).toLowerCase().endsWith(SCRATCH_FILE_EXTENSION);
+    return isScratchUriForRoot(this.scratchRootUri, uri);
   }
 
   async createScratch(): Promise<Uri> {
-    await this.ensureScratchRoot();
-    const scratchUri = Uri.file(await this.buildNextScratchPath());
+    await ensureScratchRoot(this.scratchRootUri);
+    const scratchUri = Uri.file(await buildNextScratchPath(this.scratchRootUri));
     await writeFile(scratchUri.fsPath, '', 'utf8');
     this.onDidChangeScratchesEmitter.fire();
     await this.openScratch(scratchUri);
@@ -131,7 +101,7 @@ export class ScratchService extends Disposable {
   }
 
   async revealScratchFolder(): Promise<void> {
-    await this.ensureScratchRoot();
+    await ensureScratchRoot(this.scratchRootUri);
     await commands.executeCommand('revealFileInOS', this.scratchRootUri);
   }
 
@@ -146,7 +116,7 @@ export class ScratchService extends Disposable {
     await unlink(uri.fsPath);
 
     const metadata = await this.loadRecencyMetadata();
-    const key = this.toMetadataKey(uri);
+    const key = toScratchMetadataKey(this.scratchRootUri, uri);
     if (metadata[key]) {
       delete metadata[key];
       await this.context.globalState.update(SCRATCH_RECENCY_KEY, metadata);
@@ -177,8 +147,8 @@ export class ScratchService extends Disposable {
     await rename(uri.fsPath, nextUri.fsPath);
 
     const metadata = await this.loadRecencyMetadata();
-    const oldKey = this.toMetadataKey(uri);
-    const newKey = this.toMetadataKey(nextUri);
+    const oldKey = toScratchMetadataKey(this.scratchRootUri, uri);
+    const newKey = toScratchMetadataKey(this.scratchRootUri, nextUri);
     if (metadata[oldKey]) {
       metadata[newKey] = metadata[oldKey];
       delete metadata[oldKey];
@@ -190,7 +160,7 @@ export class ScratchService extends Disposable {
   }
 
   async listScratches(): Promise<ScratchEntry[]> {
-    await this.ensureScratchRoot();
+    await ensureScratchRoot(this.scratchRootUri);
     const metadata = await this.loadRecencyMetadata();
     const entries = await readdir(this.scratchRootUri.fsPath, { withFileTypes: true });
     const scratchFiles = entries
@@ -201,7 +171,7 @@ export class ScratchService extends Disposable {
       scratchFiles.map(async (fileName) => {
         const uri = Uri.file(path.join(this.scratchRootUri.fsPath, fileName));
         const fileStat = await stat(uri.fsPath);
-        const relativePath = this.toMetadataKey(uri);
+        const relativePath = toScratchMetadataKey(this.scratchRootUri, uri);
 
         return {
           uri,
@@ -241,8 +211,8 @@ export class ScratchService extends Disposable {
     for (const file of files) {
       const oldIsScratch = this.isScratchUri(file.oldUri);
       const newIsScratch = this.isScratchUri(file.newUri);
-      const oldKey = oldIsScratch ? this.toMetadataKey(file.oldUri) : undefined;
-      const newKey = newIsScratch ? this.toMetadataKey(file.newUri) : undefined;
+      const oldKey = oldIsScratch ? toScratchMetadataKey(this.scratchRootUri, file.oldUri) : undefined;
+      const newKey = newIsScratch ? toScratchMetadataKey(this.scratchRootUri, file.newUri) : undefined;
 
       if (oldKey && newKey && oldKey !== newKey && metadata[oldKey]) {
         metadata[newKey] = metadata[oldKey];
@@ -284,7 +254,7 @@ export class ScratchService extends Disposable {
         continue;
       }
 
-      const key = this.toMetadataKey(file);
+      const key = toScratchMetadataKey(this.scratchRootUri, file);
       if (metadata[key]) {
         delete metadata[key];
         changed = true;
@@ -302,7 +272,7 @@ export class ScratchService extends Disposable {
 
   private async recordScratchOpened(uri: Uri): Promise<void> {
     const metadata = await this.loadRecencyMetadata();
-    metadata[this.toMetadataKey(uri)] = new Date().toISOString();
+    metadata[toScratchMetadataKey(this.scratchRootUri, uri)] = new Date().toISOString();
     await this.context.globalState.update(SCRATCH_RECENCY_KEY, metadata);
   }
 
@@ -329,73 +299,5 @@ export class ScratchService extends Disposable {
         typeof value === 'string' ? [[key, value]] : [],
       ),
     );
-  }
-
-  private async ensureScratchRoot(): Promise<void> {
-    await mkdir(this.scratchRootUri.fsPath, { recursive: true });
-  }
-
-  private async buildNextScratchPath(): Promise<string> {
-    const baseName = `scratch-${formatScratchFileTimestamp(new Date())}`;
-    let fileName = `${baseName}${SCRATCH_FILE_EXTENSION}`;
-    let filePath = path.join(this.scratchRootUri.fsPath, fileName);
-    let counter = 2;
-
-    while (await pathExists(filePath)) {
-      fileName = `${baseName}-${counter}${SCRATCH_FILE_EXTENSION}`;
-      filePath = path.join(this.scratchRootUri.fsPath, fileName);
-      counter += 1;
-    }
-
-    return filePath;
-  }
-
-  private toMetadataKey(uri: Uri): string {
-    return normalizeRelativePath(path.relative(this.scratchRootUri.fsPath, uri.fsPath));
-  }
-}
-
-function pad(value: number): string {
-  return value.toString().padStart(2, '0');
-}
-
-function parseTimestamp(value: string | undefined): number {
-  if (!value) {
-    return 0;
-  }
-
-  const timestamp = Date.parse(value);
-  return Number.isNaN(timestamp) ? 0 : timestamp;
-}
-
-function normalizeRelativePath(value: string): string {
-  return value.split(path.sep).join('/');
-}
-
-function normalizeScratchFileName(value: string): string {
-  const trimmed = value.trim();
-  if (trimmed.length === 0) {
-    throw new Error('Scratch names cannot be empty.');
-  }
-
-  if (trimmed.includes('/') || trimmed.includes('\\')) {
-    throw new Error('Scratch names cannot include folder separators.');
-  }
-
-  return trimmed.toLowerCase().endsWith(SCRATCH_FILE_EXTENSION)
-    ? trimmed
-    : `${trimmed}${SCRATCH_FILE_EXTENSION}`;
-}
-
-function formatScratchFileTimestamp(date: Date): string {
-  return `${date.getFullYear()}${pad(date.getMonth() + 1)}${pad(date.getDate())}-${pad(date.getHours())}${pad(date.getMinutes())}${pad(date.getSeconds())}`;
-}
-
-async function pathExists(targetPath: string): Promise<boolean> {
-  try {
-    await stat(targetPath);
-    return true;
-  } catch {
-    return false;
   }
 }

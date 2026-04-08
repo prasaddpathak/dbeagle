@@ -314,7 +314,7 @@ export function renderApp(state: AppState): string {
             <div class="field span-2">
               <label for="driver">Driver</label>
               <select id="driver" ${state.driverLocked ? 'disabled' : ''}>
-                <option value="trino" selected>${escapeHtml(state.driverLabel)}</option>
+                <option value="${escapeHtml(state.form.driver)}" selected>${escapeHtml(state.driverLabel)}</option>
               </select>
             </div>
 

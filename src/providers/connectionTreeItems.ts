@@ -17,6 +17,11 @@ import {
 import type { ConnectionManager } from '../managers/connectionManager';
 import { describeConnectionSchemaScope } from '../metadata/schemaScope';
 import { buildConnectCommandArguments } from '../commandHandlers/helpers';
+import {
+  getConnectionCatalog,
+  getConnectionNetworkLocation,
+  getConnectionSchema,
+} from '../types/connections';
 import { getConnectionDriverIcon } from './connectionTreeIcons';
 
 export type ConnectionTreeItemKind =
@@ -68,8 +73,8 @@ export function formatConnectionDescription(
   connection: ReturnType<ConnectionManager['getConnections']>[number],
   isActive: boolean,
 ): string {
-  const location = `${connection.host}:${connection.port}`;
-  const databaseContext = [connection.catalog, connection.schema].filter(Boolean).join('.');
+  const location = getConnectionNetworkLocation(connection) ?? getDriverDisplayName(connection.driver);
+  const databaseContext = [getConnectionCatalog(connection), getConnectionSchema(connection)].filter(Boolean).join('.');
   const schemaScope = describeConnectionSchemaScope(connection);
 
   if (!databaseContext && !schemaScope) {
@@ -125,7 +130,9 @@ export function createRootConnectionItem(
     kind: 'connection',
     label: connection.name,
     description: formatConnectionDescription(connection, isActive),
-    tooltip: `${connection.name}\n${getDriverDisplayName(connection.driver)} • ${connection.host}:${connection.port}`,
+    tooltip:
+      `${connection.name}\n${getDriverDisplayName(connection.driver)}` +
+      `${getConnectionNetworkLocation(connection) ? ` • ${getConnectionNetworkLocation(connection)}` : ''}`,
     collapsibleState: TreeItemCollapsibleState.Collapsed,
     contextValue: isActive ? 'dbeagle.connection.active' : 'dbeagle.connection.saved',
     icon: getConnectionDriverIcon(extensionUri, connection.driver),

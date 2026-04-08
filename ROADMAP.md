@@ -1,6 +1,6 @@
 # DBeagle Roadmap
 
-All tasks are intentionally reset to unchecked so this document can serve as a clean planning baseline.
+This roadmap is kept as repo truth for the unreleased V1 branch. Checked items reflect what is already implemented in the current tree.
 
 ## Phase 1: Foundation + Rust Core + Trino (MVP)
 
@@ -30,16 +30,16 @@ All tasks are intentionally reset to unchecked so this document can serve as a c
 ### 1.3 SQL Parser (WASM - sqlparser-rs)
 
 - [x] Initialize `crates/sql-parser/` with `wasm-pack`
-- [x] Wrap `sqlparser-rs` for ANSI SQL and Trino/Presto dialects
+- [x] Wrap `sqlparser-rs` for ANSI SQL and Trino dialects
 - [x] Expose `parse_sql`, `completion_context`, `check_read_only`, `format_sql`, and `split_statements`
 - [x] Bundle the `.wasm` output with the extension
 - [x] Keep the parser crate platform-independent
 
 ### 1.4 CI/CD + Cross-Compilation
 
-- [ ] Add GitHub Actions CI for lint, typecheck, Rust tests, Rust benchmarks, and Vitest
-- [ ] Add a release workflow with cross-compilation targets for macOS, Linux, and Windows
-- [ ] Package platform-specific VSIX builds in CI
+- [x] Add GitHub Actions CI for lint, typecheck, Rust tests, and Vitest
+- [x] Add a release workflow for the currently shipped VSIX targets
+- [x] Package platform-specific VSIX builds in CI
 - [ ] Build the WASM parser once and include it in all VSIX artifacts
 - [x] Use a performance-oriented Cargo release profile
 - [ ] Gate pull requests on benchmark regressions
@@ -72,7 +72,7 @@ All tasks are intentionally reset to unchecked so this document can serve as a c
 - [x] Support add, edit, remove, and duplicate connection flows
 - [x] Test connections before saving
 - [x] Track active connection state
-- [x] Auto-reconnect on transient failures
+- [x] Fail loudly on connection/runtime errors instead of retrying with compatibility behavior
 - [x] Emit connection status events for UI updates
 
 ### 1.8 Connection Tree View (Sidebar)
@@ -83,6 +83,13 @@ All tasks are intentionally reset to unchecked so this document can serve as a c
 - [x] Add distinct icons for node type and connection state
 - [x] Show inline data types on column nodes
 - [x] Support click-to-preview for tables with `SELECT * ... LIMIT 100`
+
+### 1.8.1 Multi-Driver Groundwork
+
+- [x] Generalize `ConnectionDriverId` and the shared driver descriptor layer
+- [x] Preserve saved non-Trino configs that already use the current discriminated storage shape
+- [x] Derive parser dialect and editor language registrations from driver descriptors instead of hardcoding Trino
+- [ ] Add a second shipped driver as the proving implementation
 
 ### 1.9 Query Execution
 
@@ -149,7 +156,7 @@ All tasks are intentionally reset to unchecked so this document can serve as a c
 - [x] Support name, host, port, catalog, schema, user, password, and SSL fields
 - [x] Add a test-connection action
 - [x] Add save and save-and-connect flows
-- [x] Keep driver selection limited to Trino in Phase 1
+- [x] Keep the shared form model driver-aware while shipping only the Trino form in Phase 1
 - [x] Add advanced headers, properties, and timeout configuration
 
 ## Phase 2: Query Authoring + Core UX
