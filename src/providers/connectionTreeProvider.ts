@@ -3,6 +3,7 @@ import {
   EventEmitter,
   TreeDataProvider,
   TreeItem,
+  Uri,
   window,
 } from 'vscode';
 
@@ -44,6 +45,7 @@ export class ConnectionTreeProvider implements TreeDataProvider<ConnectionTreeIt
   constructor(
     private readonly connectionManager: ConnectionManager,
     private readonly driverManager: DriverManager,
+    private readonly extensionUri: Uri,
   ) {
     this.connectionManager.onDidChangeConnections(() => {
       this.refresh();
@@ -107,7 +109,11 @@ export class ConnectionTreeProvider implements TreeDataProvider<ConnectionTreeIt
     }
 
     return connections.map((connection) =>
-      createRootConnectionItem(connection, this.connectionManager.isActiveConnection(connection.id)),
+      createRootConnectionItem(
+        connection,
+        this.connectionManager.isActiveConnection(connection.id),
+        this.extensionUri,
+      ),
     );
   }
 

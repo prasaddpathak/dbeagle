@@ -3,13 +3,21 @@ import {
   ThemeIcon,
   TreeItem,
   TreeItemCollapsibleState,
+  Uri,
 } from 'vscode';
 
 import { COMMANDS } from '../constants';
-import type { CatalogInfo, ColumnInfo, SchemaInfo, TableInfo } from '../drivers/interfaces';
+import {
+  getDriverDisplayName,
+  type CatalogInfo,
+  type ColumnInfo,
+  type SchemaInfo,
+  type TableInfo,
+} from '../drivers/interfaces';
 import type { ConnectionManager } from '../managers/connectionManager';
 import { describeConnectionSchemaScope } from '../metadata/schemaScope';
 import { buildConnectCommandArguments } from '../commandHandlers/helpers';
+import { getConnectionDriverIcon } from './connectionTreeIcons';
 
 export type ConnectionTreeItemKind =
   | 'placeholder'
@@ -29,7 +37,7 @@ export interface ConnectionTreeItemState {
   readonly tooltip?: string;
   readonly collapsibleState: TreeItemCollapsibleState;
   readonly contextValue: string;
-  readonly icon: ThemeIcon;
+  readonly icon: ThemeIcon | ReturnType<typeof getConnectionDriverIcon>;
   readonly connectionId?: string;
   readonly catalog?: string;
   readonly schema?: string;
@@ -110,16 +118,17 @@ export function toTreeItems(states: readonly ConnectionTreeItemState[]): Connect
 export function createRootConnectionItem(
   connection: ReturnType<ConnectionManager['getConnections']>[number],
   isActive: boolean,
+  extensionUri: Uri,
 ): ConnectionTreeItem {
   return new ConnectionTreeItem({
     id: connection.id,
     kind: 'connection',
     label: connection.name,
     description: formatConnectionDescription(connection, isActive),
-    tooltip: `${connection.name}\n${connection.host}:${connection.port}`,
+    tooltip: `${connection.name}\n${getDriverDisplayName(connection.driver)} • ${connection.host}:${connection.port}`,
     collapsibleState: TreeItemCollapsibleState.Collapsed,
     contextValue: isActive ? 'dbeagle.connection.active' : 'dbeagle.connection.saved',
-    icon: new ThemeIcon(isActive ? 'plug' : 'database'),
+    icon: getConnectionDriverIcon(extensionUri, connection.driver),
     connectionId: connection.id,
     command: isActive ? undefined : buildConnectCommandArguments(connection.id),
   });

@@ -1,0 +1,26 @@
+import { describe, expect, it } from 'vitest';
+import { vi } from 'vitest';
+
+vi.mock('vscode', () => ({
+  Uri: {
+    joinPath: (base: { fsPath: string }, ...segments: string[]) => ({
+      fsPath: [base.fsPath, ...segments].join('/'),
+      path: [base.fsPath, ...segments].join('/'),
+      toString: () => [base.fsPath, ...segments].join('/'),
+    }),
+  },
+}));
+
+import { getConnectionDriverIcon } from '../src/providers/connectionTreeIcons';
+
+describe('getConnectionDriverIcon', () => {
+  it('throws when a driver icon is not registered', () => {
+    const extensionUri = {
+      fsPath: '/extension-root',
+    } as import('vscode').Uri;
+
+    expect(() => getConnectionDriverIcon(extensionUri, 'unknown-driver' as never)).toThrow(
+      "No connection tree icon is registered for driver 'unknown-driver'.",
+    );
+  });
+});
