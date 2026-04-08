@@ -183,9 +183,8 @@ This roadmap is kept as repo truth for the unreleased V1 branch. Checked items r
 - [x] Debounce metadata fetches
 - [x] Let users select the schemas that are active for a connection
 - [x] Only show selected schemas in the connection tree and related metadata surfaces
-- [ ] Reuse schema selection in autocomplete, search, and introspection flows
 
-Note: SQL completion context and candidate generation now run in the WASM parser crate; TypeScript keeps scoped metadata snapshots warm, syncs them into WASM, and maps the returned suggestions into VS Code items. Autocomplete plus the current connection-tree/introspection paths honor the saved schema scope. Metadata-search reuse remains open, and hover is intentionally deferred until it can provide clearer value than the current lightweight experiments.
+Note: SQL completion context and candidate generation now run in the WASM parser crate; TypeScript keeps scoped metadata snapshots warm, syncs them into WASM, and maps the returned suggestions into VS Code items. The remaining schema-scope reuse work now sits with Phase 3 multi-driver hardening so it lands consistently across future engines rather than as a Trino-only refinement. Hover is still intentionally deferred until it can provide clearer value than the current lightweight experiments.
 
 ### 2.3 Query Outline
 
@@ -209,32 +208,77 @@ Note: SQL completion context and candidate generation now run in the WASM parser
 
 - [x] Freeze headers and row index during scroll
 
-## Phase 3: Query Intelligence + AI Workflows
+## Phase 3: Driver Expansion + Metadata Foundation
 
-### 3.1 Query Plan + Explain Workflows
+### 3.0 Multi-Driver Core Hardening
+
+- [ ] Add typed connection settings and validation helpers for `postgres`, `mysql`, and `mssql` instead of treating non-Trino settings as generic records
+- [ ] Unlock the shared connection form for multiple shipped drivers while keeping driver-specific advanced fields explicit
+- [ ] Register multiple runtime drivers in extension bootstrap and keep driver-specific health checks and messaging
+- [ ] Move identifier quoting, table preview SQL, and bounded-query wrapping behind driver-owned helpers instead of hardcoding Trino/ANSI assumptions
+- [ ] Normalize timeout, cancellation, pooling, and metadata-loading behavior across drivers without hiding engine-specific failure modes
+- [ ] Decide and document the shared namespace model for engines that differ on `catalog`, `database`, and `schema`
+- [ ] Reuse schema selection consistently in autocomplete, metadata search, and all driver introspection flows
+
+### 3.1 PostgreSQL Driver
+
+- [ ] Implement using `pg` plus `pg-cursor` for paged streaming
+- [ ] Use `pg.Pool`
+- [ ] Add SSL/TLS support
+- [ ] Add cancellation and timeout handling that map cleanly into the shared driver contract
+- [ ] Add schema introspection via `information_schema` and `pg_catalog`
+- [ ] Map PostgreSQL database/schema defaults into the shared metadata model
+
+### 3.2 MySQL Driver
+
+- [ ] Implement using `mysql2`
+- [ ] Add connection pooling
+- [ ] Add SSL support
+- [ ] Spike and lock the paged-streaming approach before promising parity with Trino/PostgreSQL
+- [ ] Add schema introspection via `information_schema`
+- [ ] Decide how MySQL database names map into the shared metadata tree and schema-scope UX
+
+### 3.3 SQL Server Driver
+
+- [ ] Implement using `tedious`
+- [ ] Add encrypted/TLS connections
+- [ ] Support row-event streaming with pause/resume, per-request timeouts, and cancellation
+- [ ] Model database/schema/object introspection for the shared tree and completion layers
+- [ ] Account for SQL Server driver request-concurrency limits in the runtime/pooling strategy
+
+### 3.4 Local Driver Test Matrix
+
+- [ ] Add reproducible local targets for PostgreSQL, MySQL, and SQL Server under `test/local/`
+- [ ] Add unit coverage for multi-driver connection parsing, form flows, registry bootstrap, and preview-SQL generation
+- [ ] Add manual smoke checks for connect, browse, preview, run query, cancel, and completion in each shipped driver
+- [ ] Keep driver rollout gated on the existing lint, typecheck, Rust, Vitest, and build baseline
+
+## Phase 4: Query Intelligence + AI Workflows
+
+### 4.1 Query Plan + Explain Workflows
 
 - [ ] Fetch query plans in database-native form when supported by the active driver
 - [ ] Copy query plans as markdown with enough statement context for AI analysis
 - [ ] Add EXPLAIN and EXPLAIN ANALYZE visualization
 - [ ] Normalize plan capture behind the driver abstraction without hiding DB-specific detail
 
-### 3.2 Metadata Search Across Tables
+### 4.2 Metadata Search Across Tables
 
 - [ ] Add Rust-backed quick search for columns across the active database
 - [ ] Respect selected schemas and active connection scope to avoid noisy matches
 - [ ] Return table, schema, and data-type metadata in search results
 - [ ] Keep search interactive on large catalogs by reusing cached metadata where possible
 
-### 3.3 AI-Friendly Result Capture
+### 4.3 AI-Friendly Result Capture
 
 - [ ] Add single-click copy for top 10 / top 100 rows plus the query text and source file name
 - [ ] Provide markdown-first copy formats that are easy to paste into AI tools
 - [ ] Preserve column names, ordering, truncation markers, and connection context
 - [ ] Keep capture flows read-only and safe for partially streamed results
 
-## Phase 4: Runtime Hardening + Concurrent Sessions
+## Phase 5: Runtime Hardening + Concurrent Sessions
 
-### 4.1 Memory + Performance Guardrails
+### 5.1 Memory + Performance Guardrails
 
 - [ ] Add memory benchmarks for the Rust result store and streaming pipeline
 - [ ] Benchmark large result materialization, export, chart aggregation, and cancellation paths
@@ -242,21 +286,21 @@ Note: SQL completion context and candidate generation now run in the WASM parser
 - [ ] Benchmark multi-session memory overhead before broadening concurrent workloads
 - [ ] Gate pull requests on memory regression thresholds once baselines stabilize
 
-### 4.2 Multi-Session / Multi-Connection Runtime
+### 5.2 Multi-Session / Multi-Connection Runtime
 
 - [ ] Open, maintain, and query against multiple live connections in parallel
 - [ ] Bind execution state, cancellation, results, and status UI to the correct session
 - [ ] Preserve per-session catalog/schema context and reconnect behavior independently
 - [ ] Persist schema-selection profiles without adding noise to other workspaces
 
-### 4.3 Multi-Result Surfaces
+### 5.3 Multi-Result Surfaces
 
 - [ ] Support multiple result sets per editor session within the result view
 - [ ] Add multiple result tabs
 
-## Phase 5: Result Exploration + Export
+## Phase 6: Result Exploration + Export
 
-### 5.1 Advanced Result Grid
+### 6.1 Advanced Result Grid
 
 - [ ] Add virtual scrolling
 - [ ] Add richer numeric and timestamp filters
@@ -264,7 +308,7 @@ Note: SQL completion context and candidate generation now run in the WASM parser
 - [ ] Add result diffing
 - [ ] Add transpose view
 
-### 5.2 Advanced Charting
+### 6.2 Advanced Charting
 
 - [ ] Add histogram and distribution charts
 - [ ] Add heatmaps
@@ -273,7 +317,7 @@ Note: SQL completion context and candidate generation now run in the WASM parser
 - [ ] Add multi-series charts
 - [ ] Save chart configurations per query
 
-### 5.3 Data Export
+### 6.3 Data Export
 
 - [ ] Export to CSV, JSON, SQL INSERT, and Excel
 - [ ] Export entire tables without being memory-bound
@@ -281,37 +325,22 @@ Note: SQL completion context and candidate generation now run in the WASM parser
 - [ ] Export charts as SVG and PNG
 - [ ] Add Apache Arrow and Parquet export
 
-## Phase 6: Driver Expansion + Connectivity
+## Phase 7: Connectivity + Additional Drivers
 
-### 6.1 PostgreSQL Driver
-
-- [ ] Implement using `pg`
-- [ ] Use `pg.Pool`
-- [ ] Add SSL/TLS support
-- [ ] Add schema introspection via `information_schema` and `pg_catalog`
-
-### 6.2 MySQL Driver
-
-- [ ] Implement using `mysql2`
-- [ ] Add connection pooling
-- [ ] Add SSL support
-- [ ] Add schema introspection via `information_schema`
-
-### 6.3 Additional Drivers
-
-- [ ] Add SQL Server via `tedious`
-- [ ] Add SQLite via `better-sqlite3`
-- [ ] Add ClickHouse via `@clickhouse/client`
-- [ ] Add DuckDB via `duckdb`
-- [ ] Add a generic ODBC connector
-
-### 6.4 Connection Features
+### 7.1 Connection Features
 
 - [ ] Add SSH tunnel support
 - [ ] Add connection groups and folders
 - [ ] Support connection config import/export
 - [ ] Support workspace-specific connections
 - [ ] Add Kerberos for Trino
+
+### 7.2 Additional Drivers
+
+- [ ] Add SQLite via `better-sqlite3`
+- [ ] Add ClickHouse via `@clickhouse/client`
+- [ ] Add DuckDB via `duckdb`
+- [ ] Add a generic ODBC connector
 
 ## Implementation Order
 
@@ -335,30 +364,35 @@ Phase 2:
 2.1  SQL autocomplete + hinting
 2.2  Context-aware metadata scope
 2.3  Query outline
-2.4  SQL formatting + scratch workspace
-2.5  Query history + reusable query assets
+2.4  SQL scratch workspace
+2.5  Parameterized queries
 2.6  Result view polish
 
 Phase 3:
-3.1  Query plan + explain workflows
-3.2  Metadata search across tables
-3.3  AI-friendly result capture
+3.0  Multi-driver core hardening
+3.1  PostgreSQL driver
+3.2  MySQL driver
+3.3  SQL Server driver
+3.4  Local driver test matrix
 
 Phase 4:
-4.1  Memory + performance guardrails
-4.2  Multi-session / multi-connection runtime
-4.3  Multi-result surfaces
+4.1  Query plan + explain workflows
+4.2  Metadata search across tables
+4.3  AI-friendly result capture
 
 Phase 5:
-5.1  Advanced result grid
-5.2  Advanced charting
-5.3  Data export
+5.1  Memory + performance guardrails
+5.2  Multi-session / multi-connection runtime
+5.3  Multi-result surfaces
 
 Phase 6:
-6.1  PostgreSQL driver
-6.2  MySQL driver
-6.3  Additional drivers
-6.4  Connection features
+6.1  Advanced result grid
+6.2  Advanced charting
+6.3  Data export
+
+Phase 7:
+7.1  Connection features
+7.2  Additional drivers
 ```
 
 ## Open Questions / Future Considerations
@@ -366,6 +400,7 @@ Phase 6:
 - Notebook support through a DBeagle notebook format
 - ERD visualization from schema metadata
 - Quick data preview on tree hover
+- Shared metadata hierarchy for engines that do not naturally expose `catalog.schema.table`
 - Live query-session catalog/schema context tracking after `USE` or equivalent session-changing statements
 - Marketplace release process and changelog automation
 - Degree of read-only enforcement configurability
