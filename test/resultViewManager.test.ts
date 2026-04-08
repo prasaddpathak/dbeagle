@@ -360,6 +360,37 @@ describe('ResultViewManager', () => {
     manager.dispose();
   });
 
+  it('preserves editor-backed sessions when clearing a revealed preview session', () => {
+    const manager = new ResultViewManager(createContext(), createNativeBinding().binding, createConfiguration);
+    const editor = createEditor('/workspace/query.sql');
+
+    manager.createSession(createDescriptor(editor));
+    manager.createSession(
+      {
+        documentLabel: 'sales.analytics.orders',
+        connectionName: 'Warehouse',
+        sql: 'SELECT * FROM "sales"."analytics"."orders" LIMIT 100',
+        pageSize: 100,
+        statementIndex: 0,
+        totalStatements: 1,
+        statementType: 'preview',
+        selectionUsed: false,
+        cancel: vi.fn(),
+      },
+      {
+        revealInMainView: true,
+      },
+    );
+
+    expect((manager as { sessions: Map<string, unknown> }).sessions.size).toBe(2);
+
+    emitActiveEditorChange(editor);
+
+    expect((manager as { sessions: Map<string, unknown> }).sessions.size).toBe(1);
+    expect((manager as { documentSessions: Map<string, string> }).documentSessions.size).toBe(1);
+    manager.dispose();
+  });
+
   it('disposes non-detached sessions when the backing document closes', () => {
     const manager = new ResultViewManager(createContext(), createNativeBinding().binding, createConfiguration);
     const editor = createEditor('/workspace/cleanup.sql');
@@ -396,6 +427,43 @@ describe('ResultViewManager', () => {
 
     expect((manager as { detachedPanels: Map<string, unknown> }).detachedPanels.size).toBe(0);
     expect((manager as { sessions: Map<string, unknown> }).sessions.size).toBe(0);
+    manager.dispose();
+  });
+
+  it('detaches the session currently shown in the main results view', async () => {
+    const harness = createPanelHarness();
+    vscodeState.createWebviewPanel.mockReturnValue(harness.panel);
+
+    const manager = new ResultViewManager(createContext(), createNativeBinding().binding, createConfiguration);
+    const editor = createEditor('/workspace/query.sql');
+    emitActiveEditorChange(editor);
+
+    manager.createSession(createDescriptor(editor));
+    manager.createSession(
+      {
+        documentLabel: 'sales.analytics.orders',
+        connectionName: 'Warehouse',
+        sql: 'SELECT * FROM "sales"."analytics"."orders" LIMIT 100',
+        pageSize: 100,
+        statementIndex: 0,
+        totalStatements: 1,
+        statementType: 'preview',
+        selectionUsed: false,
+        cancel: vi.fn(),
+      },
+      {
+        revealInMainView: true,
+      },
+    );
+
+    await manager.detachActiveSession(createConfiguration());
+
+    expect(vscodeState.createWebviewPanel).toHaveBeenCalledWith(
+      'dbeagle.results.panel',
+      'DBeagle Results: sales.analytics.orders',
+      2,
+      expect.any(Object),
+    );
     manager.dispose();
   });
 
