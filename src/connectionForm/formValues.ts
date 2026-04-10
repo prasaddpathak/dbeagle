@@ -7,8 +7,15 @@ import {
   getSupportedConnectionFormDriverIds,
   supportsConnectionForm,
 } from '../drivers/descriptors';
-import type { ConnectionDraft, ConnectionPasswordUpdate, StoredConnectionConfig } from '../types/connections';
+import type {
+  ConnectionDraft,
+  ConnectionPasswordUpdate,
+  MssqlConnectionSettings,
+  StoredConnectionConfig,
+} from '../types/connections';
 import {
+  DEFAULT_MSSQL_MAX_POOL_SIZE,
+  DEFAULT_MSSQL_TRUST_SERVER_CERTIFICATE,
   getConnectionCatalog,
   getConnectionSchema,
   getConnectionTimeoutSeconds,
@@ -48,6 +55,7 @@ function getLockedConnectionFormDriverOption(driver: ConnectionFormValues['drive
 
 export function buildFieldPresentation(driver: ConnectionFormValues['driver']): ConnectionFormFieldPresentation {
   const descriptor = getDriverConnectionFormDescriptor(driver);
+  const isMssql = driver === 'mssql';
   return {
     catalog: {
       label: descriptor.catalogLabel,
@@ -67,6 +75,17 @@ export function buildFieldPresentation(driver: ConnectionFormValues['driver']): 
       label: descriptor.propertiesLabel,
       visible: descriptor.showProperties,
       helpText: descriptor.propertiesHelpText,
+    },
+    trustServerCertificate: {
+      label: 'Trust server certificate',
+      visible: isMssql,
+      helpText:
+        'Only enable this when you trust the SQL Server TLS certificate chain but cannot validate it with a local CA bundle.',
+    },
+    maxPoolSize: {
+      label: 'Max pooled connections',
+      visible: isMssql,
+      helpText: `Leave blank to use the SQL Server default (${DEFAULT_MSSQL_MAX_POOL_SIZE}).`,
     },
   };
 }
@@ -150,6 +169,24 @@ export function parseTimeoutSeconds(value: string): number | undefined {
   return Number(trimmed);
 }
 
+export function parseMaxPoolSize(value: string): number | undefined {
+  const trimmed = value.trim();
+  if (trimmed.length === 0) {
+    return undefined;
+  }
+
+  if (!/^\d+$/u.test(trimmed)) {
+    throw new Error('Max pooled connections must be a whole number.');
+  }
+
+  const maxPoolSize = Number(trimmed);
+  if (!Number.isInteger(maxPoolSize) || maxPoolSize < 1) {
+    throw new Error('Max pooled connections must be at least 1.');
+  }
+
+  return maxPoolSize;
+}
+
 export function toConnectionConfig(
   connectionId: string,
   draft: ConnectionDraft,
@@ -228,6 +265,8 @@ export function buildInitialValues(
   const descriptor = getDriverDescriptor(driver);
   const settings = connection.settings;
   const trinoSettings = connection.driver === 'trino' ? connection.settings : undefined;
+  const mssqlSettings =
+    connection.driver === 'mssql' ? (connection.settings as MssqlConnectionSettings | undefined) : undefined;
 
   return {
     name: connection.name ?? '',
@@ -248,6 +287,14 @@ export function buildInitialValues(
     timeoutSeconds:
       connection.driver && typeof getConnectionTimeoutSeconds(connection as StoredConnectionConfig) === 'number'
         ? String(getConnectionTimeoutSeconds(connection as StoredConnectionConfig))
+        : '',
+    trustServerCertificate:
+      typeof mssqlSettings?.trustServerCertificate === 'boolean'
+        ? mssqlSettings.trustServerCertificate
+        : DEFAULT_MSSQL_TRUST_SERVER_CERTIFICATE,
+    maxPoolSize:
+      typeof mssqlSettings?.maxPoolSize === 'number'
+        ? String(mssqlSettings.maxPoolSize)
         : '',
   };
 }
@@ -273,6 +320,11 @@ export function applyConnectionFormDriver(
     schema: nextDescriptor.connectionForm.showSchema ? form.schema : '',
     headers: nextDescriptor.connectionForm.showHeaders ? form.headers : '',
     properties: nextDescriptor.connectionForm.showProperties ? form.properties : '',
+    trustServerCertificate:
+      driver === 'mssql' && form.driver === 'mssql'
+        ? form.trustServerCertificate
+        : DEFAULT_MSSQL_TRUST_SERVER_CERTIFICATE,
+    maxPoolSize: driver === 'mssql' && form.driver === 'mssql' ? form.maxPoolSize : '',
   };
 }
 
@@ -303,7 +355,11 @@ export function buildInitializeMessage(
     fields: buildFieldPresentation(form.driver),
     form,
     advancedInitiallyExpanded:
-      form.headers.trim().length > 0 || form.properties.trim().length > 0 || form.timeoutSeconds.trim().length > 0,
+      form.headers.trim().length > 0 ||
+      form.properties.trim().length > 0 ||
+      form.timeoutSeconds.trim().length > 0 ||
+      form.trustServerCertificate ||
+      form.maxPoolSize.trim().length > 0,
   };
 }
 
@@ -357,6 +413,9 @@ export function parseConnectionForm(
   const schema = sanitizeOptionalString(form.schema);
   const user = sanitizeOptionalString(form.user);
   const timeoutSeconds = parseTimeoutSeconds(form.timeoutSeconds);
+  const maxPoolSize = form.driver === 'mssql' ? parseMaxPoolSize(form.maxPoolSize) : undefined;
+  const trustServerCertificate =
+    form.driver === 'mssql' ? form.trustServerCertificate : undefined;
 
   return {
     draft: toConnectionDraft(form, {
@@ -368,6 +427,8 @@ export function parseConnectionForm(
       user,
       ssl: form.ssl,
       timeoutSeconds,
+      trustServerCertificate,
+      maxPoolSize,
     }),
     passwordUpdate,
     resolvedPassword,
@@ -385,6 +446,8 @@ function toConnectionDraft(
     readonly user?: string;
     readonly ssl: boolean;
     readonly timeoutSeconds?: number;
+    readonly trustServerCertificate?: boolean;
+    readonly maxPoolSize?: number;
   },
 ): ConnectionDraft {
   switch (form.driver) {
@@ -443,6 +506,8 @@ function toConnectionDraft(
           user: values.user,
           ssl: values.ssl,
           timeoutSeconds: values.timeoutSeconds,
+          trustServerCertificate: values.trustServerCertificate,
+          maxPoolSize: values.maxPoolSize,
         },
       };
     case 'vertica':

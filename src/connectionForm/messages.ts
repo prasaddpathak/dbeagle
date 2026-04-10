@@ -34,7 +34,9 @@ function isConnectionFormValues(value: unknown): value is ConnectionFormValues {
     typeof candidate.ssl === 'boolean' &&
     typeof candidate.headers === 'string' &&
     typeof candidate.properties === 'string' &&
-    typeof candidate.timeoutSeconds === 'string'
+    typeof candidate.timeoutSeconds === 'string' &&
+    typeof candidate.trustServerCertificate === 'boolean' &&
+    typeof candidate.maxPoolSize === 'string'
   );
 }
 

@@ -263,6 +263,7 @@ function createConnectionConfig(
       user: 'reader',
       ssl: true,
       timeoutSeconds: 45,
+      trustServerCertificate: false,
     },
     password: 'secret',
     ...overrides,
@@ -304,12 +305,19 @@ describe('MssqlDriver', () => {
     cancelCalls.length = 0;
   });
 
-  it('creates a pooled runtime with strict TLS validation', async () => {
+  it('honors the configured TLS certificate validation mode', async () => {
     queueHealthCheck();
 
     const { MssqlDriver } = await import('../src/drivers/mssqlDriver');
     const driver = new MssqlDriver();
-    const connection = await driver.connect(createConnectionConfig());
+    const connection = await driver.connect(
+      createConnectionConfig({
+        settings: {
+          ...createConnectionConfig().settings,
+          trustServerCertificate: true,
+        },
+      }),
+    );
 
     expect(connection.id).toBe('mssql-1');
     expect(connectionConfigs).toHaveLength(1);
@@ -326,7 +334,7 @@ describe('MssqlDriver', () => {
         port: 1433,
         database: 'warehouse',
         encrypt: true,
-        trustServerCertificate: false,
+        trustServerCertificate: true,
         serverName: 'sql.example.com',
         connectTimeout: 45_000,
         requestTimeout: 45_000,
@@ -336,6 +344,87 @@ describe('MssqlDriver', () => {
         appName: 'dbeagle',
       },
     });
+  });
+
+  it('limits runtime pool growth with the configured max pooled connections', async () => {
+    queueHealthCheck();
+    connectionPlans[0]?.requests.push(
+      {
+        expectedSql: 'SELECT value FROM stream_one',
+        hang: true,
+      },
+      {
+        expectedSql: 'SELECT value FROM stream_three',
+        resultSets: [
+          {
+            columns: [{ name: 'value', typeName: 'INT' }],
+            rows: [[3]],
+          },
+        ],
+      },
+    );
+    connectionPlans.push({
+      requests: [
+        {
+          expectedSql: 'SELECT value FROM stream_two',
+          hang: true,
+        },
+      ],
+    });
+
+    const { MssqlDriver } = await import('../src/drivers/mssqlDriver');
+    const driver = new MssqlDriver();
+    const connection = await driver.connect(
+      createConnectionConfig({
+        settings: {
+          ...createConnectionConfig().settings,
+          maxPoolSize: 2,
+        },
+      }),
+    );
+
+    const firstAbort = new AbortController();
+    const secondAbort = new AbortController();
+    const firstIterator = driver.stream(connection, {
+      kind: 'stream',
+      sql: 'SELECT value FROM stream_one',
+      pageSize: 10,
+      abortSignal: firstAbort.signal,
+    })[Symbol.asyncIterator]();
+    const secondIterator = driver.stream(connection, {
+      kind: 'stream',
+      sql: 'SELECT value FROM stream_two',
+      pageSize: 10,
+      abortSignal: secondAbort.signal,
+    })[Symbol.asyncIterator]();
+    const thirdIterator = driver.stream(connection, {
+      kind: 'stream',
+      sql: 'SELECT value FROM stream_three',
+      pageSize: 10,
+    })[Symbol.asyncIterator]();
+
+    const firstNext = firstIterator.next();
+    const secondNext = secondIterator.next();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    expect(connectionConfigs).toHaveLength(2);
+
+    const thirdNext = thirdIterator.next();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    expect(connectionConfigs).toHaveLength(2);
+
+    firstAbort.abort();
+    await expect(firstNext).rejects.toThrow('The SQL Server query was cancelled.');
+    await expect(thirdNext).resolves.toMatchObject({
+      done: false,
+      value: {
+        rows: [[3]],
+      },
+    });
+
+    secondAbort.abort();
+    await expect(secondNext).rejects.toThrow('The SQL Server query was cancelled.');
   });
 
   it('reports useful connection details after a successful health check', async () => {

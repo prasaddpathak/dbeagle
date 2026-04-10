@@ -158,7 +158,25 @@ function sanitizeMySqlSettings(value: unknown): MySqlConnectionSettings | undefi
 }
 
 function sanitizeMssqlSettings(value: unknown): MssqlConnectionSettings | undefined {
-  return sanitizeBasicDatabaseSettings(value, { allowSchema: true }) as MssqlConnectionSettings | undefined;
+  const sanitized = sanitizeBasicDatabaseSettings(value, { allowSchema: true });
+  if (!sanitized || !isRecord(value)) {
+    return undefined;
+  }
+
+  const { trustServerCertificate, maxPoolSize } = value;
+  if (
+    (trustServerCertificate !== undefined && typeof trustServerCertificate !== 'boolean') ||
+    (maxPoolSize !== undefined &&
+      (!Number.isInteger(maxPoolSize) || (maxPoolSize as number) < 1))
+  ) {
+    return undefined;
+  }
+
+  return {
+    ...sanitized,
+    trustServerCertificate: trustServerCertificate as boolean | undefined,
+    maxPoolSize: maxPoolSize as number | undefined,
+  };
 }
 
 function sanitizeVerticaSettings(value: unknown): VerticaConnectionSettings | undefined {

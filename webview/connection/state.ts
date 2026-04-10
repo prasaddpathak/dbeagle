@@ -1,4 +1,5 @@
 import { DEFAULT_DRIVER_ID, getDriverDisplayName } from '../../src/drivers/descriptors';
+import { DEFAULT_MSSQL_MAX_POOL_SIZE } from '../../src/types/connections';
 import type {
   ConnectionFormAction,
   ConnectionFormActionLabelSet,
@@ -40,6 +41,7 @@ export const fieldErrorKeys = [
   'port',
   'password',
   'timeoutSeconds',
+  'maxPoolSize',
   'headers',
   'properties',
 ] as const;
@@ -78,6 +80,17 @@ export const defaultState: AppState = {
       visible: true,
       helpText: 'One entry per line in key=value format.',
     },
+    trustServerCertificate: {
+      label: 'Trust server certificate',
+      visible: false,
+      helpText:
+        'Only enable this when you trust the SQL Server TLS certificate chain but cannot validate it with a local CA bundle.',
+    },
+    maxPoolSize: {
+      label: 'Max pooled connections',
+      visible: false,
+      helpText: `Leave blank to use the SQL Server default (${DEFAULT_MSSQL_MAX_POOL_SIZE}).`,
+    },
   },
   preferredAction: 'save',
   passwordOptions: [],
@@ -95,6 +108,8 @@ export const defaultState: AppState = {
     headers: '',
     properties: '',
     timeoutSeconds: '',
+    trustServerCertificate: false,
+    maxPoolSize: '',
   },
   advancedExpanded: false,
   labels: {

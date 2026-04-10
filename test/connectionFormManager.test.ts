@@ -165,6 +165,8 @@ describe('ConnectionFormManager', () => {
         headers: 'X-Test=true',
         properties: 'query_max_run_time=5m',
         timeoutSeconds: '120',
+        trustServerCertificate: false,
+        maxPoolSize: '',
       },
     });
 
@@ -269,6 +271,8 @@ describe('ConnectionFormManager', () => {
         headers: '',
         properties: '',
         timeoutSeconds: '',
+        trustServerCertificate: false,
+        maxPoolSize: '',
       },
     });
 
@@ -317,6 +321,8 @@ describe('ConnectionFormManager', () => {
         headers: '',
         properties: '',
         timeoutSeconds: '',
+        trustServerCertificate: false,
+        maxPoolSize: '',
       },
     });
 
@@ -393,6 +399,8 @@ describe('ConnectionFormManager', () => {
         headers: '',
         properties: '',
         timeoutSeconds: '',
+        trustServerCertificate: false,
+        maxPoolSize: '',
       },
     });
 

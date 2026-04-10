@@ -8,6 +8,10 @@ import {
   type ConnectionConfiguration,
 } from 'tedious';
 
+import {
+  DEFAULT_MSSQL_MAX_POOL_SIZE,
+  DEFAULT_MSSQL_TRUST_SERVER_CERTIFICATE,
+} from '../types/connections';
 import type {
   BoundedQueryRequest,
   CatalogInfo,
@@ -196,6 +200,9 @@ function normalizeMssqlError(
 
 function buildTediousConfig(config: MssqlConnectionConfig): ConnectionConfiguration {
   const timeoutMs = toTimeoutMs(config.settings.timeoutSeconds);
+  const trustServerCertificate = config.settings.ssl
+    ? (config.settings.trustServerCertificate ?? DEFAULT_MSSQL_TRUST_SERVER_CERTIFICATE)
+    : false;
 
   return {
     server: config.settings.host,
@@ -210,7 +217,7 @@ function buildTediousConfig(config: MssqlConnectionConfig): ConnectionConfigurat
       port: config.settings.port,
       database: trimOptional(config.settings.database),
       encrypt: config.settings.ssl,
-      trustServerCertificate: false,
+      trustServerCertificate,
       serverName: config.settings.host,
       connectTimeout: timeoutMs || undefined,
       requestTimeout: timeoutMs,
@@ -389,7 +396,7 @@ class MssqlConnectionPool {
 
   constructor(
     private readonly config: MssqlConnectionConfig,
-    private readonly maxSize = 6,
+    private readonly maxSize = config.settings.maxPoolSize ?? DEFAULT_MSSQL_MAX_POOL_SIZE,
   ) {}
 
   async acquire(): Promise<ManagedMssqlConnection> {

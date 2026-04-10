@@ -174,4 +174,55 @@ describe('ConnectionManager', () => {
       { catalog: 'sales', schema: 'reporting' },
     ]);
   });
+
+  it('preserves SQL Server-specific connection settings when loading and saving', async () => {
+    storedConnections.value = [
+      {
+        id: 'mssql-1',
+        name: 'Warehouse SQL Server',
+        driver: 'mssql',
+        settings: {
+          host: 'sql.example.com',
+          port: 1433,
+          database: 'warehouse',
+          schema: 'analytics',
+          ssl: true,
+          trustServerCertificate: true,
+          maxPoolSize: 12,
+        },
+      },
+    ];
+
+    const { ConnectionManager } = await import('../src/managers/connectionManager');
+    const manager = new ConnectionManager(createTestContext());
+
+    expect(manager.getConnection('mssql-1')).toMatchObject({
+      settings: {
+        trustServerCertificate: true,
+        maxPoolSize: 12,
+      },
+    });
+
+    await manager.saveConnection({
+      name: 'Replica SQL Server',
+      driver: 'mssql',
+      settings: {
+        host: 'replica.example.com',
+        port: 1433,
+        database: 'warehouse',
+        schema: 'analytics',
+        ssl: true,
+        trustServerCertificate: true,
+        maxPoolSize: 4,
+      },
+      password: undefined,
+    });
+
+    expect(manager.getConnections().find((connection) => connection.name === 'Replica SQL Server')).toMatchObject({
+      settings: {
+        trustServerCertificate: true,
+        maxPoolSize: 4,
+      },
+    });
+  });
 });

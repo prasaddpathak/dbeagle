@@ -67,6 +67,7 @@ export function bindEvents(handlers: ConnectionFormDomHandlers): void {
     ['headers', 'headers'],
     ['properties', 'properties'],
     ['timeoutSeconds', 'timeoutSeconds'],
+    ['maxPoolSize', 'maxPoolSize'],
   ];
 
   for (const [id, key] of inputBindings) {
@@ -84,6 +85,11 @@ export function bindEvents(handlers: ConnectionFormDomHandlers): void {
   const ssl = document.getElementById('ssl') as HTMLInputElement | null;
   ssl?.addEventListener('change', () => {
     handlers.onInput('ssl', Boolean(ssl.checked));
+  });
+
+  const trustServerCertificate = document.getElementById('trustServerCertificate') as HTMLInputElement | null;
+  trustServerCertificate?.addEventListener('change', () => {
+    handlers.onInput('trustServerCertificate', Boolean(trustServerCertificate.checked));
   });
 
   document.querySelectorAll<HTMLInputElement>('input[name="passwordMode"]').forEach((option) => {
