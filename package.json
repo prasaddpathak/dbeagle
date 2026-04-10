@@ -676,6 +676,6 @@
     "trino-client": "^0.2.9"
   },
   "overrides": {
-    "axios": "1.13.6"
+    "axios": "1.15.0"
   }
 }
