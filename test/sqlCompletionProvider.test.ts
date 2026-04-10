@@ -243,6 +243,22 @@ function createMysqlActiveConnection() {
   };
 }
 
+function createMssqlActiveConnection() {
+  return {
+    id: 'connection-mssql',
+    name: 'Warehouse SQL Server',
+    driver: 'mssql' as const,
+    settings: {
+      host: 'localhost',
+      port: 1433,
+      database: 'warehouse',
+      schema: 'demo',
+      user: 'reader',
+      ssl: true,
+    },
+  };
+}
+
 function createConnectionManager(
   activeConnection?: ReturnType<typeof createActiveConnection>,
 ) {
@@ -482,6 +498,63 @@ describe('SqlCompletionProvider', () => {
       'selec',
       5,
       'mysql',
+      undefined,
+      undefined,
+      200,
+    );
+  });
+
+  it('uses the mssql dialect for active SQL Server connections and mssql documents', async () => {
+    const provider = new SqlCompletionProvider(
+      createConnectionManager(createMssqlActiveConnection()),
+      createDriverManager({
+        getCatalogs: vi.fn().mockResolvedValue([{ name: 'warehouse' }]),
+        getSchemas: vi.fn().mockResolvedValue([{ catalog: 'warehouse', name: 'demo' }]),
+        getTables: vi.fn().mockResolvedValue([
+          {
+            catalog: 'warehouse',
+            schema: 'demo',
+            name: 'orders',
+            type: 'table' as const,
+          },
+        ]),
+        getSchemaColumns: vi.fn().mockResolvedValue([]),
+      }),
+    );
+    sqlParserMocks.completionContext.mockReturnValue(
+      createCompletionContext({
+        dialect: 'mssql',
+        cursorOffset: 6,
+        currentWord: 'selec',
+        suggestionKinds: ['keyword'],
+      }),
+    );
+    sqlParserMocks.completeWithMetadata.mockReturnValue(
+      createCompletionResult([
+        {
+          kind: 'keyword',
+          label: 'SELECT',
+          insertText: 'SELECT',
+          sortText: '2:select',
+        },
+      ]),
+    );
+
+    const request = provider.provideCompletionItems(
+      createDocument('selec', 'mssql'),
+      new vscodeMocks.Position(0, 5),
+      createCancellationToken() as unknown as import('vscode').CancellationToken,
+    );
+
+    await advanceCompletionTimers();
+    await request;
+
+    expect(sqlParserMocks.completionContext).toHaveBeenCalledWith('selec', 5, 'mssql');
+    expect(sqlParserMocks.completeWithMetadata).toHaveBeenCalledWith(
+      'connection-mssql',
+      'selec',
+      5,
+      'mssql',
       undefined,
       undefined,
       200,

@@ -25,6 +25,8 @@ export interface ConnectionFormValues {
   readonly headers: string;
   readonly properties: string;
   readonly timeoutSeconds: string;
+  readonly trustServerCertificate: boolean;
+  readonly maxPoolSize: string;
 }
 
 export interface ConnectionFormPasswordOption {
@@ -51,6 +53,8 @@ export interface ConnectionFormFieldPresentation {
   readonly sslLabel: string;
   readonly headers: ConnectionFormFieldDescriptor;
   readonly properties: ConnectionFormFieldDescriptor;
+  readonly trustServerCertificate: ConnectionFormFieldDescriptor;
+  readonly maxPoolSize: ConnectionFormFieldDescriptor;
 }
 
 export interface ConnectionFormInitializeMessage {

@@ -1,5 +1,5 @@
 use serde::Serialize;
-use sqlparser::dialect::{AnsiDialect, Dialect, GenericDialect, MySqlDialect, PostgreSqlDialect};
+use sqlparser::dialect::{AnsiDialect, Dialect, GenericDialect, MsSqlDialect, MySqlDialect, PostgreSqlDialect};
 
 use crate::error::{ParserResult, SqlParserError};
 
@@ -8,6 +8,7 @@ use crate::error::{ParserResult, SqlParserError};
 pub enum SqlDialectName {
     Ansi,
     Mysql,
+    Mssql,
     Postgres,
     Trino,
 }
@@ -19,10 +20,11 @@ impl SqlDialectName {
             Some(value) if value.is_empty() => Ok(Self::Trino),
             Some(value) if value == "ansi" => Ok(Self::Ansi),
             Some(value) if value == "mysql" => Ok(Self::Mysql),
+            Some(value) if value == "mssql" => Ok(Self::Mssql),
             Some(value) if value == "postgres" => Ok(Self::Postgres),
             Some(value) if value == "trino" => Ok(Self::Trino),
             Some(value) => Err(SqlParserError::new(format!(
-                "Unsupported SQL dialect '{value}'. Expected one of: ansi, mysql, postgres, trino."
+                "Unsupported SQL dialect '{value}'. Expected one of: ansi, mysql, mssql, postgres, trino."
             ))),
         }
     }
@@ -39,6 +41,10 @@ pub fn with_parser_dialect<T>(
         }
         SqlDialectName::Mysql => {
             let dialect = MySqlDialect {};
+            callback(&dialect)
+        }
+        SqlDialectName::Mssql => {
+            let dialect = MsSqlDialect {};
             callback(&dialect)
         }
         SqlDialectName::Postgres => {

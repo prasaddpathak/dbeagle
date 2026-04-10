@@ -6,7 +6,7 @@ const CONNECTION_DRIVER_ICONS: Record<ConnectionDriverId, string | ThemeIcon> = 
   trino: 'trino.png',
   postgres: 'postgresql.png',
   mysql: 'mysql.png',
-  mssql: new ThemeIcon('database'),
+  mssql: 'mssql.png',
   vertica: new ThemeIcon('database'),
 };
 

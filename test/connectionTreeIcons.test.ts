@@ -41,6 +41,18 @@ describe('getConnectionDriverIcon', () => {
     );
   });
 
+  it('returns the registered SQL Server asset path', () => {
+    const extensionUri = {
+      fsPath: '/extension-root',
+    } as import('vscode').Uri;
+
+    expect(getConnectionDriverIcon(extensionUri, 'mssql')).toEqual(
+      expect.objectContaining({
+        fsPath: '/extension-root/resources/icons/drivers/mssql.png',
+      }),
+    );
+  });
+
   it('throws when a driver icon is not registered', () => {
     const extensionUri = {
       fsPath: '/extension-root',

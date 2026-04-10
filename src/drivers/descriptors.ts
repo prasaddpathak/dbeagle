@@ -114,17 +114,17 @@ const DRIVER_DESCRIPTOR_LIST: readonly DriverDescriptor[] = [
   {
     id: 'mssql',
     displayName: 'Microsoft SQL Server',
-    sqlDialect: 'ansi',
+    sqlDialect: 'mssql',
     defaultPort: 1433,
     defaultSsl: true,
-    supportedLanguageIds: ['sql'],
+    supportedLanguageIds: ['sql', 'mssql', 'tsql'],
     namespace: {
       catalogTerm: 'database',
       schemaTerm: 'schema',
       notes: 'SQL Server databases and schemas map cleanly onto the shared catalog and schema slots.',
     },
     connectionForm: {
-      supported: false,
+      supported: true,
       catalogLabel: 'Database',
       schemaLabel: 'Schema',
       sslLabel: 'Use encrypted / TLS connection',

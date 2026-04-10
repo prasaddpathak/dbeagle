@@ -5,6 +5,7 @@ import {
   buildInitialValues,
   buildInitializeMessage,
   buildPasswordOptions,
+  parseConnectionForm,
 } from '../src/connectionForm/formValues';
 
 describe('connection form values helpers', () => {
@@ -55,6 +56,7 @@ describe('connection form values helpers', () => {
       { value: 'trino', label: 'Trino' },
       { value: 'postgres', label: 'PostgreSQL' },
       { value: 'mysql', label: 'MySQL' },
+      { value: 'mssql', label: 'Microsoft SQL Server' },
     ]);
     expect(message.fields.catalog).toEqual({
       label: 'Database',
@@ -146,6 +148,8 @@ describe('connection form values helpers', () => {
       headers: '',
       properties: '',
       timeoutSeconds: '',
+      trustServerCertificate: false,
+      maxPoolSize: '',
     });
   });
 
@@ -196,6 +200,150 @@ describe('connection form values helpers', () => {
     expect(message.fields.schema).toEqual({
       label: 'Schema',
       visible: false,
+    });
+  });
+
+  it('maps SQL Server settings into the shared form fields and presentation', () => {
+    const form = buildInitialValues(
+      {
+        id: 'mssql-1',
+        name: 'Warehouse SQL Server',
+        driver: 'mssql',
+        settings: {
+          host: 'sql.example.com',
+          port: 1433,
+          database: 'warehouse',
+          schema: 'analytics',
+          user: 'reader',
+          ssl: true,
+          timeoutSeconds: 20,
+          trustServerCertificate: true,
+          maxPoolSize: 12,
+        },
+      },
+      'clear',
+    );
+
+    const message = buildInitializeMessage(
+      {
+        mode: 'create',
+        title: 'New Connection',
+        description: 'Configure connection settings.',
+        passwordMode: 'clear',
+        passwordOptions: buildPasswordOptions('create', false),
+        preferredAction: 'save',
+      },
+      form,
+    );
+
+    expect(form).toMatchObject({
+      driver: 'mssql',
+      host: 'sql.example.com',
+      port: '1433',
+      catalog: 'warehouse',
+      schema: 'analytics',
+      user: 'reader',
+      ssl: true,
+      timeoutSeconds: '20',
+      trustServerCertificate: true,
+      maxPoolSize: '12',
+    });
+    expect(message.fields.catalog).toEqual({
+      label: 'Database',
+      visible: true,
+    });
+    expect(message.fields.schema).toEqual({
+      label: 'Schema',
+      visible: true,
+    });
+    expect(message.fields.sslLabel).toBe('Use encrypted / TLS connection');
+    expect(message.fields.headers.visible).toBe(false);
+    expect(message.fields.properties.visible).toBe(false);
+    expect(message.fields.trustServerCertificate.visible).toBe(true);
+    expect(message.fields.maxPoolSize.visible).toBe(true);
+    expect(message.advancedInitiallyExpanded).toBe(true);
+  });
+
+  it('clears SQL Server-only advanced fields when switching away from SQL Server', () => {
+    const nextForm = applyConnectionFormDriver(
+      {
+        name: 'Warehouse SQL Server',
+        driver: 'mssql',
+        host: 'sql.example.com',
+        port: '1433',
+        catalog: 'warehouse',
+        schema: 'analytics',
+        user: 'reader',
+        password: '',
+        passwordMode: 'clear',
+        ssl: true,
+        headers: '',
+        properties: '',
+        timeoutSeconds: '20',
+        trustServerCertificate: true,
+        maxPoolSize: '12',
+      },
+      'postgres',
+    );
+
+    expect(nextForm).toEqual({
+      name: 'Warehouse SQL Server',
+      driver: 'postgres',
+      host: 'sql.example.com',
+      port: '5432',
+      catalog: 'warehouse',
+      schema: 'analytics',
+      user: 'reader',
+      password: '',
+      passwordMode: 'clear',
+      ssl: true,
+      headers: '',
+      properties: '',
+      timeoutSeconds: '20',
+      trustServerCertificate: false,
+      maxPoolSize: '',
+    });
+  });
+
+  it('parses SQL Server-specific advanced settings into the draft', () => {
+    const parsed = parseConnectionForm(
+      {
+        name: 'Warehouse SQL Server',
+        driver: 'mssql',
+        host: 'sql.example.com',
+        port: '1433',
+        catalog: 'warehouse',
+        schema: 'analytics',
+        user: 'reader',
+        password: 'secret',
+        passwordMode: 'set',
+        ssl: true,
+        headers: '',
+        properties: '',
+        timeoutSeconds: '20',
+        trustServerCertificate: true,
+        maxPoolSize: '12',
+      },
+      undefined,
+    );
+
+    expect(parsed).toMatchObject({
+      resolvedPassword: 'secret',
+      draft: {
+        name: 'Warehouse SQL Server',
+        driver: 'mssql',
+        settings: {
+          host: 'sql.example.com',
+          port: 1433,
+          database: 'warehouse',
+          schema: 'analytics',
+          user: 'reader',
+          ssl: true,
+          timeoutSeconds: 20,
+          trustServerCertificate: true,
+          maxPoolSize: 12,
+        },
+      },
     });
   });
 });

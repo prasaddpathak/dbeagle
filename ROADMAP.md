@@ -220,7 +220,7 @@ Note: SQL completion context and candidate generation now run in the WASM parser
 - [x] Decide and document the shared namespace model for engines that differ on `catalog`, `database`, and `schema`
 - [ ] Reuse schema selection consistently in autocomplete, metadata search, and all driver introspection flows
 
-Note: The completed Phase 3.0 items now back two shipped runtimes, Trino and PostgreSQL. MySQL and SQL Server remain registered as placeholders until Phases 3.2 and 3.3 land.
+Note: The completed Phase 3.0 items now back four shipped runtimes: Trino, PostgreSQL, MySQL, and SQL Server. Vertica remains a typed but unsupported placeholder until its runtime lands.
 
 ### 3.1 PostgreSQL Driver
 
@@ -244,19 +244,23 @@ Note: The original plan called for `information_schema` plus `pg_catalog` intros
 
 ### 3.3 SQL Server Driver
 
-- [ ] Implement using `tedious`
-- [ ] Add encrypted/TLS connections
-- [ ] Support row-event streaming with pause/resume, per-request timeouts, and cancellation
-- [ ] Model database/schema/object introspection for the shared tree and completion layers
-- [ ] Account for SQL Server driver request-concurrency limits in the runtime/pooling strategy
+- [x] Implement using `tedious`
+- [x] Add encrypted/TLS connections
+- [x] Support row-event streaming with pause/resume, per-request timeouts, and cancellation
+- [x] Model database/schema/object introspection for the shared tree and completion layers
+- [x] Account for SQL Server driver request-concurrency limits in the runtime/pooling strategy
+
+Note: The shipped Phase 3.3 implementation uses `tedious` row events plus request `pause()` / `resume()` internally, while the shared DBeagle driver contract continues to expose paged async-iterator result pages.
 
 ### 3.4 Local Driver Test Matrix
 
 - [x] Add a reproducible local PostgreSQL target under `test/local/`
-- [ ] Add reproducible local targets for MySQL and SQL Server under `test/local/`
+- [x] Add reproducible local targets for MySQL and SQL Server under `test/local/`
 - [ ] Add unit coverage for multi-driver connection parsing, form flows, registry bootstrap, and preview-SQL generation
 - [ ] Add manual smoke checks for connect, browse, preview, run query, cancel, and completion in each shipped driver
 - [ ] Keep driver rollout gated on the existing lint, typecheck, Rust, Vitest, and build baseline
+
+Note: The shared local matrix now covers Trino, PostgreSQL, MySQL, and SQL Server. The MySQL target landed during Phase 3.2; SQL Server completes the remaining Phase 3.4 local-target gap.
 
 ## Phase 4: Query Intelligence + AI Workflows
 

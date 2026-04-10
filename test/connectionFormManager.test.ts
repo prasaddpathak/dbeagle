@@ -20,11 +20,11 @@ function createTrinoConnection(
 function createUnsupportedConnection() {
   return {
     id: 'saved-pg',
-    name: 'Warehouse SQL Server',
-    driver: 'mssql' as const,
+    name: 'Warehouse Vertica',
+    driver: 'vertica' as const,
     settings: {
-      host: 'sqlserver.example.com',
-      port: 1433,
+      host: 'vertica.example.com',
+      port: 5433,
       database: 'warehouse',
       schema: 'dbo',
       ssl: true,
@@ -165,6 +165,8 @@ describe('ConnectionFormManager', () => {
         headers: 'X-Test=true',
         properties: 'query_max_run_time=5m',
         timeoutSeconds: '120',
+        trustServerCertificate: false,
+        maxPoolSize: '',
       },
     });
 
@@ -178,6 +180,7 @@ describe('ConnectionFormManager', () => {
         { value: 'trino', label: 'Trino' },
         { value: 'postgres', label: 'PostgreSQL' },
         { value: 'mysql', label: 'MySQL' },
+        { value: 'mssql', label: 'Microsoft SQL Server' },
       ],
       form: expect.objectContaining({
         port: '8080',
@@ -268,6 +271,8 @@ describe('ConnectionFormManager', () => {
         headers: '',
         properties: '',
         timeoutSeconds: '',
+        trustServerCertificate: false,
+        maxPoolSize: '',
       },
     });
 
@@ -316,6 +321,8 @@ describe('ConnectionFormManager', () => {
         headers: '',
         properties: '',
         timeoutSeconds: '',
+        trustServerCertificate: false,
+        maxPoolSize: '',
       },
     });
 
@@ -392,6 +399,8 @@ describe('ConnectionFormManager', () => {
         headers: '',
         properties: '',
         timeoutSeconds: '',
+        trustServerCertificate: false,
+        maxPoolSize: '',
       },
     });
 
@@ -440,11 +449,11 @@ describe('ConnectionFormManager', () => {
     expect(connectionManager.getPassword).not.toHaveBeenCalled();
     expect(vscodeMocks.showErrorMessage).toHaveBeenNthCalledWith(
       1,
-      'Microsoft SQL Server connections cannot be edited in the current form yet.',
+      'Vertica connections cannot be edited in the current form yet.',
     );
     expect(vscodeMocks.showErrorMessage).toHaveBeenNthCalledWith(
       2,
-      'Microsoft SQL Server connections cannot be duplicated in the current form yet.',
+      'Vertica connections cannot be duplicated in the current form yet.',
     );
   });
 });

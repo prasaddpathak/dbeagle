@@ -9,6 +9,7 @@ This naming keeps the existing unit tests in `test/` untouched while scaling wel
 - `test/local/trino/`
 - `test/local/postgres/`
 - `test/local/mysql/`
+- shared compose services for PostgreSQL, MySQL, and SQL Server
 
 ## Shared Dataset
 
@@ -17,12 +18,15 @@ All current targets seed the same logical dataset:
 - Trino catalog/schema: `dbeagle.demo`
 - PostgreSQL database/schema: `dbeagle.demo`
 - MySQL database: `dbeagle`
+- SQL Server database/schema: `dbeagle.demo`
 - tables: `customers`, `categories`, `products`, `addresses`, `dummy_orders`, `order_items`, `payments`
 - default order rows: `100000`
 
 The main fact table is `dummy_orders`, and the surrounding tables make metadata browsing, preview SQL, joins, and autocomplete smoke checks more realistic.
 
 MySQL intentionally seeds directly into the `dbeagle` database because MySQL treats databases and schemas as the same namespace. DBeagle then reuses that database name as both the shared catalog and schema slot in metadata flows.
+
+SQL Server seeds the same tables into the `demo` schema inside the `dbeagle` database and exposes all accessible databases as catalogs for tree and completion workflows.
 
 ## Start All Current Targets
 
@@ -47,7 +51,7 @@ npm run test:local:down
 If you still have the older standalone local containers from before the shared compose setup, remove them once before the first shared `up`:
 
 ```bash
-docker rm -f dbeagle-local-trino dbeagle-local-postgres dbeagle-local-mysql
+docker rm -f dbeagle-local-trino dbeagle-local-postgres dbeagle-local-mysql dbeagle-local-mssql
 ```
 
 ## Trino
@@ -204,3 +208,55 @@ npm run test:local:mysql:down
 - The compose service enables `local_infile`, and the seed script stages CSV files inside the container before loading them with `LOAD DATA LOCAL INFILE`.
 - This avoids requiring a host-side MySQL client or Python driver while still being fast enough for local smoke tests.
 - Because MySQL collapses database and schema, DBeagle will surface the `dbeagle` database as both the shared catalog and schema in tree and schema-scope workflows.
+
+## SQL Server
+
+The SQL Server service uses the shared compose project in `test/local/docker-compose.yml` and runs the official `mcr.microsoft.com/mssql/server:2022-latest` image.
+
+On Apple Silicon Macs, Docker Desktop runs this image through `linux/amd64` emulation, so startup is slower than the PostgreSQL or MySQL targets.
+
+### Start SQL Server
+
+```bash
+npm run test:local:mssql:up
+```
+
+SQL Server will be available at `localhost:1433`.
+
+### Seed Dummy Data
+
+```bash
+npm run test:local:mssql:seed
+```
+
+The SQL Server seed path creates the `dbeagle` database if it does not already exist, creates the `demo` schema, and writes the same logical dataset used by the other local targets.
+
+To change the volume without editing the script:
+
+```bash
+MSSQL_SEED_ROW_COUNT=250000 npm run test:local:mssql:seed
+```
+
+### Stop SQL Server
+
+```bash
+npm run test:local:mssql:down
+```
+
+### Suggested DBeagle Connection
+
+- Name: `Local SQL Server`
+- Driver: `Microsoft SQL Server`
+- Host: `localhost`
+- Port: `1433`
+- Database: `dbeagle`
+- Schema: `demo`
+- User: `sa`
+- Password: `DBeagle!Passw0rd`
+- SSL: `false`
+
+### Notes
+
+- The seed script uses `docker exec ... sqlcmd` inside the container, so it does not require a host-side SQL Server client or extra Python packages.
+- Seed inserts are batched multi-row `INSERT` statements instead of `BULK INSERT`, which keeps the local workflow dependency-light and works cleanly with nullable demo data.
+- Keep `SSL` disabled for the local target unless you explicitly want to test SQL Server TLS behavior; the container uses a local developer setup rather than a trusted certificate.

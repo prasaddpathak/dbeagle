@@ -341,6 +341,17 @@ describe('QueryExecutionManager', () => {
       timeoutSeconds: 45,
     },
   };
+  const mssqlConnection = {
+    id: 'connection-mssql',
+    name: 'Warehouse SQL Server',
+    driver: 'mssql' as const,
+    settings: {
+      host: 'localhost',
+      port: 1433,
+      ssl: true,
+      timeoutSeconds: 45,
+    },
+  };
 
   beforeEach(() => {
     sqlParserMocks.splitStatements.mockReset();
@@ -1018,6 +1029,51 @@ describe('QueryExecutionManager', () => {
     const diagnostic = vscodeMocks.diagnosticCollection.set.mock.calls[0][1][0];
     expect(diagnostic.range.start.line).toBe(1);
     expect(diagnostic.range.start.character).toBe(0);
+  });
+
+  it('validates SQL Server queries with the SQL Server parser dialect', async () => {
+    sqlParserMocks.splitStatements.mockReturnValue([
+      {
+        index: 0,
+        text: 'SELECT TOP 5 [name] FROM [demo].[customers]',
+        startOffset: 0,
+        endOffset: 42,
+        terminated: false,
+      },
+    ]);
+    sqlParserMocks.parseSql.mockReturnValue({
+      statements: [{ statementType: 'query' }],
+    });
+    sqlParserMocks.checkReadOnly.mockReturnValue({
+      readOnly: true,
+      statements: [{ index: 0, readOnly: true }],
+    });
+
+    const { manager } = createManager();
+    const editor = createEditor('SELECT TOP 5 [name] FROM [demo].[customers]');
+
+    const result = await manager.executeEditorQuery(editor as never, mssqlConnection, {
+      executeOnSelection: true,
+      resultGridPageSize: 1000,
+      queryTimeoutSeconds: 300,
+      blockMutations: true,
+      resultGridMaxRows: 100000,
+      resultGridDefaultView: 'grid',
+      resultGridDetachPosition: 'beside',
+      chartDefaultType: 'bar',
+      chartRespectTheme: true,
+      nativeThreads: 0,
+    });
+
+    expect(result.outcome).toBe('success');
+    expect(sqlParserMocks.parseSql).toHaveBeenCalledWith(
+      'SELECT TOP 5 [name] FROM [demo].[customers]',
+      'mssql',
+    );
+    expect(sqlParserMocks.checkReadOnly).toHaveBeenCalledWith(
+      'SELECT TOP 5 [name] FROM [demo].[customers]',
+      'mssql',
+    );
   });
 
   it('emits execution state changes while a query is running', async () => {

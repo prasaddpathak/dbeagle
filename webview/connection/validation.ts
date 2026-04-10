@@ -63,6 +63,14 @@ export function validateForm(form: ConnectionFormValues): FieldErrors {
     errors.timeoutSeconds = 'Timeout must be a whole number of seconds.';
   }
 
+  if (form.maxPoolSize.trim().length > 0) {
+    if (!isNonNegativeInteger(form.maxPoolSize)) {
+      errors.maxPoolSize = 'Max pooled connections must be a whole number.';
+    } else if (Number(form.maxPoolSize.trim()) < 1) {
+      errors.maxPoolSize = 'Max pooled connections must be at least 1.';
+    }
+  }
+
   const headersError = validateRecordBlock(form.headers, 'Header');
   if (headersError) {
     errors.headers = headersError;

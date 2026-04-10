@@ -165,4 +165,18 @@ mod tests {
             .normalized_sql
             .contains("FROM `demo`.`dummy_orders` AS o"));
     }
+
+    #[test]
+    fn parses_sql_server_top_and_bracket_identifiers() {
+        let parsed = parse_sql(
+            "SELECT TOP 5 [name] FROM [demo].[customers]",
+            SqlDialectName::Mssql,
+        )
+        .unwrap();
+
+        assert_eq!(parsed.statement_count, 1);
+        assert_eq!(parsed.statements[0].statement_type, "query");
+        assert!(parsed.statements[0].normalized_sql.contains("TOP 5"));
+        assert!(parsed.statements[0].normalized_sql.contains("[demo].[customers]"));
+    }
 }

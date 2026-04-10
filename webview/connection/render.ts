@@ -406,7 +406,28 @@ export function renderApp(state: AppState): string {
                 ${renderFieldError('timeoutSeconds')}
               </div>
 
-              <div class="field"></div>
+              ${state.fields.maxPoolSize.visible
+                ? `
+                  <div class="field">
+                    <label for="maxPoolSize">${escapeHtml(state.fields.maxPoolSize.label)}</label>
+                    <input id="maxPoolSize" type="number" min="1" value="${escapeHtml(state.form.maxPoolSize)}" />
+                    ${state.fields.maxPoolSize.helpText ? `<div class="field-help">${escapeHtml(state.fields.maxPoolSize.helpText)}</div>` : ''}
+                    ${renderFieldError('maxPoolSize')}
+                  </div>
+                `
+                : '<div class="field"></div>'}
+
+              ${state.fields.trustServerCertificate.visible
+                ? `
+                  <div class="field span-2">
+                    <label class="checkbox-row">
+                      <input id="trustServerCertificate" type="checkbox" ${state.form.trustServerCertificate ? 'checked' : ''} />
+                      <span>${escapeHtml(state.fields.trustServerCertificate.label)}</span>
+                    </label>
+                    ${state.fields.trustServerCertificate.helpText ? `<div class="field-help">${escapeHtml(state.fields.trustServerCertificate.helpText)}</div>` : ''}
+                  </div>
+                `
+                : ''}
 
               ${state.fields.headers.visible
                 ? `
