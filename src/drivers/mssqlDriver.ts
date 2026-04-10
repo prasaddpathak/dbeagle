@@ -128,6 +128,10 @@ function escapeSqlServerIdentifier(value: string): string {
 }
 
 function flattenErrors(error: unknown): readonly unknown[] {
+  if (error instanceof Error && error.cause !== undefined) {
+    return [error, ...flattenErrors(error.cause)];
+  }
+
   if (error instanceof AggregateError) {
     return error.errors.flatMap((entry) => flattenErrors(entry));
   }
@@ -699,6 +703,22 @@ export class MssqlDriver implements DatabaseDriver {
     const queue = createAsyncQueue();
     let lifecycle: MssqlQueryLifecycle | undefined;
     let completed = false;
+    let requestHandle: Request | undefined;
+    let requestStarted = false;
+    let requestSettled = false;
+    let resolveRequestSettled = () => undefined;
+    let cancelRequested = false;
+    let cancelActiveRequest = async () => undefined;
+    const requestSettledPromise = new Promise<void>((resolve) => {
+      resolveRequestSettled = () => {
+        if (requestSettled) {
+          return;
+        }
+
+        requestSettled = true;
+        resolve();
+      };
+    });
 
     this.activeQueries.set(queryId, {
       state,
@@ -712,7 +732,17 @@ export class MssqlDriver implements DatabaseDriver {
       let emittedRowCount = 0;
       let currentPage: QueryRow[] = [];
       let readyPage: QueryRow[] | undefined;
-      const requestHandle = new Request(request.sql, (error) => {
+      cancelActiveRequest = async () => {
+        if (cancelRequested || !requestStarted || pooledConnection.closed) {
+          return;
+        }
+
+        cancelRequested = true;
+        await this.cancel(connection, queryId);
+      };
+
+      requestHandle = new Request(request.sql, (error) => {
+        resolveRequestSettled();
         if (completed) {
           return;
         }
@@ -738,7 +768,6 @@ export class MssqlDriver implements DatabaseDriver {
 
         enqueuePage([], true);
       });
-      let requestStarted = false;
 
       const enqueuePage = (
         rows: readonly QueryRow[],
@@ -782,11 +811,7 @@ export class MssqlDriver implements DatabaseDriver {
       lifecycle = createQueryLifecycle(
         request.abortSignal,
         async () => {
-          if (!requestStarted) {
-            return;
-          }
-
-          await this.cancel(connection, queryId);
+          await cancelActiveRequest();
         },
       );
 
@@ -794,7 +819,7 @@ export class MssqlDriver implements DatabaseDriver {
         resultSetCount += 1;
         if (resultSetCount > 1) {
           finishWithError(new Error('SQL Server returned multiple result sets, which DBeagle does not support yet.'));
-          requestHandle?.cancel();
+          void cancelActiveRequest().catch(() => undefined);
           return;
         }
 
@@ -833,7 +858,7 @@ export class MssqlDriver implements DatabaseDriver {
       requestStarted = true;
       pooledConnection.connection.execSql(requestHandle);
       if (lifecycle.cancelled) {
-        void this.cancel(connection, queryId).catch(() => undefined);
+        void cancelActiveRequest().catch(() => undefined);
       }
 
       while (true) {
@@ -851,6 +876,10 @@ export class MssqlDriver implements DatabaseDriver {
       }
     } finally {
       lifecycle?.dispose();
+      if (!requestSettled && requestStarted && !pooledConnection.closed) {
+        await cancelActiveRequest().catch(() => undefined);
+        await requestSettledPromise;
+      }
       this.activeQueries.delete(queryId);
       state.pool.release(pooledConnection);
     }

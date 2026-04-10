@@ -22,6 +22,7 @@ type MockRequestPlan = {
   readonly resultSets?: readonly MockResultSet[];
   readonly error?: Error;
   readonly hang?: boolean;
+  readonly deferCompletion?: boolean;
 };
 
 type MockConnectionPlan = {
@@ -165,6 +166,22 @@ class MockRequest extends EventEmitter {
         }
       }
 
+      if (plan.deferCompletion) {
+        if (this.pendingFailure) {
+          throw this.pendingFailure;
+        }
+
+        await new Promise<never>((_resolve, reject) => {
+          this.pendingReject = reject;
+          if (this.pendingFailure) {
+            const failure = this.pendingFailure;
+            this.pendingFailure = undefined;
+            reject(failure);
+          }
+        });
+        return;
+      }
+
       this.callback(undefined, totalRows);
       this.emit('requestCompleted');
     } catch (error) {
@@ -195,6 +212,10 @@ class MockConnection extends EventEmitter {
   }
 
   execSql(request: MockRequest): void {
+    if (this.activeRequest) {
+      throw new Error('The connection already has an active SQL Server request.');
+    }
+
     const plan = this.requestPlans.shift();
     if (!plan) {
       throw new Error(`No request plan was queued for SQL: ${request.sql}`);
@@ -515,6 +536,64 @@ describe('MssqlDriver', () => {
     expect(cancelCalls).toEqual([1]);
   });
 
+  it('waits for an early-exited stream to settle before reusing the pooled connection', async () => {
+    queueHealthCheck();
+    connectionPlans[0]?.requests.push(
+      {
+        expectedSql: 'SELECT value FROM busy_stream',
+        deferCompletion: true,
+        resultSets: [
+          {
+            columns: [{ name: 'value', typeName: 'INT' }],
+            rows: [[1], [2]],
+          },
+        ],
+      },
+      {
+        expectedSql: 'SELECT 42 AS answer',
+        resultSets: [
+          {
+            columns: [{ name: 'answer', typeName: 'INT' }],
+            rows: [[42]],
+          },
+        ],
+      },
+    );
+
+    const { MssqlDriver } = await import('../src/drivers/mssqlDriver');
+    const driver = new MssqlDriver();
+    const connection = await driver.connect(createConnectionConfig());
+    const iterator = driver.stream(connection, {
+      kind: 'stream',
+      sql: 'SELECT value FROM busy_stream',
+      pageSize: 1,
+    })[Symbol.asyncIterator]();
+
+    await expect(iterator.next()).resolves.toMatchObject({
+      done: false,
+      value: {
+        rows: [[1]],
+      },
+    });
+    await expect(iterator.return?.()).resolves.toEqual({
+      done: true,
+      value: undefined,
+    });
+
+    await expect(
+      driver.execute(connection, {
+        kind: 'bounded',
+        sql: 'SELECT 42 AS answer',
+        rowLimit: 10,
+        purpose: 'metadata',
+        timeoutSeconds: 5,
+      }),
+    ).resolves.toMatchObject({
+      rows: [[42]],
+    });
+    expect(cancelCalls).toEqual([1]);
+  });
+
   it('rejects multiple result sets until the shared runtime can surface them', async () => {
     queueHealthCheck();
     connectionPlans[0]?.requests.push({
@@ -544,5 +623,61 @@ describe('MssqlDriver', () => {
         timeoutSeconds: 5,
       }),
     ).rejects.toThrow('SQL Server returned multiple result sets, which DBeagle does not support yet.');
+  });
+
+  it('rejects multiple result sets in the streaming path until the shared runtime can surface them', async () => {
+    queueHealthCheck();
+    connectionPlans[0]?.requests.push({
+      expectedSql: 'SELECT 1; SELECT 2',
+      resultSets: [
+        {
+          columns: [{ name: 'value', typeName: 'INT' }],
+          rows: [[1]],
+        },
+        {
+          columns: [{ name: 'other_value', typeName: 'INT' }],
+          rows: [[2]],
+        },
+      ],
+    });
+
+    const { MssqlDriver } = await import('../src/drivers/mssqlDriver');
+    const driver = new MssqlDriver();
+    const connection = await driver.connect(createConnectionConfig());
+    const iterator = driver.stream(connection, {
+      kind: 'stream',
+      sql: 'SELECT 1; SELECT 2',
+      pageSize: 10,
+    })[Symbol.asyncIterator]();
+
+    await expect(iterator.next()).rejects.toThrow(
+      'SQL Server returned multiple result sets, which DBeagle does not support yet.',
+    );
+  });
+
+  it('finds nested request errors through standard cause chains', async () => {
+    queueHealthCheck();
+    connectionPlans[0]?.requests.push({
+      expectedSql: 'SELECT value FROM wrapped_timeout',
+      error: new Error('outer wrapper', {
+        cause: new MockRequestError('Timeout: Request failed to complete in 3000ms', {
+          code: 'ETIMEOUT',
+        }),
+      }),
+    });
+
+    const { MssqlDriver } = await import('../src/drivers/mssqlDriver');
+    const driver = new MssqlDriver();
+    const connection = await driver.connect(createConnectionConfig());
+
+    await expect(
+      driver.execute(connection, {
+        kind: 'bounded',
+        sql: 'SELECT value FROM wrapped_timeout',
+        rowLimit: 10,
+        purpose: 'metadata',
+        timeoutSeconds: 3,
+      }),
+    ).rejects.toThrow('The SQL Server query exceeded the configured timeout of 3 seconds.');
   });
 });
