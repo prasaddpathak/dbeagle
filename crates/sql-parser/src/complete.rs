@@ -771,6 +771,7 @@ fn functions_for_dialect(dialect: SqlDialectName) -> &'static [(&'static str, &'
     match dialect {
         SqlDialectName::Ansi => &[],
         SqlDialectName::Mysql => &[],
+        SqlDialectName::Mssql => &[],
         SqlDialectName::Postgres => POSTGRES_FUNCTIONS,
         SqlDialectName::Trino => TRINO_FUNCTIONS,
     }
@@ -1386,6 +1387,7 @@ fn dialect_label(dialect: SqlDialectName) -> &'static str {
     match dialect {
         SqlDialectName::Ansi => "ANSI",
         SqlDialectName::Mysql => "MySQL",
+        SqlDialectName::Mssql => "SQL Server",
         SqlDialectName::Postgres => "PostgreSQL",
         SqlDialectName::Trino => "TRINO",
     }

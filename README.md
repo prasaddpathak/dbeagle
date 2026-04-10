@@ -78,9 +78,9 @@ If you want the implementation details, see [DESIGN.md](./DESIGN.md).
 
 V1 is intentionally constrained:
 
-- two shipped driver implementations: Trino and PostgreSQL
+- four shipped driver implementations: Trino, PostgreSQL, MySQL, and SQL Server
 - shared driver descriptors and persisted connection models are already generalized for future engines
-- parser dialects focused on `trino`, `postgres`, and `ansi`
+- parser dialects focused on `trino`, `postgres`, `mysql`, `mssql`, and `ansi`
 - read-only exploration over administration
 - one primary result surface: grid first, charts after finalization
 - no backward-compatibility readers, compatibility aliases, or fail-soft runtime fallbacks

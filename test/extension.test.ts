@@ -93,13 +93,9 @@ vi.mock('../src/drivers/mysqlDriver', () => ({
   },
 }));
 
-vi.mock('../src/drivers/unsupportedDriver', () => ({
-  UnsupportedDriver: class UnsupportedDriver {
-    readonly id: string;
-
-    constructor(id: string) {
-      this.id = id;
-    }
+vi.mock('../src/drivers/mssqlDriver', () => ({
+  MssqlDriver: class MssqlDriver {
+    readonly id = 'mssql';
   },
 }));
 
@@ -174,7 +170,7 @@ describe('activate', () => {
     vscodeMocks.registerDocumentSymbolProvider.mockClear();
   });
 
-  it('registers the shipped MySQL runtime instead of the placeholder driver', async () => {
+  it('registers the shipped SQL Server runtime instead of the placeholder driver', async () => {
     const { activate } = await import('../src/extension');
     const context = {
       extensionUri: { path: '/extension-root' },

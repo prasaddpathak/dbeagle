@@ -5,11 +5,11 @@ import { getConfiguration } from './config';
 import { registerCommands } from './commands';
 import { COMMANDS, VIEW_IDS } from './constants';
 import { getSupportedSqlLanguageIds } from './drivers/descriptors';
+import { MssqlDriver } from './drivers/mssqlDriver';
 import { MySqlDriver } from './drivers/mysqlDriver';
 import { PostgresDriver } from './drivers/postgresDriver';
 import { DriverRegistry } from './drivers/registry';
 import { TrinoDriver } from './drivers/trinoDriver';
-import { UnsupportedDriver } from './drivers/unsupportedDriver';
 import { ConnectionManager } from './managers/connectionManager';
 import { DriverManager } from './managers/driverManager';
 import { ConnectionTreeProvider } from './providers/connectionTreeProvider';
@@ -40,7 +40,7 @@ export async function activate(context: ExtensionContext): Promise<void> {
     new TrinoDriver(),
     new PostgresDriver(),
     new MySqlDriver(),
-    new UnsupportedDriver('mssql'),
+    new MssqlDriver(),
   ]);
   const driverManager = new DriverManager(connectionManager, driverRegistry);
   const connectionTreeProvider = new ConnectionTreeProvider(connectionManager, driverManager, context.extensionUri);

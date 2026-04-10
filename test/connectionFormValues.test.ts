@@ -55,6 +55,7 @@ describe('connection form values helpers', () => {
       { value: 'trino', label: 'Trino' },
       { value: 'postgres', label: 'PostgreSQL' },
       { value: 'mysql', label: 'MySQL' },
+      { value: 'mssql', label: 'Microsoft SQL Server' },
     ]);
     expect(message.fields.catalog).toEqual({
       label: 'Database',
@@ -197,5 +198,59 @@ describe('connection form values helpers', () => {
       label: 'Schema',
       visible: false,
     });
+  });
+
+  it('maps SQL Server settings into the shared form fields and presentation', () => {
+    const form = buildInitialValues(
+      {
+        id: 'mssql-1',
+        name: 'Warehouse SQL Server',
+        driver: 'mssql',
+        settings: {
+          host: 'sql.example.com',
+          port: 1433,
+          database: 'warehouse',
+          schema: 'analytics',
+          user: 'reader',
+          ssl: true,
+          timeoutSeconds: 20,
+        },
+      },
+      'clear',
+    );
+
+    const message = buildInitializeMessage(
+      {
+        mode: 'create',
+        title: 'New Connection',
+        description: 'Configure connection settings.',
+        passwordMode: 'clear',
+        passwordOptions: buildPasswordOptions('create', false),
+        preferredAction: 'save',
+      },
+      form,
+    );
+
+    expect(form).toMatchObject({
+      driver: 'mssql',
+      host: 'sql.example.com',
+      port: '1433',
+      catalog: 'warehouse',
+      schema: 'analytics',
+      user: 'reader',
+      ssl: true,
+      timeoutSeconds: '20',
+    });
+    expect(message.fields.catalog).toEqual({
+      label: 'Database',
+      visible: true,
+    });
+    expect(message.fields.schema).toEqual({
+      label: 'Schema',
+      visible: true,
+    });
+    expect(message.fields.sslLabel).toBe('Use encrypted / TLS connection');
+    expect(message.fields.headers.visible).toBe(false);
+    expect(message.fields.properties.visible).toBe(false);
   });
 });

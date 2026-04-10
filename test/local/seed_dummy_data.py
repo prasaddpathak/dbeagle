@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 
-"""Seed local Trino, PostgreSQL, or MySQL instances with the same sizeable demo dataset."""
+"""Seed local Trino, PostgreSQL, MySQL, or SQL Server instances with the same sizeable demo dataset."""
 
 from __future__ import annotations
 
@@ -51,6 +51,20 @@ MYSQL_TABLE = os.environ.get("MYSQL_TABLE", "dummy_orders")
 MYSQL_SEED_ROW_COUNT = int(os.environ.get("MYSQL_SEED_ROW_COUNT", str(TRINO_SEED_ROW_COUNT)))
 MYSQL_WAIT_TIMEOUT_SECONDS = float(os.environ.get("MYSQL_WAIT_TIMEOUT_SECONDS", os.environ.get("LOCAL_WAIT_TIMEOUT_SECONDS", "90")))
 MYSQL_POLL_INTERVAL_SECONDS = float(os.environ.get("MYSQL_POLL_INTERVAL_SECONDS", os.environ.get("LOCAL_POLL_INTERVAL_SECONDS", "2")))
+
+MSSQL_HOST = os.environ.get("MSSQL_HOST", "localhost")
+MSSQL_PORT = int(os.environ.get("MSSQL_PORT", "1433"))
+MSSQL_CONTAINER_NAME = os.environ.get("MSSQL_CONTAINER_NAME", "dbeagle-local-mssql")
+MSSQL_SQLCMD_BINARY = os.environ.get("MSSQL_SQLCMD_BINARY", "/opt/mssql-tools18/bin/sqlcmd")
+MSSQL_USER = os.environ.get("MSSQL_USER", "sa")
+MSSQL_PASSWORD = os.environ.get("MSSQL_PASSWORD", "DBeagle!Passw0rd")
+MSSQL_DATABASE = os.environ.get("MSSQL_DATABASE", "dbeagle")
+MSSQL_SCHEMA = os.environ.get("MSSQL_SCHEMA", "demo")
+MSSQL_TABLE = os.environ.get("MSSQL_TABLE", "dummy_orders")
+MSSQL_SEED_ROW_COUNT = int(os.environ.get("MSSQL_SEED_ROW_COUNT", str(TRINO_SEED_ROW_COUNT)))
+MSSQL_WAIT_TIMEOUT_SECONDS = float(os.environ.get("MSSQL_WAIT_TIMEOUT_SECONDS", os.environ.get("LOCAL_WAIT_TIMEOUT_SECONDS", "150")))
+MSSQL_POLL_INTERVAL_SECONDS = float(os.environ.get("MSSQL_POLL_INTERVAL_SECONDS", os.environ.get("LOCAL_POLL_INTERVAL_SECONDS", "3")))
+MSSQL_INSERT_BATCH_SIZE = int(os.environ.get("MSSQL_INSERT_BATCH_SIZE", "250"))
 
 ROW_NUMBER_CHUNK_SIZE = 1000
 SOURCE_EPOCH_2020 = datetime(2020, 1, 1, 0, 0, 0)
@@ -207,6 +221,10 @@ def postgres_base_url() -> str:
 
 def mysql_base_url() -> str:
     return f"mysql://{MYSQL_HOST}:{MYSQL_PORT}/{MYSQL_DATABASE}"
+
+
+def mssql_base_url() -> str:
+    return f"sqlserver://{MSSQL_HOST}:{MSSQL_PORT}/{MSSQL_DATABASE}"
 
 
 def build_headers(catalog: str, schema: str | None = None) -> dict[str, str]:
@@ -625,6 +643,10 @@ def run_mysql_subprocess(command: list[str], input_text: str | None = None) -> s
     return run_local_subprocess(command, input_text=input_text)
 
 
+def run_mssql_subprocess(command: list[str], input_text: str | None = None) -> subprocess.CompletedProcess[str]:
+    return run_local_subprocess(command, input_text=input_text)
+
+
 def run_postgres_psql(*arguments: str, input_text: str | None = None) -> str:
     command = [
         "docker",
@@ -676,6 +698,37 @@ def run_mysql_cli(
     if result.returncode != 0:
         message = result.stderr.strip() or result.stdout.strip() or "unknown error"
         fail(f"MySQL command failed: {message}")
+    return result.stdout
+
+
+def run_mssql_sqlcmd(
+    *arguments: str,
+    input_text: str | None = None,
+    database: str | None = MSSQL_DATABASE,
+) -> str:
+    command = [
+        "docker",
+        "exec",
+        "-i",
+        "-e",
+        f"SQLCMDPASSWORD={MSSQL_PASSWORD}",
+        MSSQL_CONTAINER_NAME,
+        MSSQL_SQLCMD_BINARY,
+        "-S",
+        "localhost",
+        "-U",
+        MSSQL_USER,
+        "-C",
+        "-b",
+    ]
+    if database:
+        command.extend(["-d", database])
+
+    command.extend(arguments)
+    result = run_mssql_subprocess(command, input_text=input_text)
+    if result.returncode != 0:
+        message = result.stderr.strip() or result.stdout.strip() or "unknown error"
+        fail(f"SQL Server command failed: {message}")
     return result.stdout
 
 
@@ -735,11 +788,49 @@ def wait_for_mysql() -> None:
     fail(f"Timed out waiting for MySQL at {mysql_base_url()}. Last error: {last_error}")
 
 
+def wait_for_mssql() -> None:
+    deadline = time.time() + MSSQL_WAIT_TIMEOUT_SECONDS
+    last_error = "unknown error"
+
+    while time.time() < deadline:
+        result = run_mssql_subprocess(
+            [
+                "docker",
+                "exec",
+                "-i",
+                "-e",
+                f"SQLCMDPASSWORD={MSSQL_PASSWORD}",
+                MSSQL_CONTAINER_NAME,
+                MSSQL_SQLCMD_BINARY,
+                "-S",
+                "localhost",
+                "-U",
+                MSSQL_USER,
+                "-C",
+                "-b",
+                "-Q",
+                "SELECT 1",
+            ]
+        )
+        if result.returncode == 0:
+            print(f"SQL Server is ready at {mssql_base_url()}")
+            return
+
+        last_error = result.stderr.strip() or result.stdout.strip() or "sql server not ready yet"
+        time.sleep(MSSQL_POLL_INTERVAL_SECONDS)
+
+    fail(f"Timed out waiting for SQL Server at {mssql_base_url()}. Last error: {last_error}")
+
+
 def postgres_bool(value: bool) -> str:
     return "true" if value else "false"
 
 
 def mysql_bool(value: bool) -> int:
+    return 1 if value else 0
+
+
+def mssql_bool(value: bool) -> int:
     return 1 if value else 0
 
 
@@ -1353,6 +1444,276 @@ def seed_mysql_data() -> None:
     print("\n=== MySQL seed complete ===")
 
 
+def mssql_quote_identifier(value: str) -> str:
+    return "[" + value.replace("]", "]]") + "]"
+
+
+def mssql_qualified_name(table: str, schema: str = MSSQL_SCHEMA) -> str:
+    return f"{mssql_quote_identifier(schema)}.{mssql_quote_identifier(table)}"
+
+
+def mssql_sql_literal(value: object) -> str:
+    if value is None:
+        return "NULL"
+
+    if isinstance(value, bool):
+        return "1" if value else "0"
+
+    if isinstance(value, (int, float)):
+        return str(value)
+
+    return "N'" + str(value).replace("'", "''") + "'"
+
+
+def mssql_create_schema_sql(schema: str) -> str:
+    escaped_schema = schema.replace("'", "''")
+    return (
+        f"IF SCHEMA_ID(N'{escaped_schema}') IS NULL "
+        f"EXEC(N'CREATE SCHEMA {mssql_quote_identifier(schema)}');"
+    )
+
+
+def mssql_create_table_sql(schema: str, table: str, columns_sql: str) -> str:
+    return f"CREATE TABLE {mssql_qualified_name(table, schema)} (\n{columns_sql}\n);"
+
+
+def mssql_drop_table(full_name: str) -> None:
+    escaped_name = full_name.replace("'", "''")
+    run_mssql_sqlcmd(
+        "-Q",
+        f"IF OBJECT_ID(N'{escaped_name}', N'U') IS NOT NULL DROP TABLE {full_name};",
+    )
+
+
+def mssql_insert_table(full_name: str, columns: Sequence[str], rows: Iterable[tuple[object, ...]]) -> None:
+    buffer = io.StringIO()
+    buffer.write("SET NOCOUNT ON;\n")
+    quoted_columns = ", ".join(mssql_quote_identifier(column) for column in columns)
+    batch: list[tuple[object, ...]] = []
+
+    def flush_batch() -> None:
+        if not batch:
+            return
+
+        buffer.write(f"INSERT INTO {full_name} ({quoted_columns}) VALUES\n")
+        buffer.write(
+            ",\n".join(
+                "(" + ", ".join(mssql_sql_literal(value) for value in row) + ")"
+                for row in batch
+            )
+        )
+        buffer.write(";\nGO\n")
+        batch.clear()
+
+    for row in rows:
+        batch.append(row)
+        if len(batch) >= MSSQL_INSERT_BATCH_SIZE:
+            flush_batch()
+
+    flush_batch()
+    run_mssql_sqlcmd(input_text=buffer.getvalue())
+
+
+def mssql_count_rows(full_name: str) -> int:
+    output = run_mssql_sqlcmd(
+        "-h",
+        "-1",
+        "-W",
+        "-Q",
+        f"SET NOCOUNT ON; SELECT COUNT(*) FROM {full_name};",
+    )
+    lines = [line.strip() for line in output.splitlines() if line.strip()]
+    if not lines:
+        fail(f"Could not parse SQL Server row count for {full_name}: empty output")
+
+    try:
+        return int(lines[-1])
+    except ValueError as error:
+        fail(f"Could not parse SQL Server row count for {full_name}: {error}")
+
+
+def seed_mssql_data() -> None:
+    if MSSQL_SEED_ROW_COUNT < 1:
+        fail("MSSQL_SEED_ROW_COUNT must be greater than 0.")
+
+    qualified_schema = MSSQL_SCHEMA
+    qualified_table = mssql_qualified_name(MSSQL_TABLE, qualified_schema)
+    tables = [
+        (
+            "customers",
+            mssql_qualified_name("customers", qualified_schema),
+            mssql_create_table_sql(
+                qualified_schema,
+                "customers",
+                """  customer_id INT PRIMARY KEY,
+  name NVARCHAR(255) NOT NULL,
+  email NVARCHAR(255) NOT NULL,
+  region NVARCHAR(64) NOT NULL,
+  country_code CHAR(2) NOT NULL,
+  registered_at DATETIME2 NOT NULL,
+  is_vip BIT NOT NULL""",
+            ),
+            ("customer_id", "name", "email", "region", "country_code", "registered_at", "is_vip"),
+            lambda: iter_customers(MSSQL_SEED_ROW_COUNT, mssql_bool),
+        ),
+        (
+            "categories",
+            mssql_qualified_name("categories", qualified_schema),
+            mssql_create_table_sql(
+                qualified_schema,
+                "categories",
+                """  category_id INT PRIMARY KEY,
+  name NVARCHAR(255) NOT NULL,
+  discount_percent DECIMAL(6, 2) NOT NULL""",
+            ),
+            ("category_id", "name", "discount_percent"),
+            iter_categories,
+        ),
+        (
+            "products",
+            mssql_qualified_name("products", qualified_schema),
+            mssql_create_table_sql(
+                qualified_schema,
+                "products",
+                """  product_id INT PRIMARY KEY,
+  name NVARCHAR(255) NOT NULL,
+  category_id INT NOT NULL,
+  price DECIMAL(12, 2) NOT NULL,
+  stock_quantity INT NOT NULL,
+  is_active BIT NOT NULL""",
+            ),
+            ("product_id", "name", "category_id", "price", "stock_quantity", "is_active"),
+            lambda: iter_products(mssql_bool),
+        ),
+        (
+            "addresses",
+            mssql_qualified_name("addresses", qualified_schema),
+            mssql_create_table_sql(
+                qualified_schema,
+                "addresses",
+                """  address_id INT PRIMARY KEY,
+  customer_id INT NOT NULL,
+  address_type NVARCHAR(32) NOT NULL,
+  city NVARCHAR(128) NOT NULL,
+  state NVARCHAR(32) NOT NULL,
+  postal_code NVARCHAR(16) NOT NULL,
+  street_address NVARCHAR(255) NOT NULL""",
+            ),
+            ("address_id", "customer_id", "address_type", "city", "state", "postal_code", "street_address"),
+            lambda: iter_addresses(MSSQL_SEED_ROW_COUNT),
+        ),
+        (
+            MSSQL_TABLE,
+            qualified_table,
+            mssql_create_table_sql(
+                qualified_schema,
+                MSSQL_TABLE,
+                """  order_id INT PRIMARY KEY,
+  customer_id INT NOT NULL,
+  customer_name NVARCHAR(255) NOT NULL,
+  email NVARCHAR(255) NOT NULL,
+  order_total DECIMAL(12, 2) NOT NULL,
+  tax_amount DECIMAL(12, 2) NOT NULL,
+  discount_amount DECIMAL(12, 2) NOT NULL,
+  quantity INT NOT NULL,
+  order_status NVARCHAR(32) NOT NULL,
+  priority NVARCHAR(32) NOT NULL,
+  payment_method NVARCHAR(32) NOT NULL,
+  region NVARCHAR(32) NOT NULL,
+  country_code CHAR(2) NOT NULL,
+  sales_channel NVARCHAR(32) NOT NULL,
+  is_priority_customer BIT NOT NULL,
+  created_at DATETIME2 NOT NULL,
+  updated_at DATETIME2 NOT NULL,
+  expected_ship_at DATETIME2 NOT NULL,
+  expected_delivery_date DATE NOT NULL,
+  notes NVARCHAR(MAX) NULL""",
+            ),
+            (
+                "order_id",
+                "customer_id",
+                "customer_name",
+                "email",
+                "order_total",
+                "tax_amount",
+                "discount_amount",
+                "quantity",
+                "order_status",
+                "priority",
+                "payment_method",
+                "region",
+                "country_code",
+                "sales_channel",
+                "is_priority_customer",
+                "created_at",
+                "updated_at",
+                "expected_ship_at",
+                "expected_delivery_date",
+                "notes",
+            ),
+            lambda: iter_orders(MSSQL_SEED_ROW_COUNT, mssql_bool),
+        ),
+        (
+            "order_items",
+            mssql_qualified_name("order_items", qualified_schema),
+            mssql_create_table_sql(
+                qualified_schema,
+                "order_items",
+                """  order_id INT NOT NULL,
+  product_id INT NOT NULL,
+  quantity INT NOT NULL,
+  unit_price DECIMAL(12, 2) NOT NULL,
+  discount_percent DECIMAL(6, 2) NOT NULL""",
+            ),
+            ("order_id", "product_id", "quantity", "unit_price", "discount_percent"),
+            lambda: iter_order_items(MSSQL_SEED_ROW_COUNT),
+        ),
+        (
+            "payments",
+            mssql_qualified_name("payments", qualified_schema),
+            mssql_create_table_sql(
+                qualified_schema,
+                "payments",
+                """  payment_id INT PRIMARY KEY,
+  order_id INT NOT NULL,
+  customer_id INT NOT NULL,
+  amount DECIMAL(12, 2) NOT NULL,
+  payment_method NVARCHAR(32) NOT NULL,
+  payment_status NVARCHAR(32) NOT NULL,
+  paid_at DATETIME2 NOT NULL""",
+            ),
+            ("payment_id", "order_id", "customer_id", "amount", "payment_method", "payment_status", "paid_at"),
+            lambda: iter_payments(MSSQL_SEED_ROW_COUNT),
+        ),
+    ]
+
+    print(f"\n=== Preparing SQL Server database: {MSSQL_DATABASE} ===")
+    escaped_database = MSSQL_DATABASE.replace("'", "''")
+    run_mssql_sqlcmd(
+        "-Q",
+        f"IF DB_ID(N'{escaped_database}') IS NULL CREATE DATABASE {mssql_quote_identifier(MSSQL_DATABASE)};",
+        database="master",
+    )
+
+    print(f"\n=== Creating SQL Server schema: {qualified_schema} ===")
+    run_mssql_sqlcmd("-Q", mssql_create_schema_sql(qualified_schema))
+
+    print("\n=== Dropping old SQL Server tables ===")
+    for _, full_name, _, _, _ in tables:
+        print(f"  DROP TABLE IF EXISTS {full_name}")
+        mssql_drop_table(full_name)
+
+    print("\n=== Creating and populating SQL Server tables ===")
+    for name, full_name, create_sql, columns, rows_factory in tables:
+        print(f"\n  Creating {name} ({full_name})...")
+        run_mssql_sqlcmd("-Q", create_sql)
+        mssql_insert_table(full_name, columns, rows_factory())
+        print(f"    -> {mssql_count_rows(full_name)} rows")
+
+    print_relationships()
+    print("\n=== SQL Server seed complete ===")
+
+
 def print_relationships() -> None:
     print("\n=== Table relationships ===")
     print("  customers -> addresses (customer_id)")
@@ -1371,10 +1732,10 @@ def resolve_targets(argv: Sequence[str], default_target: str) -> list[str]:
         requested_target = default_target
 
     if requested_target == "all":
-        return ["trino", "postgres", "mysql"]
+        return ["trino", "postgres", "mysql", "mssql"]
 
-    if requested_target not in {"trino", "postgres", "mysql"}:
-        fail("Usage: seed_dummy_data.py [trino|postgres|mysql|all]")
+    if requested_target not in {"trino", "postgres", "mysql", "mssql"}:
+        fail("Usage: seed_dummy_data.py [trino|postgres|mysql|mssql|all]")
 
     return [requested_target]
 
@@ -1391,10 +1752,14 @@ def main(argv: Sequence[str] | None = None, default_target: str = "trino") -> No
                 print(f"Waiting for PostgreSQL at {postgres_base_url()} using schema '{POSTGRES_SCHEMA}'")
                 wait_for_postgres()
                 seed_postgres_data()
-            else:
+            elif target == "mysql":
                 print(f"Waiting for MySQL at {mysql_base_url()} using database '{MYSQL_DATABASE}'")
                 wait_for_mysql()
                 seed_mysql_data()
+            else:
+                print(f"Waiting for SQL Server at {mssql_base_url()} using database '{MSSQL_DATABASE}' and schema '{MSSQL_SCHEMA}'")
+                wait_for_mssql()
+                seed_mssql_data()
     except LocalSeedError as error:
         print(f"Error: {error}", file=sys.stderr)
         raise SystemExit(1)
