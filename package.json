@@ -5,7 +5,12 @@
   "version": "0.0.1",
   "publisher": "prasadpathak",
   "license": "MIT",
-  "private": true,
+  "preview": true,
+  "icon": "resources/marketplace/icon.png",
+  "galleryBanner": {
+    "color": "#452614",
+    "theme": "light"
+  },
   "repository": {
     "type": "git",
     "url": "https://github.com/prasaddpathak/dbeagle.git"
@@ -26,44 +31,31 @@
     "sql",
     "trino",
     "query",
-    "data"
+    "data",
+    "postgresql",
+    "mysql",
+    "mssql",
+    "sql-server",
+    "vertica",
+    "explorer",
+    "read-only"
   ],
+  "extensionKind": [
+    "workspace"
+  ],
+  "capabilities": {
+    "virtualWorkspaces": {
+      "supported": false,
+      "description": "DBeagle relies on local scratch storage and native result processing in this preview release."
+    }
+  },
   "activationEvents": [
     "onLanguage:sql",
     "onLanguage:trino",
     "onLanguage:postgres",
     "onLanguage:mysql",
     "onLanguage:mssql",
-    "onLanguage:tsql",
-    "onCommand:dbeagle.addConnection",
-    "onCommand:dbeagle.connect",
-    "onCommand:dbeagle.connectToolbar",
-    "onCommand:dbeagle.connectToolbarTrino",
-    "onCommand:dbeagle.connectToolbarPostgres",
-    "onCommand:dbeagle.connectToolbarMySql",
-    "onCommand:dbeagle.connectToolbarMssql",
-    "onCommand:dbeagle.connectToolbarVertica",
-    "onCommand:dbeagle.disconnect",
-    "onCommand:dbeagle.editConnection",
-    "onCommand:dbeagle.removeConnection",
-    "onCommand:dbeagle.duplicateConnection",
-    "onCommand:dbeagle.selectSchemas",
-    "onCommand:dbeagle.detachResults",
-    "onCommand:dbeagle.focusResults",
-    "onCommand:dbeagle.deleteScratch",
-    "onCommand:dbeagle.clearQueryParameters",
-    "onCommand:dbeagle.newScratch",
-    "onCommand:dbeagle.focusParameters",
-    "onCommand:dbeagle.openScratch",
-    "onCommand:dbeagle.renameScratch",
-    "onCommand:dbeagle.revealScratchFolder",
-    "onCommand:dbeagle.runQuery",
-    "onCommand:dbeagle.refreshSchema",
-    "onView:dbeagle.connections",
-    "onView:dbeagle.parameters",
-    "onView:dbeagle.results",
-    "onView:dbeagle.queryOutline",
-    "onView:dbeagle.scratches"
+    "onLanguage:tsql"
   ],
   "main": "./dist/extension.js",
   "contributes": {
@@ -367,6 +359,7 @@
         "dbeagle.query.blockMutations": {
           "type": "boolean",
           "default": true,
+          "scope": "application",
           "markdownDescription": "Block mutating SQL while the extension is read-only."
         },
         "dbeagle.chart.defaultType": {
@@ -389,12 +382,14 @@
           "type": "number",
           "default": 0,
           "minimum": 0,
+          "scope": "machine",
           "markdownDescription": "Override the native worker thread count. `0` means automatic."
         },
         "dbeagle.connections": {
           "type": "array",
           "default": [],
-          "markdownDescription": "Stored connection definitions. Passwords are stored separately in SecretStorage.",
+          "scope": "machine",
+          "markdownDescription": "Stored connection definitions. Passwords and Trino headers are stored separately in SecretStorage.",
           "items": {
             "type": "object",
             "additionalProperties": true
@@ -643,6 +638,7 @@
   },
   "scripts": {
     "build": "npm run build:native:debug && npm run build:sql-parser:debug && node ./esbuild.mjs",
+    "build:release": "npm run build:native:release && npm run build:sql-parser:release && node ./esbuild.mjs --production",
     "build:native:debug": "napi build native --platform --cargo-cwd native",
     "build:native:release": "napi build native --platform --release --cargo-cwd native",
     "build:sql-parser:debug": "node ./scripts/build-sql-parser.mjs",
@@ -654,7 +650,12 @@
     "parser:test": "cargo test -p dbeagle_sql_parser",
     "test:unit": "vitest run",
     "test:coverage": "vitest run --coverage",
-    "test:baseline": "npm run lint && npm run typecheck && cargo test --workspace && npm run test:coverage && npm run build",
+    "test:vscode:build": "tsc -p ./src/test/tsconfig.json",
+    "test:vscode": "npm run build && npm run test:vscode:build && node ./out/test/runTest.js",
+    "test:integration:drivers": "vitest run --config ./vitest.integration.config.ts",
+    "ci:smoke": "npm run typecheck && npm run test:unit && npm run build:native:debug",
+    "ci:validate": "npm run lint && npm run typecheck && cargo test --workspace && npm run test:coverage && npm run build",
+    "test:baseline": "npm run ci:validate",
     "test:local:up": "docker compose -f ./test/local/docker-compose.yml up -d --build",
     "test:local:down": "docker compose -f ./test/local/docker-compose.yml down -v",
     "test:local:seed": "python3 ./test/local/seed_dummy_data.py all",
@@ -675,11 +676,13 @@
     "test:local:mssql:seed": "python3 ./test/local/seed_mssql_dummy_data.py",
     "bench:rust": "node ./scripts/check-rust-benchmarks.mjs",
     "package:vsix": "node ./scripts/package-vsix.mjs",
-    "package": "vsce package",
-    "prepublishOnly": "npm run typecheck && npm run build:native:release && npm run build:sql-parser:release && node ./esbuild.mjs"
+    "package:preflight": "mkdir -p artifacts && vsce package --no-dependencies --githubBranch master --out artifacts/dbeagle-preflight.vsix",
+    "package": "npm run package:preflight",
+    "vscode:prepublish": "npm run typecheck && npm run build:release"
   },
   "devDependencies": {
     "@napi-rs/cli": "^2.18.4",
+    "@types/mocha": "^10.0.10",
     "@types/node": "^24.0.0",
     "@types/pg": "^8.20.0",
     "@types/pg-cursor": "^2.7.2",
@@ -687,9 +690,11 @@
     "@typescript-eslint/eslint-plugin": "^8.25.0",
     "@typescript-eslint/parser": "^8.25.0",
     "@vitest/coverage-v8": "^3.2.4",
+    "@vscode/test-electron": "^2.5.2",
     "@vscode/vsce": "^3.6.2",
     "esbuild": "^0.25.1",
     "eslint": "^9.22.0",
+    "mocha": "^11.7.5",
     "typescript": "^5.8.2",
     "typescript-eslint": "^8.25.0",
     "vitest": "^3.2.4"

@@ -2,7 +2,14 @@
 
 ## Automated Gates
 
-The repository treats the following commands as the V1 validation baseline:
+The repository now uses three tiers of automated validation:
+
+- `npm run ci:smoke`
+- `npm run ci:validate`
+- `npm run test:vscode`
+- `npm run test:integration:drivers`
+
+`npm run ci:validate` remains the shared non-Docker baseline:
 
 - `npm run lint`
 - `npm run typecheck`
@@ -14,7 +21,12 @@ You can run the full gate locally with:
 
 - `npm run test:baseline`
 
-CI runs the same non-benchmark baseline through `npm run test:baseline`.
+The Marketplace smoke path now also includes:
+
+- `npm run test:vscode` for Extension Development Host activation, command registration, SQL symbols/completions, and contributed view resolution
+- `npm run test:integration:drivers` against the seeded Docker stack in `test/local/`
+
+CI runs `npm run ci:validate` on Ubuntu, lightweight `npm run ci:smoke` jobs on macOS and Windows, then the VS Code-host and Docker-backed driver suites on Ubuntu.
 
 `npm run bench:rust` is kept as a local pre-push performance check instead of a GitHub workflow gate.
 
@@ -36,10 +48,10 @@ Benchmarks are available locally through `npm run bench:rust`.
 
 Current thresholds:
 
-- Statements: 70%
-- Branches: 55%
-- Functions: 70%
-- Lines: 70%
+- Statements: 80%
+- Branches: 70%
+- Functions: 85%
+- Lines: 80%
 
 ## What We Test
 
@@ -53,6 +65,8 @@ Current thresholds:
 - connection-form parsing and browser-side validation/render helpers
 - strict inbound webview message validation for connection, parameter, and result views
 - exact module-loader behavior for native binaries and the SQL parser
+- extension activation and contributed command/view wiring inside a real VS Code Extension Development Host
+- Docker-backed driver integration for connect, metadata browse, query, streaming, cancellation, and disconnect flows
 
 ### Rust / Cargo
 
@@ -87,6 +101,7 @@ Automated tests do not replace the basic manual pass before cutting a VSIX:
 - verify `resultGrid.maxRows` truncates with a clear session message
 - detach a result view, close the source document, and confirm the detached session survives until the panel closes
 - export CSV, JSON, and chart PNG from a finalized result
+- run `npm run package:preflight` and confirm `artifacts/dbeagle-preflight.vsix` packages cleanly from the repo root
 
 ### Driver Smoke Matrix
 
@@ -122,3 +137,10 @@ Run the following matrix against the seeded `test/local/` targets before shippin
 - `npm run test:local:mssql:up`
 - `npm run test:local:mssql:seed`
 - `npm run test:local:mssql:down`
+
+The CI integration suite uses the combined stack:
+
+- `npm run test:local:up`
+- `npm run test:local:seed`
+- `npm run test:integration:drivers`
+- `npm run test:local:down`

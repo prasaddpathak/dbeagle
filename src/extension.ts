@@ -20,23 +20,23 @@ import { QueryOutlineProvider, QueryOutlineItemState, revealOutlineItem } from '
 import { ScratchTreeProvider } from './providers/scratchTreeProvider';
 import { SqlCompletionProvider } from './providers/sqlCompletionProvider';
 import { SqlDocumentSymbolProvider } from './providers/sqlDocumentSymbolProvider';
-import { initializeNativeBinding } from './native/nativeBinding';
+import { getNativeBinding } from './native/nativeBinding';
 import { QueryExecutionManager } from './query/executionManager';
 import { QueryParametersManager } from './query/queryParametersManager';
 import { ResultViewManager } from './results/resultViewManager';
 import { ScratchService } from './scratches/scratchService';
-import { initializeSqlParser } from './sql/sqlParser';
 import { ConnectionCommandContext } from './status/connectionCommandContext';
 import { ConnectionStatusBar } from './status/connectionStatusBar';
 
 let queryOutlineTreeView: TreeView<QueryOutlineItemState> | undefined;
+let activeConnectionManager: ConnectionManager | undefined;
+let activeDriverManager: DriverManager | undefined;
 const SQL_LANGUAGE_SELECTORS = getSupportedSqlLanguageIds().map((language) => ({ language }));
 
 export async function activate(context: ExtensionContext): Promise<void> {
   const configuration = getConfiguration();
-  const nativeBinding = initializeNativeBinding(configuration.nativeThreads);
-  initializeSqlParser();
   const connectionManager = new ConnectionManager(context);
+  activeConnectionManager = connectionManager;
   const driverRegistry = new DriverRegistry([
     new TrinoDriver(),
     new PostgresDriver(),
@@ -45,6 +45,7 @@ export async function activate(context: ExtensionContext): Promise<void> {
     new VerticaDriver(),
   ]);
   const driverManager = new DriverManager(connectionManager, driverRegistry);
+  activeDriverManager = driverManager;
   const connectionTreeProvider = new ConnectionTreeProvider(connectionManager, driverManager, context.extensionUri);
   const connectionFormManager = new ConnectionFormManager(
     context,
@@ -52,7 +53,11 @@ export async function activate(context: ExtensionContext): Promise<void> {
     driverManager,
     connectionTreeProvider,
   );
-  const resultViewManager = new ResultViewManager(context, nativeBinding, getConfiguration);
+  const resultViewManager = new ResultViewManager(
+    context,
+    () => getNativeBinding(getConfiguration().nativeThreads),
+    getConfiguration,
+  );
   const queryParametersManager = new QueryParametersManager(context, getConfiguration);
   const queryExecutionManager = new QueryExecutionManager(
     driverManager,
@@ -70,6 +75,8 @@ export async function activate(context: ExtensionContext): Promise<void> {
   const connectionCommandContext = new ConnectionCommandContext(connectionManager);
   const connectionStatusBar = new ConnectionStatusBar(connectionManager, queryExecutionManager);
 
+  context.subscriptions.push(connectionManager);
+  context.subscriptions.push(driverManager);
   context.subscriptions.push(connectionCommandContext);
   context.subscriptions.push(connectionStatusBar);
   context.subscriptions.push(connectionFormManager);
@@ -132,7 +139,6 @@ export async function activate(context: ExtensionContext): Promise<void> {
       driverManager,
       connectionTreeProvider,
       connectionFormManager,
-      nativeBinding,
       queryExecutionManager,
       queryParametersManager,
       resultViewManager,
@@ -145,5 +151,14 @@ export async function activate(context: ExtensionContext): Promise<void> {
   }
 }
 
-export function deactivate(): void {
+export async function deactivate(): Promise<void> {
+  const driverManager = activeDriverManager;
+  const connectionManager = activeConnectionManager;
+  queryOutlineTreeView?.dispose();
+
+  activeDriverManager = undefined;
+  activeConnectionManager = undefined;
+  queryOutlineTreeView = undefined;
+
+  await Promise.allSettled([driverManager?.disposeAsync(), connectionManager?.disposeAsync()]);
 }

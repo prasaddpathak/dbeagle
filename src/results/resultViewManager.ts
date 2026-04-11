@@ -42,7 +42,7 @@ export class ResultViewManager implements WebviewViewProvider {
 
   constructor(
     private readonly context: ExtensionContext,
-    private readonly nativeBinding: NativeBinding,
+    private readonly nativeBinding: NativeBinding | (() => NativeBinding),
     private readonly getConfiguration: () => DBeagleConfiguration,
   ) {
     this.disposables.push(
@@ -110,7 +110,9 @@ export class ResultViewManager implements WebviewViewProvider {
       () => {
         this.publishSession(session.id);
       },
-      this.nativeBinding,
+      typeof this.nativeBinding === 'function'
+        ? this.nativeBinding()
+        : this.nativeBinding,
       this.getConfiguration(),
     );
 

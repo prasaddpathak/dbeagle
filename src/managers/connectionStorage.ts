@@ -254,11 +254,19 @@ export function buildStoredConnectionConfig(
   draft: ConnectionDraft,
   activeSchemas: readonly ConnectionSchemaSelection[] | undefined,
 ): StoredConnectionConfig {
+  const settings =
+    draft.driver === 'trino'
+      ? {
+          ...draft.settings,
+          headers: undefined,
+        }
+      : draft.settings;
+
   return {
     id: connectionId,
     name: draft.name,
     driver: draft.driver,
-    settings: draft.settings,
+    settings,
     activeSchemas: normalizeConnectionSchemaSelections(activeSchemas),
   } as StoredConnectionConfig;
 }

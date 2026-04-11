@@ -322,6 +322,7 @@ describe('ConnectionFormManager', () => {
     const sourceConnection = createTrinoConnection();
     const connectionManager = {
       getPassword: vi.fn().mockResolvedValue('secret'),
+      getTrinoHeaders: vi.fn().mockResolvedValue(undefined),
       updateConnection: vi.fn(),
     } as unknown as import('../src/managers/connectionManager').ConnectionManager;
     const driverManager = {
@@ -403,6 +404,7 @@ describe('ConnectionFormManager', () => {
     });
     const connectionManager = {
       getPassword: vi.fn().mockResolvedValue('secret'),
+      getTrinoHeaders: vi.fn().mockResolvedValue(undefined),
       saveConnection: vi.fn().mockResolvedValue(duplicatedConnection),
       setActiveConnection: vi.fn().mockResolvedValue(undefined),
     } as unknown as import('../src/managers/connectionManager').ConnectionManager;

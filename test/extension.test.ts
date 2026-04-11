@@ -156,11 +156,7 @@ vi.mock('../src/providers/queryOutlineProvider', () => ({
 }));
 
 vi.mock('../src/native/nativeBinding', () => ({
-  initializeNativeBinding: () => ({}),
-}));
-
-vi.mock('../src/sql/sqlParser', () => ({
-  initializeSqlParser: vi.fn(),
+  getNativeBinding: () => ({}),
 }));
 
 describe('activate', () => {

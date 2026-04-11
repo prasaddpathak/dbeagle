@@ -9,3 +9,6 @@ native/index.d.ts
 *.vsix
 *.tgz
 .opencode/
+.vscode-test/
+artifacts/
+out/

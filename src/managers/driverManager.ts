@@ -1,3 +1,5 @@
+import type { Disposable } from 'vscode';
+
 import { getConfiguration } from '../config';
 import { getDriverDisplayName } from '../drivers/descriptors';
 import type { DriverRegistry } from '../drivers/registry';
@@ -21,6 +23,8 @@ import { normalizeConnectionSchemaSelections } from '../metadata/schemaScope';
 import { ConnectionManager } from './connectionManager';
 import type { StoredConnectionConfig } from '../types/connections';
 import { getConnectionTimeoutSeconds, isTrinoConnectionConfig } from '../types/connections';
+
+const DISCONNECT_TIMEOUT_MS = 5000;
 
 function normalizeRecord(value: Record<string, string> | undefined): Record<string, string> | undefined {
   if (!value) {
@@ -67,7 +71,7 @@ function getConnectionSignature(connection: ConnectionConfig): string {
   return JSON.stringify(normalizeConnectionSignatureConfig(connection));
 }
 
-export class DriverManager {
+export class DriverManager implements Disposable {
   private readonly runtimeConnections = new Map<string, DatabaseConnection>();
 
   constructor(
@@ -133,9 +137,21 @@ export class DriverManager {
   }
 
   async resolveConnectionConfig(connection: StoredConnectionConfig): Promise<ConnectionConfig> {
+    const password = await this.connectionManager.getPassword(connection.id);
+    if (connection.driver === 'trino') {
+      return this.withResolvedTimeout({
+        ...connection,
+        password,
+        settings: {
+          ...connection.settings,
+          headers: await this.connectionManager.getTrinoHeaders(connection.id),
+        },
+      });
+    }
+
     return this.withResolvedTimeout({
       ...connection,
-      password: await this.connectionManager.getPassword(connection.id),
+      password,
     });
   }
 
@@ -289,5 +305,34 @@ export class DriverManager {
       timeoutSeconds: options.timeoutSeconds ?? configuration.queryTimeoutSeconds,
       abortSignal: options.abortSignal,
     };
+  }
+
+  dispose(): void {
+    void this.disposeAsync();
+  }
+
+  async disposeAsync(): Promise<void> {
+    const activeConnections = [...this.runtimeConnections.values()];
+    this.runtimeConnections.clear();
+
+    await Promise.allSettled(
+      activeConnections.map(async (connection) => {
+        const driver = this.requireRuntimeDriver(connection);
+        await Promise.race([
+          driver.disconnect(connection),
+          new Promise<never>((_, reject) => {
+            setTimeout(() => {
+              reject(
+                new Error(
+                  `Timed out disconnecting ${driver.displayName} connection ${connection.id} after ${DISCONNECT_TIMEOUT_MS}ms.`,
+                ),
+              );
+            }, DISCONNECT_TIMEOUT_MS);
+          }),
+        ]).catch((error) => {
+          console.warn('DBeagle failed to fully disconnect a runtime connection during disposal.', error);
+        });
+      }),
+    );
   }
 }

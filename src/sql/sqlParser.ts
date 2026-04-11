@@ -120,7 +120,7 @@ export function initializeSqlParser(): SqlParserBinding {
 
 export function getSqlParserBinding(): SqlParserBinding {
   if (!cachedParserBinding) {
-    throw new Error('DBeagle: SQL parser binding has not been initialized yet.');
+    return initializeSqlParser();
   }
 
   return cachedParserBinding;

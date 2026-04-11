@@ -139,6 +139,14 @@ function createDriverManager(overrides: Partial<import('../src/managers/driverMa
 }
 
 describe('ConnectionTreeProvider', () => {
+  function expectDriverIconPath(iconPath: unknown, driverIconFileName: string): void {
+    expect(iconPath).toEqual(
+      expect.objectContaining({
+        fsPath: path.join('/extension-root', 'resources', 'icons', 'drivers', driverIconFileName),
+      }),
+    );
+  }
+
   const extensionUri = {
     fsPath: '/extension-root',
     path: '/extension-root',
@@ -157,11 +165,7 @@ describe('ConnectionTreeProvider', () => {
     const rootItems = await provider.getChildren();
     expect(rootItems).toHaveLength(1);
     expect(rootItems[0].label).toBe('Warehouse');
-    expect(rootItems[0].iconPath).toEqual(
-      expect.objectContaining({
-        fsPath: '/extension-root/resources/icons/drivers/trino.png',
-      }),
-    );
+    expectDriverIconPath(rootItems[0].iconPath, 'trino.png');
     expect(driverManager.getCatalogs).not.toHaveBeenCalled();
 
     const catalogItems = await provider.getChildren(rootItems[0]);
@@ -262,11 +266,7 @@ describe('ConnectionTreeProvider', () => {
     const rootItems = await provider.getChildren();
 
     expect(rootItems).toHaveLength(1);
-    expect(rootItems[0].iconPath).toEqual(
-      expect.objectContaining({
-        fsPath: '/extension-root/resources/icons/drivers/mysql.png',
-      }),
-    );
+    expectDriverIconPath(rootItems[0].iconPath, 'mysql.png');
   });
 
   it('uses the registered Vertica asset for Vertica root connections', async () => {
@@ -308,11 +308,7 @@ describe('ConnectionTreeProvider', () => {
     const rootItems = await provider.getChildren();
 
     expect(rootItems).toHaveLength(1);
-    expect(rootItems[0].iconPath).toEqual(
-      expect.objectContaining({
-        fsPath: '/extension-root/resources/icons/drivers/vertica.png',
-      }),
-    );
+    expectDriverIconPath(rootItems[0].iconPath, 'vertica.png');
   });
 
   it('filters catalogs and schemas to the active connection schema scope', async () => {

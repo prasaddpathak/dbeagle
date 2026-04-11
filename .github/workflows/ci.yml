@@ -13,6 +13,14 @@ concurrency:
 jobs:
   validate:
     runs-on: ubuntu-latest
+    timeout-minutes: 40
+
+    env:
+      TRINO_SEED_ROW_COUNT: 2500
+      POSTGRES_SEED_ROW_COUNT: 2500
+      MYSQL_SEED_ROW_COUNT: 2500
+      VERTICA_SEED_ROW_COUNT: 2500
+      MSSQL_SEED_ROW_COUNT: 2500
 
     steps:
       - name: Check out repository
@@ -36,8 +44,57 @@ jobs:
       - name: Install npm dependencies
         run: npm ci
 
-      - name: Run npm audit
-        run: npm audit
+      - name: Run npm audit for shipped dependencies
+        run: npm audit --omit=dev
 
       - name: Run baseline validation gate
-        run: npm run test:baseline
+        run: npm run ci:validate
+
+      - name: Run VS Code smoke tests
+        run: xvfb-run -a npm run test:vscode
+
+      - name: Start local database targets
+        run: npm run test:local:up
+
+      - name: Seed local database targets
+        run: npm run test:local:seed
+
+      - name: Run driver integration suite
+        run: npm run test:integration:drivers
+
+      - name: Tear down local database targets
+        if: always()
+        run: npm run test:local:down
+
+  smoke:
+    strategy:
+      fail-fast: false
+      matrix:
+        os:
+          - macos-15
+          - macos-26
+          - windows-latest
+
+    runs-on: ${{ matrix.os }}
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Rust artifacts
+        uses: Swatinem/rust-cache@v2
+
+      - name: Install npm dependencies
+        run: npm ci
+
+      - name: Run cross-platform smoke checks
+        run: npm run ci:smoke
