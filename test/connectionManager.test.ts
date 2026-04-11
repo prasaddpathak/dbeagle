@@ -124,7 +124,7 @@ describe('ConnectionManager', () => {
     expect(manager.getConnections().map((connection) => connection.name)).toEqual(['Alpha', 'Analytics', 'Zulu']);
     expect(manager.getConnections()[2]?.activeSchemas).toEqual([{ catalog: 'sales', schema: 'analytics' }]);
     expect(showWarningMessage).toHaveBeenCalledWith(
-      'DBeagle ignored 1 saved connection that use a legacy or unsupported format. Recreate them from the current connection form before release use.',
+      'DBeagle ignored 1 saved connection that does not match the current V1 connection schema. Recreate it from the current connection form.',
     );
 
     const savedConnection = await manager.saveConnection({
@@ -173,6 +173,129 @@ describe('ConnectionManager', () => {
       { catalog: 'sales', schema: 'analytics' },
       { catalog: 'sales', schema: 'reporting' },
     ]);
+  });
+
+  it('updates existing connections, preserves schema scope when omitted, and manages password changes', async () => {
+    storedConnections.value = [
+      {
+        id: 'pg-1',
+        name: 'Warehouse Postgres',
+        driver: 'postgres',
+        settings: {
+          host: 'pg.example.com',
+          port: 5432,
+          database: 'warehouse',
+          schema: 'analytics',
+          ssl: true,
+        },
+        activeSchemas: [{ catalog: 'warehouse', schema: 'analytics' }],
+      },
+    ];
+
+    const { ConnectionManager } = await import('../src/managers/connectionManager');
+    const manager = new ConnectionManager(createTestContext());
+
+    const updated = await manager.updateConnection(
+      'pg-1',
+      {
+        name: 'Warehouse Postgres Replica',
+        driver: 'postgres',
+        settings: {
+          host: 'replica.example.com',
+          port: 5432,
+          database: 'warehouse',
+          schema: 'analytics',
+          ssl: true,
+        },
+      },
+      { kind: 'set', value: 'rotated-secret' },
+    );
+
+    expect(updated).toMatchObject({
+      id: 'pg-1',
+      name: 'Warehouse Postgres Replica',
+      activeSchemas: [{ catalog: 'warehouse', schema: 'analytics' }],
+    });
+    expect(storeSecret).toHaveBeenCalledWith(
+      'dbeagle.connection.password.pg-1',
+      'rotated-secret',
+    );
+
+    await manager.updateConnection(
+      'pg-1',
+      {
+        name: 'Warehouse Postgres Replica',
+        driver: 'postgres',
+        settings: {
+          host: 'replica.example.com',
+          port: 5432,
+          database: 'warehouse',
+          schema: 'analytics',
+          ssl: true,
+        },
+      },
+      { kind: 'clear' },
+    );
+
+    expect(deleteSecret).toHaveBeenCalledWith('dbeagle.connection.password.pg-1');
+  });
+
+  it('tracks the active connection lifecycle and removes secrets when a connection is deleted', async () => {
+    storedConnections.value = [
+      {
+        id: 'a',
+        name: 'Alpha',
+        driver: 'trino',
+        settings: {
+          host: 'alpha.example.com',
+          port: 8080,
+          ssl: false,
+        },
+      },
+    ];
+    getSecret.mockResolvedValue('stored-secret');
+
+    const { ConnectionManager } = await import('../src/managers/connectionManager');
+    const manager = new ConnectionManager(createTestContext());
+
+    await manager.setActiveConnection('a');
+
+    expect(manager.isActiveConnection('a')).toBe(true);
+    expect(manager.getActiveConnection()?.id).toBe('a');
+    await expect(manager.getPassword('a')).resolves.toBe('stored-secret');
+
+    await manager.removeConnection('a');
+
+    expect(deleteSecret).toHaveBeenCalledWith('dbeagle.connection.password.a');
+    expect(manager.getActiveConnection()).toBeUndefined();
+    expect(manager.isActiveConnection('a')).toBe(false);
+
+    await manager.disconnect();
+    expect(manager.getActiveConnection()).toBeUndefined();
+  });
+
+  it('throws when updating a missing connection entry', async () => {
+    const { ConnectionManager } = await import('../src/managers/connectionManager');
+    const manager = new ConnectionManager(createTestContext());
+
+    await expect(
+      manager.updateConnection(
+        'missing',
+        {
+          name: 'Missing',
+          driver: 'trino',
+          settings: {
+            host: 'missing.example.com',
+            port: 8080,
+            ssl: false,
+          },
+        },
+      ),
+    ).rejects.toThrow('Connection missing was not found.');
+
+    await expect(
+      manager.updateConnectionSchemaScope('missing', [{ catalog: 'sales', schema: 'analytics' }]),
+    ).rejects.toThrow('Connection missing was not found.');
   });
 
   it('preserves SQL Server-specific connection settings when loading and saving', async () => {

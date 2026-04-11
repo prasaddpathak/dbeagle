@@ -1,0 +1,298 @@
+import { randomUUID } from 'node:crypto';
+
+import { Query as VerticaQuery, type VerticaQueryResult } from 'vertica-nodejs';
+
+import type {
+  DatabaseConnection,
+  QueryResult,
+  QueryResultPage,
+  QueryRow,
+  StreamQueryRequest,
+} from '../interfaces';
+import type {
+  ActiveVerticaQuery,
+  VerticaBoundedQueryRequest,
+  VerticaQueryLifecycle,
+  VerticaRuntimeState,
+} from './shared';
+import {
+  createAsyncQueue,
+  createQueryLifecycle,
+  formatTimeoutMessage,
+  normalizeVerticaError,
+  normalizeVerticaQueryResult,
+  toColumns,
+  toQueryRow,
+  toQueryStats,
+} from './shared';
+import {
+  applySessionSettings,
+  runArrayQuery,
+} from './runtime';
+
+export async function* streamVerticaQuery(options: {
+  readonly state: VerticaRuntimeState;
+  readonly connection: DatabaseConnection;
+  readonly request: StreamQueryRequest;
+  readonly activeQueries: Map<string, ActiveVerticaQuery>;
+  readonly cancelQuery: (connection: DatabaseConnection, queryId: string) => Promise<void>;
+}): AsyncIterable<QueryResultPage> {
+  const { state, connection, request, activeQueries, cancelQuery } = options;
+  const managedClient = await state.pool.acquire();
+  const queryId = randomUUID();
+  const startedAt = Date.now();
+  const queue = createAsyncQueue();
+  let lifecycle: VerticaQueryLifecycle | undefined;
+  let completed = false;
+  let settled = false;
+  let destroyClient = false;
+  let transportPaused = false;
+
+  activeQueries.set(queryId, {
+    state,
+    managedClient,
+  });
+
+  try {
+    let columns: QueryResult['columns'] = [];
+    let pageNumber = 0;
+    let emittedRowCount = 0;
+    let currentPage: QueryRow[] = [];
+    let readyPage: QueryRow[] | undefined;
+
+    const pauseTransport = () => {
+      if (transportPaused) {
+        return;
+      }
+
+      const stream = managedClient.client.connection.stream;
+      if (!stream?.pause || !stream.resume) {
+        return;
+      }
+
+      stream.pause();
+      transportPaused = true;
+    };
+
+    const resumeTransport = () => {
+      if (!transportPaused) {
+        return;
+      }
+
+      managedClient.client.connection.stream!.resume?.();
+      transportPaused = false;
+    };
+
+    const enqueuePage = (rows: readonly QueryRow[], isLast: boolean, resume?: () => void) => {
+      emittedRowCount += rows.length;
+      queue.push({
+        kind: 'page',
+        page: {
+          columns,
+          rows,
+          pageNumber,
+          isLast,
+          queryId,
+          stats: toQueryStats(emittedRowCount, startedAt),
+        },
+        resume,
+      });
+      pageNumber += 1;
+      if (isLast) {
+        queue.push({ kind: 'done' });
+      }
+    };
+
+    const finishWithError = (error: unknown) => {
+      if (completed) {
+        return;
+      }
+
+      settled = true;
+      completed = true;
+      queue.push({
+        kind: 'error',
+        error: normalizeVerticaError(error, {
+          timeoutSeconds: request.timeoutSeconds,
+          lifecycle,
+        }),
+      });
+    };
+
+    const finishWithSuccess = (rawResult: VerticaQueryResult<readonly unknown[]> | readonly VerticaQueryResult<readonly unknown[]>[]) => {
+      if (completed) {
+        return;
+      }
+
+      settled = true;
+      completed = true;
+      const result = normalizeVerticaQueryResult(rawResult);
+      if (columns.length === 0) {
+        columns = toColumns(result.fields);
+      }
+
+      if (readyPage) {
+        enqueuePage(readyPage, currentPage.length === 0);
+        if (currentPage.length > 0) {
+          enqueuePage(currentPage, true);
+        }
+        return;
+      }
+
+      if (currentPage.length > 0) {
+        enqueuePage(currentPage, true);
+        return;
+      }
+
+      enqueuePage([], true);
+    };
+
+    await applySessionSettings(managedClient.client, state);
+    lifecycle = createQueryLifecycle(
+      request.abortSignal,
+      request.timeoutSeconds,
+      async () => cancelQuery(connection, queryId),
+    );
+
+    const query = new VerticaQuery<readonly unknown[]>({
+      text: request.sql,
+      rowMode: 'array',
+    });
+
+    query.on('row', (row, result) => {
+      if (completed) {
+        return;
+      }
+
+      if (columns.length === 0) {
+        columns = toColumns((result as VerticaQueryResult<readonly unknown[]>).fields);
+      }
+
+      currentPage.push(toQueryRow(row));
+
+      if (currentPage.length < request.pageSize) {
+        return;
+      }
+
+      if (readyPage) {
+        pauseTransport();
+        const pageToEmit = readyPage;
+        readyPage = currentPage;
+        currentPage = [];
+        enqueuePage(pageToEmit, false, resumeTransport);
+        return;
+      }
+
+      readyPage = currentPage;
+      currentPage = [];
+    });
+    query.once('error', (error) => {
+      finishWithError(error);
+    });
+    query.once('end', (result) => {
+      finishWithSuccess(result as VerticaQueryResult<readonly unknown[]> | readonly VerticaQueryResult<readonly unknown[]>[]);
+    });
+
+    managedClient.client.query(query);
+
+    while (true) {
+      const item = await queue.shift();
+      if (item.kind === 'error') {
+        destroyClient = true;
+        throw item.error;
+      }
+
+      if (item.kind === 'done') {
+        return;
+      }
+
+      yield item.page!;
+      item.resume?.();
+    }
+  } finally {
+    lifecycle?.dispose();
+    activeQueries.delete(queryId);
+
+    if (!settled && !managedClient.closed) {
+      destroyClient = true;
+    }
+
+    if (!destroyClient && transportPaused && !managedClient.closed) {
+      managedClient.client.connection.stream?.resume?.();
+      transportPaused = false;
+    }
+
+    if (destroyClient && !managedClient.closed) {
+      await state.pool.destroy(managedClient).catch(() => undefined);
+    } else {
+      state.pool.release(managedClient);
+    }
+  }
+}
+
+export async function runBoundedVerticaQuery(options: {
+  readonly state: VerticaRuntimeState;
+  readonly request: VerticaBoundedQueryRequest;
+  readonly activeQueries: Map<string, ActiveVerticaQuery>;
+  readonly cancelQuery: (connection: DatabaseConnection, queryId: string) => Promise<void>;
+}): Promise<QueryResult> {
+  const { state, request, activeQueries, cancelQuery } = options;
+  const managedClient = await state.pool.acquire();
+  const startedAt = Date.now();
+  const queryId = randomUUID();
+  let lifecycle: VerticaQueryLifecycle | undefined;
+  let destroyClient = false;
+
+  activeQueries.set(queryId, {
+    state,
+    managedClient,
+  });
+
+  try {
+    await applySessionSettings(managedClient.client, state);
+    lifecycle = createQueryLifecycle(
+      undefined,
+      request.timeoutSeconds,
+      async () => cancelQuery(state.connection, queryId),
+    );
+    const result = await runArrayQuery(managedClient.client, {
+      sql: request.sql,
+      values: request.values,
+    });
+    if (lifecycle.cancelled) {
+      throw new Error('The Vertica query was cancelled.');
+    }
+    if (lifecycle.timedOut) {
+      throw new Error(formatTimeoutMessage(request.timeoutSeconds));
+    }
+
+    const rows = result.rows.slice(0, request.rowLimit);
+    const stats = toQueryStats(rows.length, startedAt);
+    return {
+      columns: result.columns,
+      rows,
+      rowCount: rows.length,
+      executionTimeMs: stats.executionTimeMs,
+      queryId,
+      truncated: result.rows.length > request.rowLimit,
+      stats,
+    };
+  } catch (error) {
+    if (lifecycle?.cancelled || lifecycle?.timedOut) {
+      destroyClient = true;
+    }
+
+    throw normalizeVerticaError(error, {
+      timeoutSeconds: request.timeoutSeconds,
+      lifecycle,
+    });
+  } finally {
+    lifecycle?.dispose();
+    activeQueries.delete(queryId);
+    if (destroyClient && !managedClient.closed) {
+      await state.pool.destroy(managedClient).catch(() => undefined);
+    } else {
+      state.pool.release(managedClient);
+    }
+  }
+}

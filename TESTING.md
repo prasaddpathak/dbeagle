@@ -16,6 +16,8 @@ You can run the full gate locally with:
 
 CI runs the same non-benchmark baseline through `npm run test:baseline`.
 
+`npm run bench:rust` is kept as a local pre-push performance check instead of a GitHub workflow gate.
+
 `src/query/parameterProtocol.ts` is intentionally excluded from coverage because it is a type-only message contract.
 
 ## Coverage Policy
@@ -30,7 +32,7 @@ Vitest coverage is enabled through `@vitest/coverage-v8` and enforced in CI for 
 - results webview state and event helpers
 - connection webview render/validation helpers
 
-Benchmarks are still available locally through `npm run bench:rust`.
+Benchmarks are available locally through `npm run bench:rust`.
 
 Current thresholds:
 
@@ -71,7 +73,7 @@ Current thresholds:
 | `parse_complex_query` | 50ms |
 | `read_only_complex_query` | 50ms |
 
-If any threshold fails, treat it as a release blocker.
+If any threshold fails, treat it as a local pre-push blocker.
 
 ## Manual Checks
 

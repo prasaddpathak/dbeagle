@@ -169,7 +169,7 @@ export function isTrinoConnectionConfig(
   return connection.driver === 'trino';
 }
 
-export function usesDatabaseNameAsCatalog(
+function usesDatabaseNameAsCatalog(
   connection: Pick<StoredConnectionConfig, 'driver'> | Pick<ConnectionDraft, 'driver'>,
 ): connection is
   | PostgresStoredConnectionConfig
@@ -188,7 +188,7 @@ export function usesDatabaseNameAsCatalog(
   );
 }
 
-export function getConnectionSettingsRecord(
+function getConnectionSettingsRecord(
   connection: Pick<StoredConnectionConfig, 'settings'> | Pick<ConnectionDraft, 'settings'>,
 ): Readonly<Record<string, unknown>> {
   return isRecord(connection.settings) ? connection.settings : {};
@@ -238,16 +238,6 @@ export function getConnectionCatalog(
   return undefined;
 }
 
-export function getConnectionDatabase(
-  connection:
-    | Pick<StoredConnectionConfig, 'driver' | 'settings'>
-    | Pick<ConnectionDraft, 'driver' | 'settings'>,
-): string | undefined {
-  return usesDatabaseNameAsCatalog(connection)
-    ? getOptionalStringSetting(connection, 'database')
-    : undefined;
-}
-
 export function getConnectionSchema(
   connection:
     | Pick<StoredConnectionConfig, 'driver' | 'settings'>
@@ -258,12 +248,6 @@ export function getConnectionSchema(
   }
 
   return getOptionalStringSetting(connection, 'schema');
-}
-
-export function getConnectionUser(
-  connection: Pick<StoredConnectionConfig, 'settings'> | Pick<ConnectionDraft, 'settings'>,
-): string | undefined {
-  return getOptionalStringSetting(connection, 'user');
 }
 
 export function getConnectionTimeoutSeconds(
