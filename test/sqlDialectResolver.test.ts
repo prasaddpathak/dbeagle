@@ -24,6 +24,13 @@ describe('resolveSqlDialectForEditorContext', () => {
         activeConnectionDriverId: 'mssql',
       }),
     ).toBe('mssql');
+
+    expect(
+      resolveSqlDialectForEditorContext({
+        languageId: 'sql',
+        activeConnectionDriverId: 'vertica',
+      }),
+    ).toBe('vertica');
   });
 
   it('falls back to the document language when there is no active connection', () => {

@@ -73,9 +73,9 @@ If any threshold fails, treat it as a release blocker.
 
 Automated tests do not replace the basic manual pass before cutting a VSIX:
 
-- add, edit, duplicate, and connect a Trino connection
+- add, edit, duplicate, and connect Trino, PostgreSQL, MySQL, SQL Server, and Vertica connections
 - run a multi-statement query from an editor
-- verify completion, outline, and diagnostics behavior in `sql`, `trino`, and `postgres` editors
+- verify completion, outline, and diagnostics behavior in `sql`, `trino`, `postgres`, `mysql`, `mssql`, and Vertica-backed generic `sql` editors
 - verify mutation blocking in read-only mode
 - verify metadata failures surface clear errors instead of silently degrading
 - verify `resultGrid.maxRows` truncates with a clear session message
@@ -84,7 +84,7 @@ Automated tests do not replace the basic manual pass before cutting a VSIX:
 
 ## Local Targets
 
-`test/local/` contains the reproducible Trino and PostgreSQL setups used for manual extension checks:
+`test/local/` contains the reproducible Trino, PostgreSQL, MySQL, Vertica, and SQL Server setups used for manual extension checks:
 
 - `npm run test:local:up`
 - `npm run test:local:seed`
@@ -95,3 +95,12 @@ Automated tests do not replace the basic manual pass before cutting a VSIX:
 - `npm run test:local:postgres:up`
 - `npm run test:local:postgres:seed`
 - `npm run test:local:postgres:down`
+- `npm run test:local:vertica:up`
+- `npm run test:local:vertica:seed`
+- `npm run test:local:vertica:down`
+- `npm run test:local:mysql:up`
+- `npm run test:local:mysql:seed`
+- `npm run test:local:mysql:down`
+- `npm run test:local:mssql:up`
+- `npm run test:local:mssql:seed`
+- `npm run test:local:mssql:down`

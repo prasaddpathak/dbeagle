@@ -63,5 +63,17 @@ describe('driver SQL helpers', () => {
         100,
       ),
     ).toBe('SELECT TOP (100) * FROM [warehouse].[dbo].[orders]');
+
+    expect(
+      buildTablePreviewSql(
+        'vertica',
+        {
+          catalog: 'warehouse',
+          schema: 'analytics',
+          table: 'orders',
+        },
+        100,
+      ),
+    ).toBe('SELECT * FROM "analytics"."orders" LIMIT 100');
   });
 });

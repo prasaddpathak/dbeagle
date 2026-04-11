@@ -352,6 +352,17 @@ describe('QueryExecutionManager', () => {
       timeoutSeconds: 45,
     },
   };
+  const verticaConnection = {
+    id: 'connection-vertica',
+    name: 'Warehouse Vertica',
+    driver: 'vertica' as const,
+    settings: {
+      host: 'localhost',
+      port: 5433,
+      ssl: true,
+      timeoutSeconds: 45,
+    },
+  };
 
   beforeEach(() => {
     sqlParserMocks.splitStatements.mockReset();
@@ -1073,6 +1084,51 @@ describe('QueryExecutionManager', () => {
     expect(sqlParserMocks.checkReadOnly).toHaveBeenCalledWith(
       'SELECT TOP 5 [name] FROM [demo].[customers]',
       'mssql',
+    );
+  });
+
+  it('validates Vertica queries with the Vertica parser dialect', async () => {
+    sqlParserMocks.splitStatements.mockReturnValue([
+      {
+        index: 0,
+        text: "SELECT CURRENT_DATE - INTERVAL '6' MONTH",
+        startOffset: 0,
+        endOffset: 40,
+        terminated: false,
+      },
+    ]);
+    sqlParserMocks.parseSql.mockReturnValue({
+      statements: [{ statementType: 'query' }],
+    });
+    sqlParserMocks.checkReadOnly.mockReturnValue({
+      readOnly: true,
+      statements: [{ index: 0, readOnly: true }],
+    });
+
+    const { manager } = createManager();
+    const editor = createEditor("SELECT CURRENT_DATE - INTERVAL '6' MONTH");
+
+    const result = await manager.executeEditorQuery(editor as never, verticaConnection, {
+      executeOnSelection: true,
+      resultGridPageSize: 1000,
+      queryTimeoutSeconds: 300,
+      blockMutations: true,
+      resultGridMaxRows: 100000,
+      resultGridDefaultView: 'grid',
+      resultGridDetachPosition: 'beside',
+      chartDefaultType: 'bar',
+      chartRespectTheme: true,
+      nativeThreads: 0,
+    });
+
+    expect(result.outcome).toBe('success');
+    expect(sqlParserMocks.parseSql).toHaveBeenCalledWith(
+      "SELECT CURRENT_DATE - INTERVAL '6' MONTH",
+      'vertica',
+    );
+    expect(sqlParserMocks.checkReadOnly).toHaveBeenCalledWith(
+      "SELECT CURRENT_DATE - INTERVAL '6' MONTH",
+      'vertica',
     );
   });
 

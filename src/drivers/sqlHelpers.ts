@@ -29,7 +29,7 @@ function quoteIdentifier(driverId: DriverId, value: string): string {
 
 export function buildQualifiedTableName(driverId: DriverId, table: TableReference): string {
   const parts =
-    driverId === 'postgres'
+    driverId === 'postgres' || driverId === 'vertica'
       ? [table.schema, table.table]
       : driverId === 'mysql' && (table.schema.length === 0 || table.schema === table.catalog)
         ? [table.catalog, table.table]
