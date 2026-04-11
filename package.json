@@ -80,14 +80,14 @@
         "title": "Enable Read-Only Protection (Block INSERT, UPDATE, DELETE, DDL, and other writes)",
         "shortTitle": "Enable Read-Only",
         "category": "DBeagle",
-        "icon": "$(unlock)"
+        "icon": "$(lock)"
       },
       {
         "command": "dbeagle.disableReadOnlyMode",
         "title": "Disable Read-Only Protection (Allow writes on connected databases)",
         "shortTitle": "Disable Read-Only",
         "category": "DBeagle",
-        "icon": "$(lock)"
+        "icon": "$(unlock)"
       },
       {
         "command": "dbeagle.connect",
