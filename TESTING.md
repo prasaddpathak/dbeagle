@@ -10,7 +10,11 @@ The repository treats the following commands as the V1 validation baseline:
 - `npm run test:coverage`
 - `npm run build`
 
-CI runs the five non-benchmark commands above.
+You can run the full gate locally with:
+
+- `npm run test:baseline`
+
+CI runs the same non-benchmark baseline through `npm run test:baseline`.
 
 `src/query/parameterProtocol.ts` is intentionally excluded from coverage because it is a type-only message contract.
 
@@ -73,18 +77,29 @@ If any threshold fails, treat it as a release blocker.
 
 Automated tests do not replace the basic manual pass before cutting a VSIX:
 
-- add, edit, duplicate, and connect a Trino connection
+- add, edit, duplicate, and connect a connection in each shipped driver
 - run a multi-statement query from an editor
-- verify completion, outline, and diagnostics behavior in `sql`, `trino`, and `postgres` editors
+- verify completion, outline, and diagnostics behavior in `sql`, `trino`, `postgres`, `mysql`, `mssql`, and `tsql` editors
 - verify mutation blocking in read-only mode
 - verify metadata failures surface clear errors instead of silently degrading
 - verify `resultGrid.maxRows` truncates with a clear session message
 - detach a result view, close the source document, and confirm the detached session survives until the panel closes
 - export CSV, JSON, and chart PNG from a finalized result
 
+### Driver Smoke Matrix
+
+Run the following matrix against the seeded `test/local/` targets before shipping multi-driver changes:
+
+| Driver | Connect | Browse | Preview | Run query | Cancel | Completion |
+| --- | --- | --- | --- | --- | --- | --- |
+| Trino | `localhost:8080`, catalog `dbeagle`, schema `demo` | Expand `dbeagle.demo` and confirm the shared tables appear | Preview `dummy_orders` from the tree | `SELECT order_id, order_status FROM dbeagle.demo.dummy_orders ORDER BY order_id DESC LIMIT 20;` | Start `SELECT COUNT(*) FROM dbeagle.demo.dummy_orders a CROSS JOIN dbeagle.demo.order_items b;` and cancel from the running session | In a `trino` or `sql` editor, confirm table and column suggestions resolve for `dummy_orders` |
+| PostgreSQL | `localhost:5432`, database `dbeagle`, schema `demo` | Expand `dbeagle.demo` and confirm the shared tables appear | Preview `dummy_orders` from the tree | `SELECT order_id, order_status FROM demo.dummy_orders ORDER BY order_id DESC LIMIT 20;` | Start `SELECT COUNT(*) FROM demo.dummy_orders a CROSS JOIN demo.order_items b;` and cancel from the running session | In a `postgres` or `sql` editor, confirm table and column suggestions resolve for `demo.dummy_orders` |
+| MySQL | `localhost:3306`, database `dbeagle` | Expand the `dbeagle` database and confirm the shared tables appear | Preview `dummy_orders` from the tree | `SELECT order_id, order_status FROM dbeagle.dummy_orders ORDER BY order_id DESC LIMIT 20;` | Start `SELECT COUNT(*) FROM dbeagle.dummy_orders a CROSS JOIN dbeagle.order_items b;` and cancel from the running session | In a `mysql` or `sql` editor, confirm table and column suggestions resolve for `dbeagle.dummy_orders` |
+| SQL Server | `localhost:1433`, database `dbeagle`, schema `demo` | Expand `dbeagle.demo` and confirm the shared tables appear | Preview `dummy_orders` from the tree | `SELECT TOP (20) order_id, order_status FROM [dbeagle].[demo].[dummy_orders] ORDER BY order_id DESC;` | Start `SELECT COUNT(*) FROM [dbeagle].[demo].[dummy_orders] a CROSS JOIN [dbeagle].[demo].[order_items] b;` and cancel from the running session | In a `mssql`, `tsql`, or `sql` editor, confirm table and column suggestions resolve for `demo.dummy_orders` |
+
 ## Local Targets
 
-`test/local/` contains the reproducible Trino and PostgreSQL setups used for manual extension checks:
+`test/local/` contains the reproducible Trino, PostgreSQL, MySQL, and SQL Server setups used for manual extension checks:
 
 - `npm run test:local:up`
 - `npm run test:local:seed`
@@ -95,3 +110,9 @@ Automated tests do not replace the basic manual pass before cutting a VSIX:
 - `npm run test:local:postgres:up`
 - `npm run test:local:postgres:seed`
 - `npm run test:local:postgres:down`
+- `npm run test:local:mysql:up`
+- `npm run test:local:mysql:seed`
+- `npm run test:local:mysql:down`
+- `npm run test:local:mssql:up`
+- `npm run test:local:mssql:seed`
+- `npm run test:local:mssql:down`

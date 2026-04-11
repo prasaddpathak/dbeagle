@@ -630,6 +630,7 @@
     "parser:test": "cargo test -p dbeagle_sql_parser",
     "test:unit": "vitest run",
     "test:coverage": "vitest run --coverage",
+    "test:baseline": "npm run lint && npm run typecheck && cargo test --workspace && npm run test:coverage && npm run build",
     "test:local:up": "docker compose -f ./test/local/docker-compose.yml up -d --build",
     "test:local:down": "docker compose -f ./test/local/docker-compose.yml down -v",
     "test:local:seed": "python3 ./test/local/seed_dummy_data.py all",
