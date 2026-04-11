@@ -73,9 +73,9 @@ jobs:
         include:
           - os: ubuntu-latest
             target: linux-x64
-          - os: macos-13
+          - os: macos-15-intel
             target: darwin-x64
-          - os: macos-14
+          - os: macos-15
             target: darwin-arm64
           - os: windows-latest
             target: win32-x64
@@ -113,8 +113,8 @@ jobs:
       - name: Install npm dependencies
         run: npm ci
 
-      - name: Run npm audit
-        run: npm audit
+      - name: Run npm audit for shipped dependencies
+        run: npm audit --omit=dev
 
       - name: Build release package inputs
         run: npm run vscode:prepublish
