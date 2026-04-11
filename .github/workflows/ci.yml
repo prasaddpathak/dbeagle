@@ -39,17 +39,5 @@ jobs:
       - name: Run npm audit
         run: npm audit
 
-      - name: Run ESLint
-        run: npm run lint
-
-      - name: Run TypeScript typecheck
-        run: npm run typecheck
-
-      - name: Run Rust workspace tests
-        run: cargo test --workspace
-
-      - name: Run Vitest with coverage
-        run: npm run test:coverage
-
-      - name: Build extension artifacts
-        run: npm run build
+      - name: Run baseline validation gate
+        run: npm run test:baseline

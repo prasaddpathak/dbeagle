@@ -91,13 +91,11 @@ That narrow scope is what makes the positioning and product behavior coherent.
 
 ```bash
 npm ci
-npm run lint
-npm run typecheck
-cargo test --workspace
-npm run test:coverage
-npm run build
+npm run test:baseline
 npm run bench:rust
 ```
+
+`npm run test:baseline` runs the current validation gate: lint, typecheck, Rust workspace tests, Vitest coverage, and the extension build.
 
 For reproducible local database checks:
 
@@ -120,7 +118,7 @@ For reproducible local database checks:
 - `npm run test:local:mssql:seed`
 - `npm run test:local:mssql:down`
 
-See [TESTING.md](./TESTING.md) for validation policy and benchmark budgets.
+See [TESTING.md](./TESTING.md) and [test/local/README.md](./test/local/README.md) for the validation policy, driver smoke matrix, and local target details.
 
 ## Packaging
 

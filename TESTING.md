@@ -10,7 +10,11 @@ The repository treats the following commands as the V1 validation baseline:
 - `npm run test:coverage`
 - `npm run build`
 
-CI runs the five non-benchmark commands above.
+You can run the full gate locally with:
+
+- `npm run test:baseline`
+
+CI runs the same non-benchmark baseline through `npm run test:baseline`.
 
 `src/query/parameterProtocol.ts` is intentionally excluded from coverage because it is a type-only message contract.
 
@@ -73,14 +77,26 @@ If any threshold fails, treat it as a release blocker.
 
 Automated tests do not replace the basic manual pass before cutting a VSIX:
 
-- add, edit, duplicate, and connect Trino, PostgreSQL, MySQL, SQL Server, and Vertica connections
+- add, edit, duplicate, and connect a connection in each shipped driver
 - run a multi-statement query from an editor
-- verify completion, outline, and diagnostics behavior in `sql`, `trino`, `postgres`, `mysql`, `mssql`, and Vertica-backed generic `sql` editors
+- verify completion, outline, and diagnostics behavior in `sql`, `trino`, `postgres`, `mysql`, `mssql`, and `tsql` editors
 - verify mutation blocking in read-only mode
 - verify metadata failures surface clear errors instead of silently degrading
 - verify `resultGrid.maxRows` truncates with a clear session message
 - detach a result view, close the source document, and confirm the detached session survives until the panel closes
 - export CSV, JSON, and chart PNG from a finalized result
+
+### Driver Smoke Matrix
+
+Run the following matrix against the seeded `test/local/` targets before shipping multi-driver changes:
+
+| Driver | Connect | Browse | Preview | Run query | Cancel | Completion |
+| --- | --- | --- | --- | --- | --- | --- |
+| Trino | `localhost:8080`, catalog `dbeagle`, schema `demo` | Expand `dbeagle.demo` and confirm the shared tables appear | Preview `dummy_orders` from the tree | `SELECT order_id, order_status FROM dbeagle.demo.dummy_orders ORDER BY order_id DESC LIMIT 20;` | Start `SELECT COUNT(*) FROM dbeagle.demo.dummy_orders a CROSS JOIN dbeagle.demo.order_items b;` and cancel from the running session | In a `trino` or `sql` editor, confirm table and column suggestions resolve for `dummy_orders` |
+| PostgreSQL | `localhost:5432`, database `dbeagle`, schema `demo` | Expand `dbeagle.demo` and confirm the shared tables appear | Preview `dummy_orders` from the tree | `SELECT order_id, order_status FROM demo.dummy_orders ORDER BY order_id DESC LIMIT 20;` | Start `SELECT COUNT(*) FROM demo.dummy_orders a CROSS JOIN demo.order_items b;` and cancel from the running session | In a `postgres` or `sql` editor, confirm table and column suggestions resolve for `demo.dummy_orders` |
+| MySQL | `localhost:3306`, database `dbeagle` | Expand the `dbeagle` database and confirm the shared tables appear | Preview `dummy_orders` from the tree | `SELECT order_id, order_status FROM dbeagle.dummy_orders ORDER BY order_id DESC LIMIT 20;` | Start `SELECT COUNT(*) FROM dbeagle.dummy_orders a CROSS JOIN dbeagle.order_items b;` and cancel from the running session | In a `mysql` or `sql` editor, confirm table and column suggestions resolve for `dbeagle.dummy_orders` |
+| SQL Server | `localhost:1433`, database `dbeagle`, schema `demo` | Expand `dbeagle.demo` and confirm the shared tables appear | Preview `dummy_orders` from the tree | `SELECT TOP (20) order_id, order_status FROM [dbeagle].[demo].[dummy_orders] ORDER BY order_id DESC;` | Start `SELECT COUNT(*) FROM [dbeagle].[demo].[dummy_orders] a CROSS JOIN [dbeagle].[demo].[order_items] b;` and cancel from the running session | In a `mssql`, `tsql`, or `sql` editor, confirm table and column suggestions resolve for `demo.dummy_orders` |
+| Vertica | `localhost:5433`, database `dbeagle`, schema `public` | Expand `dbeagle.public` and confirm the shared tables appear | Preview `dummy_orders` from the tree | `SELECT order_id, order_status FROM public.dummy_orders ORDER BY order_id DESC LIMIT 20;` | Start `SELECT COUNT(*) FROM public.dummy_orders a CROSS JOIN public.order_items b;` and cancel from the running session | In a generic `sql` editor, confirm table and column suggestions resolve for `public.dummy_orders` |
 
 ## Local Targets
 

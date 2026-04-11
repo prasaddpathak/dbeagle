@@ -401,4 +401,114 @@ describe('connection form values helpers', () => {
       },
     });
   });
+
+  it('parses PostgreSQL settings into the shared connection draft', () => {
+    expect(
+      parseConnectionForm(
+        {
+          name: 'Warehouse PG',
+          driver: 'postgres',
+          host: ' pg.example.com ',
+          port: '5432',
+          catalog: 'warehouse',
+          schema: 'analytics',
+          user: 'reader',
+          password: '',
+          passwordMode: 'clear',
+          ssl: true,
+          headers: '',
+          properties: '',
+          timeoutSeconds: '45',
+          trustServerCertificate: false,
+          maxPoolSize: '',
+        },
+        undefined,
+      ),
+    ).toEqual({
+      draft: {
+        name: 'Warehouse PG',
+        driver: 'postgres',
+        settings: {
+          host: 'pg.example.com',
+          port: 5432,
+          database: 'warehouse',
+          schema: 'analytics',
+          user: 'reader',
+          ssl: true,
+          timeoutSeconds: 45,
+        },
+      },
+      passwordUpdate: {
+        kind: 'clear',
+      },
+      resolvedPassword: undefined,
+    });
+  });
+
+  it('parses MySQL settings into the shared connection draft', () => {
+    expect(
+      parseConnectionForm(
+        {
+          name: 'Warehouse MySQL',
+          driver: 'mysql',
+          host: 'mysql.example.com',
+          port: '3306',
+          catalog: 'warehouse',
+          schema: '',
+          user: 'reader',
+          password: '',
+          passwordMode: 'clear',
+          ssl: false,
+          headers: '',
+          properties: '',
+          timeoutSeconds: '',
+          trustServerCertificate: false,
+          maxPoolSize: '',
+        },
+        undefined,
+      ),
+    ).toEqual({
+      draft: {
+        name: 'Warehouse MySQL',
+        driver: 'mysql',
+        settings: {
+          host: 'mysql.example.com',
+          port: 3306,
+          database: 'warehouse',
+          user: 'reader',
+          ssl: false,
+          timeoutSeconds: undefined,
+        },
+      },
+      passwordUpdate: {
+        kind: 'clear',
+      },
+      resolvedPassword: undefined,
+    });
+  });
+
+  it('rejects URL-style hosts before building the draft', () => {
+    expect(() =>
+      parseConnectionForm(
+        {
+          name: 'Warehouse',
+          driver: 'postgres',
+          host: 'https://pg.example.com',
+          port: '5432',
+          catalog: 'warehouse',
+          schema: 'analytics',
+          user: 'reader',
+          password: '',
+          passwordMode: 'clear',
+          ssl: true,
+          headers: '',
+          properties: '',
+          timeoutSeconds: '',
+          trustServerCertificate: false,
+          maxPoolSize: '',
+        },
+        undefined,
+      ),
+    ).toThrow('Enter a host name without http:// or https://.');
+  });
 });

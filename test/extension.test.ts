@@ -64,7 +64,7 @@ vi.mock('../src/constants', () => ({
 }));
 
 vi.mock('../src/drivers/descriptors', () => ({
-  getSupportedSqlLanguageIds: () => ['sql'],
+  getSupportedSqlLanguageIds: () => ['sql', 'trino', 'postgres', 'mysql', 'mssql', 'tsql'],
 }));
 
 vi.mock('../src/drivers/registry', () => ({
@@ -187,5 +187,17 @@ describe('activate', () => {
     await activate(context);
 
     expect(registryDriverIds).toEqual([['trino', 'postgres', 'mysql', 'mssql', 'vertica']]);
+    expect(vscodeMocks.registerCompletionItemProvider).toHaveBeenCalledWith(
+      [
+        { language: 'sql' },
+        { language: 'trino' },
+        { language: 'postgres' },
+        { language: 'mysql' },
+        { language: 'mssql' },
+        { language: 'tsql' },
+      ],
+      expect.anything(),
+      '.',
+    );
   });
 });
