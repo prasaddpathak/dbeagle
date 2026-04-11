@@ -1,4 +1,28 @@
 export const DETAILS_STYLES = `
+  .result-note-state {
+    display: grid;
+    gap: 14px;
+    align-content: start;
+    min-height: 100%;
+    padding: 18px;
+    background: var(--bg);
+  }
+
+  .result-note-header {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 12px;
+    flex-wrap: wrap;
+  }
+
+  .result-note-title {
+    display: grid;
+    gap: 8px;
+    min-width: 0;
+    max-width: 72ch;
+  }
+
   .result-error-state {
     display: grid;
     gap: 14px;

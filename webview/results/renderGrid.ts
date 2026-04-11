@@ -18,6 +18,24 @@ import {
 } from './state';
 import type { ResultSessionViewModel } from './types';
 
+const NON_TABULAR_SUCCESS_TYPES = new Set([
+  'insert',
+  'update',
+  'delete',
+  'merge',
+  'create',
+  'alter',
+  'drop',
+  'truncate',
+  'grant',
+  'revoke',
+  'comment',
+  'analyze',
+  'optimize',
+  'vacuum',
+  'call',
+]);
+
 export function renderGridCard(session: ResultSessionViewModel): string {
   if (!session.pageAvailable && (session.status === 'failed' || session.status === 'cancelled')) {
     const label = session.status === 'cancelled' ? 'Query cancelled' : 'Query failed';
@@ -46,6 +64,10 @@ export function renderGridCard(session: ResultSessionViewModel): string {
         </div>
       </section>
     `;
+  }
+
+  if (shouldRenderStatementCompletionCard(session)) {
+    return renderStatementCompletionCard(session);
   }
 
   const orderedColumns = getOrderedColumns(session);
@@ -181,6 +203,34 @@ export function renderGridCard(session: ResultSessionViewModel): string {
             ${rowCells}
           </tbody>
         </table>
+      </div>
+    </section>
+  `;
+}
+
+function shouldRenderStatementCompletionCard(session: ResultSessionViewModel): boolean {
+  return (
+    session.status === 'success' &&
+    session.materializedRows === 0 &&
+    session.rows.length === 0 &&
+    NON_TABULAR_SUCCESS_TYPES.has(session.statementType.toLowerCase())
+  );
+}
+
+function renderStatementCompletionCard(session: ResultSessionViewModel): string {
+  const statementLabel = session.statementType.replace(/_/g, ' ').toUpperCase();
+
+  return `
+    <section class="grid-card">
+      <div class="result-note-state">
+        <div class="result-note-header">
+          <div class="result-note-title">
+            <span class="status-pill success">
+              <span class="icon icon-success">${renderIcon('success')}</span>
+              <span>${escapeHtml(`${statementLabel} completed`)}</span>
+            </span>
+          </div>
+        </div>
       </div>
     </section>
   `;

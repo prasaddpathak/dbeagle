@@ -77,17 +77,17 @@
       },
       {
         "command": "dbeagle.enableReadOnlyMode",
-        "title": "Enable Read-Only Protection (Block INSERT, UPDATE, DELETE, DDL, and other writes)",
-        "shortTitle": "Enable Read-Only",
+        "title": "Write Mode Enabled (Click to turn read-only protection back on and block writes)",
+        "shortTitle": "Writes Enabled",
         "category": "DBeagle",
-        "icon": "$(lock)"
+        "icon": "$(unlock)"
       },
       {
         "command": "dbeagle.disableReadOnlyMode",
-        "title": "Disable Read-Only Protection (Allow writes on connected databases)",
-        "shortTitle": "Disable Read-Only",
+        "title": "Read-Only Enabled (Click to allow writes on connected databases)",
+        "shortTitle": "Read-Only Enabled",
         "category": "DBeagle",
-        "icon": "$(unlock)"
+        "icon": "$(lock)"
       },
       {
         "command": "dbeagle.connect",
