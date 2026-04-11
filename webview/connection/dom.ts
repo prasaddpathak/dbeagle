@@ -1,15 +1,10 @@
-import type {
-  ConnectionFormAction,
-  ConnectionFormPasswordMode,
-  ConnectionFormValues,
-} from '../../src/connectionForm/protocol';
+import type { ConnectionFormAction, ConnectionFormValues } from '../../src/connectionForm/protocol';
 import type { AppState, FieldErrors, FieldErrorKey } from './state';
 import { fieldErrorKeys } from './state';
-import { isPasswordMode } from './validation';
 
 export interface ConnectionFormDomHandlers {
   onInput: <K extends keyof ConnectionFormValues>(key: K, value: ConnectionFormValues[K]) => void;
-  onPasswordModeChange: (value: ConnectionFormPasswordMode) => void;
+  onStoredPasswordToggle: (value: boolean) => void;
   onToggleAdvanced: () => void;
   onRunAction: (action: ConnectionFormAction) => void;
 }
@@ -35,7 +30,7 @@ function updateActionButtons(hasErrors: boolean, busy: boolean): void {
   const saveAndConnectButton = document.getElementById('saveAndConnectButton') as HTMLButtonElement | null;
 
   if (testButton) {
-    testButton.disabled = busy;
+    testButton.disabled = busy || hasErrors;
   }
 
   if (saveButton) {
@@ -77,27 +72,30 @@ export function bindEvents(handlers: ConnectionFormDomHandlers): void {
     });
   }
 
-  const driver = document.getElementById('driver') as HTMLSelectElement | null;
-  driver?.addEventListener('change', () => {
-    handlers.onInput('driver', driver.value as ConnectionFormValues['driver']);
-  });
-
-  const ssl = document.getElementById('ssl') as HTMLInputElement | null;
-  ssl?.addEventListener('change', () => {
-    handlers.onInput('ssl', Boolean(ssl.checked));
-  });
-
-  const trustServerCertificate = document.getElementById('trustServerCertificate') as HTMLInputElement | null;
-  trustServerCertificate?.addEventListener('change', () => {
-    handlers.onInput('trustServerCertificate', Boolean(trustServerCertificate.checked));
-  });
-
-  document.querySelectorAll<HTMLInputElement>('input[name="passwordMode"]').forEach((option) => {
+  document.querySelectorAll<HTMLInputElement>('input[name="driver"]').forEach((option) => {
     option.addEventListener('change', () => {
-      if (isPasswordMode(option.value)) {
-        handlers.onPasswordModeChange(option.value);
+      if (option.checked) {
+        handlers.onInput('driver', option.value as ConnectionFormValues['driver']);
       }
     });
+  });
+
+  const checkboxBindings: Array<[string, keyof Pick<ConnectionFormValues, 'ssl' | 'verifyServerCertificate' | 'trustServerCertificate'>]> = [
+    ['ssl', 'ssl'],
+    ['verifyServerCertificate', 'verifyServerCertificate'],
+    ['trustServerCertificate', 'trustServerCertificate'],
+  ];
+
+  for (const [id, key] of checkboxBindings) {
+    const element = document.getElementById(id) as HTMLInputElement | null;
+    element?.addEventListener('change', () => {
+      handlers.onInput(key, Boolean(element.checked) as ConnectionFormValues[typeof key]);
+    });
+  }
+
+  const removeStoredPassword = document.getElementById('removeStoredPassword') as HTMLInputElement | null;
+  removeStoredPassword?.addEventListener('change', () => {
+    handlers.onStoredPasswordToggle(Boolean(removeStoredPassword.checked));
   });
 
   document.getElementById('advancedToggle')?.addEventListener('click', () => {

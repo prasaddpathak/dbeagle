@@ -1,7 +1,4 @@
-import type {
-  ConnectionFormPasswordMode,
-  ConnectionFormValues,
-} from '../../src/connectionForm/protocol';
+import type { ConnectionFormValues } from '../../src/connectionForm/protocol';
 import type { FieldErrors } from './state';
 
 export function escapeHtml(value: string): string {
@@ -29,12 +26,13 @@ function validateRecordBlock(value: string, label: string): string | undefined {
   return invalidLine ? `${label} entries must use key=value format.` : undefined;
 }
 
-export function isPasswordMode(value: string): value is ConnectionFormPasswordMode {
-  return value === 'preserve' || value === 'set' || value === 'clear';
-}
-
 export function validateForm(form: ConnectionFormValues): FieldErrors {
   const errors: FieldErrors = {};
+
+  if (form.driver.length === 0) {
+    errors.driver = 'Choose a driver to continue.';
+    return errors;
+  }
 
   if (form.name.trim().length === 0) {
     errors.name = 'A connection name is required.';
@@ -53,10 +51,6 @@ export function validateForm(form: ConnectionFormValues): FieldErrors {
     if (port < 1 || port > 65535) {
       errors.port = 'Enter a port between 1 and 65535.';
     }
-  }
-
-  if (form.passwordMode === 'set' && form.password.trim().length === 0) {
-    errors.password = 'Enter a password or choose a different password option.';
   }
 
   if (form.timeoutSeconds.trim().length > 0 && !isNonNegativeInteger(form.timeoutSeconds)) {

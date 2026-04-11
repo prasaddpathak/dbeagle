@@ -39,7 +39,7 @@ const DRIVER_DESCRIPTOR_LIST: readonly DriverDescriptor[] = [
     displayName: 'Trino',
     sqlDialect: 'trino',
     defaultPort: 8080,
-    defaultSsl: true,
+    defaultSsl: false,
     supportedLanguageIds: ['sql', 'trino'],
     namespace: {
       catalogTerm: 'catalog',
@@ -66,7 +66,7 @@ const DRIVER_DESCRIPTOR_LIST: readonly DriverDescriptor[] = [
     displayName: 'PostgreSQL',
     sqlDialect: 'postgres',
     defaultPort: 5432,
-    defaultSsl: true,
+    defaultSsl: false,
     supportedLanguageIds: ['sql', 'postgres'],
     namespace: {
       catalogTerm: 'database',
@@ -91,7 +91,7 @@ const DRIVER_DESCRIPTOR_LIST: readonly DriverDescriptor[] = [
     displayName: 'MySQL',
     sqlDialect: 'mysql',
     defaultPort: 3306,
-    defaultSsl: true,
+    defaultSsl: false,
     supportedLanguageIds: ['sql', 'mysql'],
     namespace: {
       catalogTerm: 'database',
@@ -116,7 +116,7 @@ const DRIVER_DESCRIPTOR_LIST: readonly DriverDescriptor[] = [
     displayName: 'Microsoft SQL Server',
     sqlDialect: 'mssql',
     defaultPort: 1433,
-    defaultSsl: true,
+    defaultSsl: false,
     supportedLanguageIds: ['sql', 'mssql', 'tsql'],
     namespace: {
       catalogTerm: 'database',
@@ -141,7 +141,7 @@ const DRIVER_DESCRIPTOR_LIST: readonly DriverDescriptor[] = [
     displayName: 'Vertica',
     sqlDialect: 'vertica',
     defaultPort: 5433,
-    defaultSsl: true,
+    defaultSsl: false,
     supportedLanguageIds: ['sql'],
     namespace: {
       catalogTerm: 'database',

@@ -1,4 +1,3 @@
-import type { ConnectionFormPasswordOption } from '../../src/connectionForm/protocol';
 import type { AppState, FieldErrorKey } from './state';
 import { escapeHtml } from './validation';
 
@@ -14,15 +13,21 @@ function renderFieldError(key: FieldErrorKey): string {
   return `<div id="error-${key}" class="field-error" hidden></div>`;
 }
 
-function renderPasswordOption(state: AppState, option: ConnectionFormPasswordOption): string {
-  const checked = state.form.passwordMode === option.value ? 'checked' : '';
+function renderDriverOption(state: AppState, option: AppState['driverOptions'][number]): string {
+  const checked = option.value === state.form.driver ? 'checked' : '';
+  const disabled = state.driverLocked || option.disabled ? 'disabled' : '';
+  const selectedClass = option.value === state.form.driver ? ' is-selected' : '';
+  const disabledClass = option.disabled ? ' is-disabled' : '';
 
   return `
-    <label class="radio-option">
-      <input type="radio" name="passwordMode" value="${escapeHtml(option.value)}" ${checked} />
-      <span class="radio-copy">
-        <span class="radio-label">${escapeHtml(option.label)}</span>
-        <span class="radio-description">${escapeHtml(option.description)}</span>
+    <label class="driver-card${selectedClass}${disabledClass}">
+      <span class="driver-card-body">
+        ${option.iconUri ? `<img class="driver-icon" src="${escapeHtml(option.iconUri)}" alt="" />` : ''}
+        <span class="driver-copy">
+          <span class="driver-title">${escapeHtml(option.label)}</span>
+          ${option.disabled ? '<span class="driver-note">Coming soon</span>' : ''}
+        </span>
+        <input type="radio" name="driver" value="${escapeHtml(option.value)}" ${checked} ${disabled} />
       </span>
     </label>
   `;
@@ -31,6 +36,8 @@ function renderPasswordOption(state: AppState, option: ConnectionFormPasswordOpt
 const styles = `
   :root {
     color-scheme: light dark;
+    --good: var(--vscode-testing-iconPassed, #89d185);
+    --good-bg: color-mix(in srgb, var(--good) 14%, transparent);
   }
 
   * {
@@ -52,36 +59,36 @@ const styles = `
   }
 
   .page {
-    max-width: 840px;
+    max-width: 1120px;
     margin: 0 auto;
-    padding: 24px;
+    padding: 16px 20px;
   }
 
   .panel {
     border: 1px solid var(--vscode-panel-border, var(--vscode-editorWidget-border));
     border-radius: 6px;
     background: var(--vscode-editor-background);
-    padding: 24px;
+    padding: 18px 20px;
   }
 
   .header {
-    margin-bottom: 20px;
+    margin-bottom: 16px;
   }
 
   .header h1 {
     margin: 0;
     font-size: 24px;
     font-weight: 600;
-    line-height: 1.25;
+    line-height: 1.2;
   }
 
   .description {
-    margin: 6px 0 0;
+    margin: 4px 0 0;
     color: var(--vscode-descriptionForeground);
   }
 
   .banner {
-    margin-bottom: 20px;
+    margin-bottom: 16px;
     padding: 10px 12px;
     border-radius: 4px;
     border: 1px solid var(--vscode-inputValidation-infoBorder, var(--vscode-editorWidget-border));
@@ -94,8 +101,8 @@ const styles = `
   }
 
   .banner-success {
-    border-color: var(--vscode-inputValidation-infoBorder, var(--vscode-editorWidget-border));
-    background: var(--vscode-inputValidation-infoBackground, transparent);
+    border-color: var(--good);
+    background: var(--good-bg);
   }
 
   .banner-error {
@@ -104,8 +111,8 @@ const styles = `
   }
 
   .section {
-    margin-top: 20px;
-    padding-top: 20px;
+    margin-top: 16px;
+    padding-top: 16px;
     border-top: 1px solid var(--vscode-panel-border, var(--vscode-editorWidget-border));
   }
 
@@ -116,15 +123,84 @@ const styles = `
   }
 
   .section h2 {
-    margin: 0 0 14px;
+    margin: 0 0 10px;
     font-size: 13px;
     font-weight: 600;
+  }
+
+  .section-copy {
+    margin: 0 0 12px;
+    color: var(--vscode-descriptionForeground);
+  }
+
+  .driver-grid {
+    display: grid;
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+    gap: 12px;
+  }
+
+  .driver-card {
+    display: block;
+    min-height: 176px;
+    padding: 14px 12px 12px;
+    border: 1px solid var(--vscode-input-border, var(--vscode-editorWidget-border));
+    border-radius: 4px;
+    background: var(--vscode-input-background);
+    cursor: pointer;
+  }
+
+  .driver-card:hover {
+    background: var(--vscode-list-hoverBackground, var(--vscode-input-background));
+  }
+
+  .driver-card.is-selected {
+    border-color: var(--vscode-focusBorder);
+    background: var(--vscode-list-activeSelectionBackground, var(--vscode-input-background));
+  }
+
+  .driver-card.is-disabled {
+    opacity: 0.72;
+    cursor: default;
+  }
+
+  .driver-card input {
+    margin: 0;
+  }
+
+  .driver-card-body {
+    display: grid;
+    grid-template-rows: auto auto 1fr;
+    gap: 10px;
+    justify-items: center;
+    align-items: start;
+    min-height: 100%;
+  }
+
+  .driver-icon {
+    width: 60px;
+    height: 60px;
+    object-fit: contain;
+  }
+
+  .driver-copy {
+    text-align: center;
+    display: grid;
+    gap: 4px;
+  }
+
+  .driver-title {
+    font-weight: 600;
+  }
+
+  .driver-note {
+    font-size: 11px;
+    color: var(--vscode-descriptionForeground);
   }
 
   .form-grid {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 16px;
+    gap: 12px 16px;
   }
 
   .field {
@@ -142,8 +218,7 @@ const styles = `
     font-weight: 600;
   }
 
-  .field input:not([type="checkbox"]),
-  .field select,
+  .field input:not([type="checkbox"]):not([type="radio"]),
   .field textarea {
     width: 100%;
     padding: 6px 8px;
@@ -154,12 +229,11 @@ const styles = `
   }
 
   .field textarea {
-    min-height: 100px;
+    min-height: 84px;
     resize: vertical;
   }
 
-  .field input:not([type="checkbox"]):focus,
-  .field select:focus,
+  .field input:not([type="checkbox"]):not([type="radio"]):focus,
   .field textarea:focus {
     outline: 1px solid var(--vscode-focusBorder);
     outline-offset: 0;
@@ -180,8 +254,8 @@ const styles = `
   .checkbox-row {
     display: inline-flex;
     align-items: center;
-    gap: 10px;
-    min-height: 32px;
+    gap: 8px;
+    min-height: 28px;
     cursor: pointer;
   }
 
@@ -192,38 +266,10 @@ const styles = `
     flex: 0 0 auto;
   }
 
-  .checkbox-row span {
-    line-height: 1.4;
-  }
-
-  .radio-list {
+  .password-meta {
     display: grid;
-    gap: 8px;
-  }
-
-  .radio-option {
-    display: grid;
-    grid-template-columns: auto 1fr;
-    gap: 10px;
-    align-items: flex-start;
-    padding: 4px 0;
-  }
-
-  .radio-option input {
-    margin: 2px 0 0;
-  }
-
-  .radio-copy {
-    display: grid;
-    gap: 2px;
-  }
-
-  .radio-label {
-    font-weight: 500;
-  }
-
-  .radio-description {
-    color: var(--vscode-descriptionForeground);
+    gap: 6px;
+    margin-top: 6px;
   }
 
   .link-button {
@@ -239,7 +285,7 @@ const styles = `
   }
 
   .actions {
-    margin-top: 24px;
+    margin-top: 20px;
     display: flex;
     gap: 8px;
     flex-wrap: wrap;
@@ -276,13 +322,25 @@ const styles = `
     background: var(--vscode-button-secondaryHoverBackground, var(--vscode-list-hoverBackground));
   }
 
-  @media (max-width: 720px) {
+  @media (max-width: 1220px) {
+    .driver-grid {
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+    }
+  }
+
+  @media (max-width: 1040px) {
+    .driver-grid {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+  }
+
+  @media (max-width: 860px) {
     .page {
-      padding: 16px;
+      padding: 12px;
     }
 
     .panel {
-      padding: 16px;
+      padding: 14px;
     }
 
     .form-grid {
@@ -293,10 +351,24 @@ const styles = `
       grid-column: auto;
     }
   }
+
+  @media (max-width: 640px) {
+    .driver-grid {
+      grid-template-columns: 1fr;
+    }
+  }
+
+  @media (max-width: 640px) {
+    .driver-grid {
+      grid-template-columns: 1fr;
+    }
+  }
 `;
 
 export function renderApp(state: AppState): string {
-  const showPasswordField = state.form.passwordMode === 'set';
+  const hasSelectedDriver = state.form.driver.length > 0;
+  const removeStoredPassword =
+    state.hasStoredPassword && state.form.passwordMode === 'clear' && state.form.password.trim().length === 0;
 
   return `
     <style>${styles}</style>
@@ -309,151 +381,175 @@ export function renderApp(state: AppState): string {
         ${renderBanner(state)}
 
         <section class="section">
-          <h2>Connection</h2>
-          <div class="form-grid">
-            <div class="field span-2">
-              <label for="driver">Driver</label>
-              <select id="driver" ${state.driverLocked ? 'disabled' : ''}>
-                ${state.driverOptions
-                  .map((option) => `
-                    <option value="${escapeHtml(option.value)}" ${option.value === state.form.driver ? 'selected' : ''}>
-                      ${escapeHtml(option.label)}
-                    </option>
-                  `)
-                  .join('')}
-              </select>
-            </div>
-
-            <div class="field">
-              <label for="name">Name</label>
-              <input id="name" type="text" value="${escapeHtml(state.form.name)}" autocomplete="off" />
-              ${renderFieldError('name')}
-            </div>
-
-            <div class="field">
-              <label for="host">Host</label>
-              <input id="host" type="text" value="${escapeHtml(state.form.host)}" placeholder="localhost" autocomplete="off" />
-              ${renderFieldError('host')}
-            </div>
-
-            <div class="field">
-              <label for="port">Port</label>
-              <input id="port" type="number" min="1" max="65535" value="${escapeHtml(state.form.port)}" />
-              ${renderFieldError('port')}
-            </div>
-
-            <div class="field">
-              <label for="user">User</label>
-              <input id="user" type="text" value="${escapeHtml(state.form.user)}" autocomplete="off" />
-            </div>
-
-            ${state.fields.catalog.visible
-              ? `
-                <div class="field">
-                  <label for="catalog">${escapeHtml(state.fields.catalog.label)}</label>
-                  <input id="catalog" type="text" value="${escapeHtml(state.form.catalog)}" autocomplete="off" />
-                </div>
-              `
-              : ''}
-
-            ${state.fields.schema.visible
-              ? `
-                <div class="field">
-                  <label for="schema">${escapeHtml(state.fields.schema.label)}</label>
-                  <input id="schema" type="text" value="${escapeHtml(state.form.schema)}" autocomplete="off" />
-                </div>
-              `
-              : ''}
-
-            <div class="field span-2">
-              <label for="ssl">Transport</label>
-              <label class="checkbox-row">
-                <input id="ssl" type="checkbox" ${state.form.ssl ? 'checked' : ''} />
-                <span>${escapeHtml(state.fields.sslLabel)}</span>
-              </label>
-            </div>
+          <h2>Driver</h2>
+          <p class="section-copy">Choose a database driver to reveal the connection fields.</p>
+          <div class="driver-grid">
+            ${state.driverOptions.map((option) => renderDriverOption(state, option)).join('')}
           </div>
+          ${renderFieldError('driver')}
         </section>
 
-        <section class="section">
-          <h2>Authentication</h2>
-          <div class="radio-list">
-            ${state.passwordOptions.map((option) => renderPasswordOption(state, option)).join('')}
-          </div>
-          ${showPasswordField
-            ? `
-            <div class="form-grid" style="margin-top: 16px;">
-              <div class="field span-2">
-                <label for="password">Password</label>
-                <input id="password" type="password" value="${escapeHtml(state.form.password)}" />
-                ${renderFieldError('password')}
+        ${hasSelectedDriver
+          ? `
+            <section class="section">
+              <h2>Connection</h2>
+              <div class="form-grid">
+                <div class="field">
+                  <label for="name">Name</label>
+                  <input id="name" type="text" value="${escapeHtml(state.form.name)}" autocomplete="off" />
+                  ${renderFieldError('name')}
+                </div>
+
+                <div class="field">
+                  <label for="host">Host</label>
+                  <input id="host" type="text" value="${escapeHtml(state.form.host)}" placeholder="localhost" autocomplete="off" />
+                  ${renderFieldError('host')}
+                </div>
+
+                <div class="field">
+                  <label for="port">Port</label>
+                  <input id="port" type="number" min="1" max="65535" value="${escapeHtml(state.form.port)}" />
+                  ${renderFieldError('port')}
+                </div>
+
+                ${state.fields.catalog.visible
+                  ? `
+                    <div class="field">
+                      <label for="catalog">${escapeHtml(state.fields.catalog.label)}</label>
+                      <input id="catalog" type="text" value="${escapeHtml(state.form.catalog)}" autocomplete="off" />
+                    </div>
+                  `
+                  : ''}
+
+                ${state.fields.schema.visible
+                  ? `
+                    <div class="field">
+                      <label for="schema">${escapeHtml(state.fields.schema.label)}</label>
+                      <input id="schema" type="text" value="${escapeHtml(state.form.schema)}" autocomplete="off" />
+                    </div>
+                  `
+                  : ''}
               </div>
-            </div>
-          `
-            : ''}
-        </section>
+            </section>
 
-        <section class="section">
-          <button id="advancedToggle" class="link-button" type="button">
-            ${state.advancedExpanded ? 'Hide advanced settings' : 'Show advanced settings'}
-          </button>
-          ${state.advancedExpanded
-            ? `
-            <div class="form-grid" style="margin-top: 16px;">
-              <div class="field">
-                <label for="timeoutSeconds">Timeout (seconds)</label>
-                <input id="timeoutSeconds" type="number" min="0" value="${escapeHtml(state.form.timeoutSeconds)}" />
-                ${renderFieldError('timeoutSeconds')}
+            <section class="section">
+              <h2>Authentication</h2>
+              <div class="form-grid">
+                <div class="field">
+                  <label for="user">User</label>
+                  <input id="user" type="text" value="${escapeHtml(state.form.user)}" autocomplete="off" />
+                </div>
+
+                <div class="field">
+                  <label for="password">Password</label>
+                  <input
+                    id="password"
+                    type="password"
+                    value="${escapeHtml(state.form.password)}"
+                    placeholder="${escapeHtml(state.hasStoredPassword ? 'Leave blank to keep the saved password' : 'Optional')}"
+                    autocomplete="off"
+                  />
+                  <div class="password-meta">
+                    <div class="field-help">
+                      ${escapeHtml(
+                        state.hasStoredPassword
+                          ? 'Leave the password empty to keep the existing SecretStorage value.'
+                          : 'Leave the password empty to save this connection without a password.',
+                      )}
+                    </div>
+                    ${state.hasStoredPassword
+                      ? `
+                        <label class="checkbox-row">
+                          <input id="removeStoredPassword" type="checkbox" ${removeStoredPassword ? 'checked' : ''} />
+                          <span>Remove the stored password</span>
+                        </label>
+                      `
+                      : ''}
+                  </div>
+                </div>
               </div>
+            </section>
 
-              ${state.fields.maxPoolSize.visible
+            <section class="section">
+              <button id="advancedToggle" class="link-button" type="button">
+                ${state.advancedExpanded ? 'Hide advanced settings' : 'Show advanced settings'}
+              </button>
+              ${state.advancedExpanded
                 ? `
-                  <div class="field">
-                    <label for="maxPoolSize">${escapeHtml(state.fields.maxPoolSize.label)}</label>
-                    <input id="maxPoolSize" type="number" min="1" value="${escapeHtml(state.form.maxPoolSize)}" />
-                    ${state.fields.maxPoolSize.helpText ? `<div class="field-help">${escapeHtml(state.fields.maxPoolSize.helpText)}</div>` : ''}
-                    ${renderFieldError('maxPoolSize')}
-                  </div>
-                `
-                : '<div class="field"></div>'}
+                  <div class="form-grid" style="margin-top: 14px;">
+                    <div class="field">
+                      <label class="checkbox-row">
+                        <input id="ssl" type="checkbox" ${state.form.ssl ? 'checked' : ''} />
+                        <span>${escapeHtml(state.fields.sslLabel)}</span>
+                      </label>
+                    </div>
 
-              ${state.fields.trustServerCertificate.visible
-                ? `
-                  <div class="field span-2">
-                    <label class="checkbox-row">
-                      <input id="trustServerCertificate" type="checkbox" ${state.form.trustServerCertificate ? 'checked' : ''} />
-                      <span>${escapeHtml(state.fields.trustServerCertificate.label)}</span>
-                    </label>
-                    ${state.fields.trustServerCertificate.helpText ? `<div class="field-help">${escapeHtml(state.fields.trustServerCertificate.helpText)}</div>` : ''}
+                    ${state.fields.verifyServerCertificate.visible
+                      ? `
+                        <div class="field">
+                          <label class="checkbox-row">
+                            <input id="verifyServerCertificate" type="checkbox" ${state.form.verifyServerCertificate ? 'checked' : ''} />
+                            <span>${escapeHtml(state.fields.verifyServerCertificate.label)}</span>
+                          </label>
+                          ${state.fields.verifyServerCertificate.helpText ? `<div class="field-help">${escapeHtml(state.fields.verifyServerCertificate.helpText)}</div>` : ''}
+                        </div>
+                      `
+                      : state.fields.trustServerCertificate.visible
+                        ? `
+                          <div class="field">
+                            <label class="checkbox-row">
+                              <input id="trustServerCertificate" type="checkbox" ${state.form.trustServerCertificate ? 'checked' : ''} />
+                              <span>${escapeHtml(state.fields.trustServerCertificate.label)}</span>
+                            </label>
+                            ${state.fields.trustServerCertificate.helpText ? `<div class="field-help">${escapeHtml(state.fields.trustServerCertificate.helpText)}</div>` : ''}
+                          </div>
+                        `
+                        : '<div class="field"></div>'}
+
+                    <div class="field">
+                      <label for="timeoutSeconds">Timeout (seconds)</label>
+                      <input id="timeoutSeconds" type="number" min="0" value="${escapeHtml(state.form.timeoutSeconds)}" />
+                      ${renderFieldError('timeoutSeconds')}
+                    </div>
+
+                    ${state.fields.maxPoolSize.visible
+                      ? `
+                        <div class="field">
+                          <label for="maxPoolSize">${escapeHtml(state.fields.maxPoolSize.label)}</label>
+                          <input id="maxPoolSize" type="number" min="1" value="${escapeHtml(state.form.maxPoolSize)}" />
+                          ${state.fields.maxPoolSize.helpText ? `<div class="field-help">${escapeHtml(state.fields.maxPoolSize.helpText)}</div>` : ''}
+                          ${renderFieldError('maxPoolSize')}
+                        </div>
+                      `
+                      : '<div class="field"></div>'}
+
+                    ${state.fields.headers.visible
+                      ? `
+                        <div class="field">
+                          <label for="headers">${escapeHtml(state.fields.headers.label)}</label>
+                          <textarea id="headers" spellcheck="false">${escapeHtml(state.form.headers)}</textarea>
+                          ${state.fields.headers.helpText ? `<div class="field-help">${escapeHtml(state.fields.headers.helpText)}</div>` : ''}
+                          ${renderFieldError('headers')}
+                        </div>
+                      `
+                      : ''}
+
+                    ${state.fields.properties.visible
+                      ? `
+                        <div class="field">
+                          <label for="properties">${escapeHtml(state.fields.properties.label)}</label>
+                          <textarea id="properties" spellcheck="false">${escapeHtml(state.form.properties)}</textarea>
+                          ${state.fields.properties.helpText ? `<div class="field-help">${escapeHtml(state.fields.properties.helpText)}</div>` : ''}
+                          ${renderFieldError('properties')}
+                        </div>
+                      `
+                      : ''}
                   </div>
                 `
                 : ''}
-
-              ${state.fields.headers.visible
-                ? `
-                  <div class="field">
-                    <label for="headers">${escapeHtml(state.fields.headers.label)}</label>
-                    <textarea id="headers" spellcheck="false">${escapeHtml(state.form.headers)}</textarea>
-                    ${state.fields.headers.helpText ? `<div class="field-help">${escapeHtml(state.fields.headers.helpText)}</div>` : ''}
-                    ${renderFieldError('headers')}
-                  </div>
-                `
-                : ''}
-
-              ${state.fields.properties.visible
-                ? `
-                  <div class="field">
-                    <label for="properties">${escapeHtml(state.fields.properties.label)}</label>
-                    <textarea id="properties" spellcheck="false">${escapeHtml(state.form.properties)}</textarea>
-                    ${state.fields.properties.helpText ? `<div class="field-help">${escapeHtml(state.fields.properties.helpText)}</div>` : ''}
-                    ${renderFieldError('properties')}
-                  </div>
-                `
-                : ''}
-            </div>
+            </section>
           `
-            : ''}
-        </section>
+          : ''}
 
         <div class="actions">
           <button id="testButton" type="button" class="button-secondary">

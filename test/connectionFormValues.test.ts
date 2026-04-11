@@ -4,7 +4,6 @@ import {
   applyConnectionFormDriver,
   buildInitialValues,
   buildInitializeMessage,
-  buildPasswordOptions,
   parseConnectionForm,
 } from '../src/connectionForm/formValues';
 
@@ -34,8 +33,8 @@ describe('connection form values helpers', () => {
         title: 'New Connection',
         description: 'Configure connection settings.',
         passwordMode: 'clear',
-        passwordOptions: buildPasswordOptions('create', false),
         preferredAction: 'save',
+        hasStoredPassword: false,
       },
       form,
     );
@@ -48,16 +47,16 @@ describe('connection form values helpers', () => {
       schema: 'analytics',
       user: 'reader',
       ssl: true,
+      verifyServerCertificate: true,
       timeoutSeconds: '45',
     });
-    expect(message.driverLabel).toBe('PostgreSQL');
     expect(message.driverLocked).toBe(false);
     expect(message.driverOptions).toEqual([
-      { value: 'trino', label: 'Trino' },
-      { value: 'postgres', label: 'PostgreSQL' },
-      { value: 'mysql', label: 'MySQL' },
-      { value: 'mssql', label: 'Microsoft SQL Server' },
-      { value: 'vertica', label: 'Vertica' },
+      { value: 'trino', label: 'Trino', disabled: false },
+      { value: 'postgres', label: 'PostgreSQL', disabled: false },
+      { value: 'mysql', label: 'MySQL', disabled: false },
+      { value: 'mssql', label: 'Microsoft SQL Server', disabled: false },
+      { value: 'vertica', label: 'Vertica', disabled: false },
     ]);
     expect(message.fields.catalog).toEqual({
       label: 'Database',
@@ -69,6 +68,7 @@ describe('connection form values helpers', () => {
     });
     expect(message.fields.headers.visible).toBe(false);
     expect(message.fields.properties.visible).toBe(false);
+    expect(message.fields.verifyServerCertificate.visible).toBe(true);
   });
 
   it('keeps Trino-specific advanced fields explicit in the form presentation', () => {
@@ -102,8 +102,8 @@ describe('connection form values helpers', () => {
         title: 'Edit Connection',
         description: 'Update the saved connection settings.',
         passwordMode: 'set',
-        passwordOptions: buildPasswordOptions('edit', true),
         preferredAction: 'save',
+        hasStoredPassword: true,
       },
       form,
     );
@@ -113,6 +113,7 @@ describe('connection form values helpers', () => {
     expect(message.fields.properties.visible).toBe(true);
     expect(message.fields.properties.helpText).toBe('One entry per line in key=value format.');
     expect(message.fields.sslLabel).toBe('Use HTTPS / SSL');
+    expect(message.fields.verifyServerCertificate.visible).toBe(true);
   });
 
   it('clears Trino-only advanced fields when switching the form to PostgreSQL', () => {
@@ -128,9 +129,12 @@ describe('connection form values helpers', () => {
         password: '',
         passwordMode: 'clear',
         ssl: true,
+        verifyServerCertificate: true,
         headers: 'X-Test=true',
         properties: 'query_max_run_time=5m',
         timeoutSeconds: '',
+        trustServerCertificate: false,
+        maxPoolSize: '',
       },
       'postgres',
     );
@@ -146,6 +150,7 @@ describe('connection form values helpers', () => {
       password: '',
       passwordMode: 'clear',
       ssl: true,
+      verifyServerCertificate: true,
       headers: '',
       properties: '',
       timeoutSeconds: '',
@@ -178,8 +183,8 @@ describe('connection form values helpers', () => {
         title: 'New Connection',
         description: 'Configure connection settings.',
         passwordMode: 'clear',
-        passwordOptions: buildPasswordOptions('create', false),
         preferredAction: 'save',
+        hasStoredPassword: false,
       },
       form,
     );
@@ -192,6 +197,7 @@ describe('connection form values helpers', () => {
       schema: '',
       user: 'reader',
       ssl: true,
+      verifyServerCertificate: true,
       timeoutSeconds: '30',
     });
     expect(message.fields.catalog).toEqual({
@@ -231,8 +237,8 @@ describe('connection form values helpers', () => {
         title: 'New Connection',
         description: 'Configure connection settings.',
         passwordMode: 'clear',
-        passwordOptions: buildPasswordOptions('create', false),
         preferredAction: 'save',
+        hasStoredPassword: false,
       },
       form,
     );
@@ -290,8 +296,8 @@ describe('connection form values helpers', () => {
         title: 'New Connection',
         description: 'Configure connection settings.',
         passwordMode: 'clear',
-        passwordOptions: buildPasswordOptions('create', false),
         preferredAction: 'save',
+        hasStoredPassword: false,
       },
       form,
     );
@@ -306,7 +312,7 @@ describe('connection form values helpers', () => {
       ssl: true,
       timeoutSeconds: '35',
     });
-    expect(message.driverLabel).toBe('Vertica');
+    expect(message.driverLocked).toBe(false);
     expect(message.fields.catalog).toEqual({
       label: 'Database',
       visible: true,
@@ -332,6 +338,7 @@ describe('connection form values helpers', () => {
         password: '',
         passwordMode: 'clear',
         ssl: true,
+        verifyServerCertificate: false,
         headers: '',
         properties: '',
         timeoutSeconds: '20',
@@ -352,6 +359,7 @@ describe('connection form values helpers', () => {
       password: '',
       passwordMode: 'clear',
       ssl: true,
+      verifyServerCertificate: true,
       headers: '',
       properties: '',
       timeoutSeconds: '20',
@@ -373,6 +381,7 @@ describe('connection form values helpers', () => {
         password: 'secret',
         passwordMode: 'set',
         ssl: true,
+        verifyServerCertificate: false,
         headers: '',
         properties: '',
         timeoutSeconds: '20',
@@ -413,12 +422,13 @@ describe('connection form values helpers', () => {
           catalog: 'warehouse',
           schema: 'analytics',
           user: 'reader',
-          password: '',
-          passwordMode: 'clear',
-          ssl: true,
-          headers: '',
-          properties: '',
-          timeoutSeconds: '45',
+        password: '',
+        passwordMode: 'clear',
+        ssl: true,
+        verifyServerCertificate: true,
+        headers: '',
+        properties: '',
+        timeoutSeconds: '45',
           trustServerCertificate: false,
           maxPoolSize: '',
         },
@@ -435,7 +445,9 @@ describe('connection form values helpers', () => {
           schema: 'analytics',
           user: 'reader',
           ssl: true,
+          verifyServerCertificate: true,
           timeoutSeconds: 45,
+          maxPoolSize: undefined,
         },
       },
       passwordUpdate: {
@@ -456,12 +468,13 @@ describe('connection form values helpers', () => {
           catalog: 'warehouse',
           schema: '',
           user: 'reader',
-          password: '',
-          passwordMode: 'clear',
-          ssl: false,
-          headers: '',
-          properties: '',
-          timeoutSeconds: '',
+        password: '',
+        passwordMode: 'clear',
+        ssl: false,
+        verifyServerCertificate: true,
+        headers: '',
+        properties: '',
+        timeoutSeconds: '',
           trustServerCertificate: false,
           maxPoolSize: '',
         },
@@ -477,7 +490,9 @@ describe('connection form values helpers', () => {
           database: 'warehouse',
           user: 'reader',
           ssl: false,
+          verifyServerCertificate: true,
           timeoutSeconds: undefined,
+          maxPoolSize: undefined,
         },
       },
       passwordUpdate: {
@@ -501,6 +516,7 @@ describe('connection form values helpers', () => {
           password: '',
           passwordMode: 'clear',
           ssl: true,
+          verifyServerCertificate: true,
           headers: '',
           properties: '',
           timeoutSeconds: '',

@@ -6,7 +6,6 @@ import type {
   ConnectionFormValues,
 } from '../../src/connectionForm/protocol';
 import { applyConnectionFormDriver, buildFieldPresentation } from '../../src/connectionForm/formValues';
-import { getDriverDisplayName } from '../../src/drivers/descriptors';
 import { bindEvents, getRoot, refreshFormUi } from './dom';
 import { renderApp } from './render';
 import { defaultState, type AppState } from './state';
@@ -38,14 +37,50 @@ function refreshUi(): void {
   refreshFormUi(currentErrors(), state);
 }
 
+function withResolvedPasswordMode(
+  form: ConnectionFormValues,
+  options: {
+    readonly password?: string;
+    readonly clearStoredPassword?: boolean;
+  } = {},
+): ConnectionFormValues {
+  const password = options.password ?? form.password;
+  const clearStoredPassword = options.clearStoredPassword ?? (state.hasStoredPassword && form.passwordMode === 'clear');
+
+  let passwordMode = form.passwordMode;
+  if (password.trim().length > 0) {
+    passwordMode = 'set';
+  } else if (state.hasStoredPassword) {
+    passwordMode = clearStoredPassword ? 'clear' : 'preserve';
+  } else {
+    passwordMode = 'clear';
+  }
+
+  return {
+    ...form,
+    password,
+    passwordMode,
+  };
+}
+
 function updateFormValue<K extends keyof ConnectionFormValues>(key: K, value: ConnectionFormValues[K]): void {
   if (key === 'driver') {
     const nextDriver = value as ConnectionFormValues['driver'];
     setState({
       ...state,
-      driverLabel: getDriverDisplayName(nextDriver),
       fields: buildFieldPresentation(nextDriver),
-      form: applyConnectionFormDriver(state.form, nextDriver),
+      advancedExpanded: false,
+      form: withResolvedPasswordMode(applyConnectionFormDriver(state.form, nextDriver)),
+    });
+    return;
+  }
+
+  if (key === 'password') {
+    setState({
+      ...state,
+      form: withResolvedPasswordMode(state.form, {
+        password: value as ConnectionFormValues['password'],
+      }),
     });
     return;
   }
@@ -70,13 +105,13 @@ function render(): void {
   root.innerHTML = renderApp(state);
   bindEvents({
     onInput: updateFormValue,
-    onPasswordModeChange: (passwordMode) => {
+    onStoredPasswordToggle: (clearStoredPassword) => {
       setState({
         ...state,
-        form: {
-          ...state.form,
-          passwordMode,
-        },
+        form: withResolvedPasswordMode(state.form, {
+          password: '',
+          clearStoredPassword,
+        }),
       });
     },
     onToggleAdvanced: () => {
@@ -127,12 +162,11 @@ function handleInitialize(message: ConnectionFormInitializeMessage): void {
     initialized: true,
     title: message.title,
     description: message.description,
-    driverLabel: message.driverLabel,
     driverLocked: message.driverLocked,
     driverOptions: message.driverOptions,
     fields: message.fields,
     preferredAction: message.preferredAction,
-    passwordOptions: message.passwordOptions,
+    hasStoredPassword: message.hasStoredPassword,
     form: message.form,
     advancedExpanded: message.advancedInitiallyExpanded,
     labels: message.actionLabels,

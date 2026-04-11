@@ -103,6 +103,9 @@ const vscodeMocks = vi.hoisted(() => ({
 }));
 
 vi.mock('vscode', () => ({
+  ThemeIcon: class ThemeIcon {
+    constructor(public readonly id: string) {}
+  },
   ProgressLocation: {
     Notification: 15,
   },
@@ -182,6 +185,7 @@ describe('ConnectionFormManager', () => {
         password: 'secret',
         passwordMode: 'set',
         ssl: true,
+        verifyServerCertificate: true,
         headers: 'X-Test=true',
         properties: 'query_max_run_time=5m',
         timeoutSeconds: '120',
@@ -196,16 +200,18 @@ describe('ConnectionFormManager', () => {
       type: 'initialize',
       mode: 'create',
       driverLocked: false,
+      hasStoredPassword: false,
       driverOptions: [
-        { value: 'trino', label: 'Trino' },
-        { value: 'postgres', label: 'PostgreSQL' },
-        { value: 'mysql', label: 'MySQL' },
-        { value: 'mssql', label: 'Microsoft SQL Server' },
-        { value: 'vertica', label: 'Vertica' },
+        { value: 'trino', label: 'Trino', disabled: false, iconUri: expect.any(String) },
+        { value: 'postgres', label: 'PostgreSQL', disabled: false, iconUri: expect.any(String) },
+        { value: 'mysql', label: 'MySQL', disabled: false, iconUri: expect.any(String) },
+        { value: 'mssql', label: 'Microsoft SQL Server', disabled: false, iconUri: expect.any(String) },
+        { value: 'vertica', label: 'Vertica', disabled: false, iconUri: expect.any(String) },
       ],
       form: expect.objectContaining({
-        port: '8080',
-        ssl: true,
+        driver: '',
+        port: '',
+        ssl: false,
       }),
     });
     expect(driverManager.testConnection).toHaveBeenCalledWith(
@@ -219,6 +225,7 @@ describe('ConnectionFormManager', () => {
           schema: 'analytics',
           user: 'reader',
           ssl: true,
+          verifyServerCertificate: true,
           headers: { 'X-Test': 'true' },
           properties: { query_max_run_time: '5m' },
           timeoutSeconds: 120,
@@ -289,6 +296,7 @@ describe('ConnectionFormManager', () => {
         password: '',
         passwordMode: 'clear',
         ssl: true,
+        verifyServerCertificate: true,
         headers: '',
         properties: '',
         timeoutSeconds: '',
@@ -307,6 +315,9 @@ describe('ConnectionFormManager', () => {
   it('does not update an existing connection when verification fails', async () => {
     const harness = createPanelHarness();
     vscodeMocks.createWebviewPanel.mockReturnValue(harness.panel);
+    vscodeMocks.showErrorMessage.mockImplementation(
+      () => new Promise(() => undefined) as ReturnType<typeof vscodeMocks.showErrorMessage>,
+    );
 
     const sourceConnection = createTrinoConnection();
     const connectionManager = {
@@ -339,6 +350,7 @@ describe('ConnectionFormManager', () => {
         password: '',
         passwordMode: 'preserve',
         ssl: true,
+        verifyServerCertificate: true,
         headers: '',
         properties: '',
         timeoutSeconds: '',
@@ -367,6 +379,9 @@ describe('ConnectionFormManager', () => {
       action: 'save',
       status: 'error',
     });
+    expect(vscodeMocks.showErrorMessage).toHaveBeenCalledWith(
+      'Could not verify Warehouse before saving. socket hang up',
+    );
 
     harness.panel.dispose();
     await expect(outcomePromise).resolves.toBeUndefined();
@@ -417,6 +432,7 @@ describe('ConnectionFormManager', () => {
         password: '',
         passwordMode: 'preserve',
         ssl: true,
+        verifyServerCertificate: true,
         headers: '',
         properties: '',
         timeoutSeconds: '',
@@ -474,7 +490,6 @@ describe('ConnectionFormManager', () => {
     expect(editHarness.postedMessages()[0]).toMatchObject({
       type: 'initialize',
       mode: 'edit',
-      driverLabel: 'Vertica',
       driverLocked: true,
       form: expect.objectContaining({
         driver: 'vertica',
@@ -492,7 +507,6 @@ describe('ConnectionFormManager', () => {
     expect(duplicateHarness.postedMessages()[0]).toMatchObject({
       type: 'initialize',
       mode: 'duplicate',
-      driverLabel: 'Vertica',
       driverLocked: true,
       form: expect.objectContaining({
         name: 'Warehouse Vertica Copy',
@@ -555,6 +569,7 @@ describe('ConnectionFormManager', () => {
         password: 'secret',
         passwordMode: 'set',
         ssl: true,
+        verifyServerCertificate: false,
         headers: '',
         properties: '',
         timeoutSeconds: '20',

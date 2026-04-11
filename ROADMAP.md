@@ -271,8 +271,8 @@ Note: The shipped Phase 3.4 parser path intentionally maps Vertica to the Postgr
 - [x] Add manual smoke checks for connect, browse, preview, run query, cancel, and completion in each shipped driver
 - [x] Keep driver rollout gated on the existing lint, typecheck, Rust, Vitest, and build baseline
  
- Note: The shared local matrix now covers Trino, PostgreSQL, MySQL, Vertica, and SQL Server. The MySQL target landed during Phase 3.2; Vertica and SQL Server close the remaining Phase 3 local-target gaps.
- The completion work for Phase 3.5 now also includes the driver-by-driver smoke matrix in `TESTING.md`, matching seed/query guidance in `test/local/README.md`, broader multi-driver Vitest coverage, and a shared `npm run test:baseline` gate that CI uses directly.
+Note: The shared local matrix now covers Trino, PostgreSQL, MySQL, SQL Server, and Vertica. The MySQL target landed during Phase 3.2; later work completed the remaining local-target gaps and aligned the smoke matrix across all shipped drivers.
+The completion work for Phase 3.5 now also includes the driver-by-driver smoke matrix in `TESTING.md`, matching seed/query guidance in `test/local/README.md`, broader multi-driver Vitest coverage, and a shared `npm run test:baseline` gate that CI uses directly.
 
 ## Phase 4: Query Intelligence + AI Workflows
 

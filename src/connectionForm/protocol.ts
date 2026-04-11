@@ -5,15 +5,18 @@ export type ConnectionFormMode = 'create' | 'edit' | 'duplicate';
 export type ConnectionFormAction = 'test' | 'save' | 'saveAndConnect';
 
 export type ConnectionFormPasswordMode = 'preserve' | 'set' | 'clear';
+export type ConnectionFormDriverSelection = ConnectionDriverId | '';
 
 export interface ConnectionFormDriverOption {
   readonly value: ConnectionDriverId;
   readonly label: string;
+  readonly iconUri?: string;
+  readonly disabled?: boolean;
 }
 
 export interface ConnectionFormValues {
   readonly name: string;
-  readonly driver: ConnectionDriverId;
+  readonly driver: ConnectionFormDriverSelection;
   readonly host: string;
   readonly port: string;
   readonly catalog: string;
@@ -22,17 +25,12 @@ export interface ConnectionFormValues {
   readonly password: string;
   readonly passwordMode: ConnectionFormPasswordMode;
   readonly ssl: boolean;
+  readonly verifyServerCertificate: boolean;
   readonly headers: string;
   readonly properties: string;
   readonly timeoutSeconds: string;
   readonly trustServerCertificate: boolean;
   readonly maxPoolSize: string;
-}
-
-export interface ConnectionFormPasswordOption {
-  readonly value: ConnectionFormPasswordMode;
-  readonly label: string;
-  readonly description: string;
 }
 
 export interface ConnectionFormActionLabelSet {
@@ -51,6 +49,7 @@ export interface ConnectionFormFieldPresentation {
   readonly catalog: ConnectionFormFieldDescriptor;
   readonly schema: ConnectionFormFieldDescriptor;
   readonly sslLabel: string;
+  readonly verifyServerCertificate: ConnectionFormFieldDescriptor;
   readonly headers: ConnectionFormFieldDescriptor;
   readonly properties: ConnectionFormFieldDescriptor;
   readonly trustServerCertificate: ConnectionFormFieldDescriptor;
@@ -62,11 +61,10 @@ export interface ConnectionFormInitializeMessage {
   readonly mode: ConnectionFormMode;
   readonly title: string;
   readonly description: string;
-  readonly driverLabel: string;
   readonly driverLocked: boolean;
   readonly driverOptions: readonly ConnectionFormDriverOption[];
   readonly preferredAction: Extract<ConnectionFormAction, 'save' | 'saveAndConnect'>;
-  readonly passwordOptions: readonly ConnectionFormPasswordOption[];
+  readonly hasStoredPassword: boolean;
   readonly actionLabels: ConnectionFormActionLabelSet;
   readonly fields: ConnectionFormFieldPresentation;
   readonly form: ConnectionFormValues;

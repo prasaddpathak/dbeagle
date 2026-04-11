@@ -1,11 +1,9 @@
-import { DEFAULT_DRIVER_ID, getDriverDisplayName } from '../../src/drivers/descriptors';
-import { DEFAULT_MSSQL_MAX_POOL_SIZE } from '../../src/types/connections';
+import { DEFAULT_MSSQL_MAX_POOL_SIZE, DEFAULT_MYSQL_MAX_POOL_SIZE } from '../../src/types/connections';
 import type {
   ConnectionFormAction,
   ConnectionFormActionLabelSet,
   ConnectionFormDriverOption,
   ConnectionFormFieldPresentation,
-  ConnectionFormPasswordOption,
   ConnectionFormValues,
 } from '../../src/connectionForm/protocol';
 
@@ -19,12 +17,11 @@ export interface AppState {
   readonly initialized: boolean;
   readonly title: string;
   readonly description: string;
-  readonly driverLabel: string;
   readonly driverLocked: boolean;
   readonly driverOptions: readonly ConnectionFormDriverOption[];
   readonly fields: ConnectionFormFieldPresentation;
   readonly preferredAction: 'save' | 'saveAndConnect';
-  readonly passwordOptions: readonly ConnectionFormPasswordOption[];
+  readonly hasStoredPassword: boolean;
   readonly form: ConnectionFormValues;
   readonly advancedExpanded: boolean;
   readonly busyAction?: ConnectionFormAction;
@@ -36,10 +33,10 @@ export interface AppState {
 export type FieldErrors = Partial<Record<keyof ConnectionFormValues, string>>;
 
 export const fieldErrorKeys = [
+  'driver',
   'name',
   'host',
   'port',
-  'password',
   'timeoutSeconds',
   'maxPoolSize',
   'headers',
@@ -52,32 +49,30 @@ export const defaultState: AppState = {
   initialized: false,
   title: 'Connection',
   description: 'Loading connection form...',
-  driverLabel: getDriverDisplayName(DEFAULT_DRIVER_ID),
   driverLocked: true,
-  driverOptions: [
-    {
-      value: DEFAULT_DRIVER_ID,
-      label: getDriverDisplayName(DEFAULT_DRIVER_ID),
-    },
-  ],
+  driverOptions: [],
   fields: {
     catalog: {
       label: 'Catalog',
-      visible: true,
+      visible: false,
     },
     schema: {
       label: 'Schema',
-      visible: true,
+      visible: false,
     },
-    sslLabel: 'Use HTTPS / SSL',
+    sslLabel: 'Use SSL / TLS',
+    verifyServerCertificate: {
+      label: 'Verify server certificate',
+      visible: false,
+    },
     headers: {
       label: 'Headers',
-      visible: true,
+      visible: false,
       helpText: 'One entry per line in key=value format.',
     },
     properties: {
       label: 'Session properties',
-      visible: true,
+      visible: false,
       helpText: 'One entry per line in key=value format.',
     },
     trustServerCertificate: {
@@ -89,22 +84,23 @@ export const defaultState: AppState = {
     maxPoolSize: {
       label: 'Max pooled connections',
       visible: false,
-      helpText: `Leave blank to use the SQL Server default (${DEFAULT_MSSQL_MAX_POOL_SIZE}).`,
+      helpText: `Leave blank to use the driver default (${DEFAULT_MYSQL_MAX_POOL_SIZE} for MySQL, ${DEFAULT_MSSQL_MAX_POOL_SIZE} for SQL Server).`,
     },
   },
   preferredAction: 'save',
-  passwordOptions: [],
+  hasStoredPassword: false,
   form: {
     name: '',
-    driver: DEFAULT_DRIVER_ID,
+    driver: '',
     host: '',
-    port: '8080',
+    port: '',
     catalog: '',
     schema: '',
     user: '',
     password: '',
     passwordMode: 'clear',
-    ssl: true,
+    ssl: false,
+    verifyServerCertificate: true,
     headers: '',
     properties: '',
     timeoutSeconds: '',
