@@ -114,7 +114,9 @@ function buildClientConfig(config: VerticaConnectionConfig): Record<string, unkn
     database: trimOptional(config.settings.database),
     user: trimOptional(config.settings.user),
     password: trimOptional(config.password),
-    tls_mode: config.settings.ssl ? 'require' : 'disable',
+    tls_mode: config.settings.ssl
+      ? (config.settings.verifyServerCertificate ?? true) ? 'verify-full' : 'require'
+      : 'disable',
     connectionTimeoutMillis: toTimeoutMs(config.settings.timeoutSeconds) || undefined,
     keepAlive: true,
     keepAliveInitialDelayMillis: 10_000,
@@ -460,7 +462,7 @@ class VerticaConnectionPool {
 
   constructor(
     private readonly config: VerticaConnectionConfig,
-    private readonly maxSize = 6,
+    private readonly maxSize = config.settings.maxPoolSize ?? 6,
   ) {}
 
   async acquire(): Promise<ManagedVerticaClient> {

@@ -14,11 +14,13 @@ import type {
   PostgresConnectionSettings,
   StoredConnectionConfig,
   TrinoConnectionSettings,
+  VerticaConnectionSettings,
 } from '../types/connections';
 import {
   DEFAULT_MSSQL_MAX_POOL_SIZE,
   DEFAULT_MSSQL_TRUST_SERVER_CERTIFICATE,
   DEFAULT_MYSQL_MAX_POOL_SIZE,
+  DEFAULT_VERTICA_MAX_POOL_SIZE,
   KNOWN_CONNECTION_DRIVER_IDS,
   getConnectionCatalog,
   getConnectionSchema,
@@ -62,11 +64,11 @@ function getLockedConnectionFormDriverOption(driver: Exclude<ConnectionFormDrive
 }
 
 function supportsVerifyServerCertificate(driver: ConnectionFormDriverSelection): boolean {
-  return driver === 'trino' || driver === 'postgres' || driver === 'mysql';
+  return driver === 'trino' || driver === 'postgres' || driver === 'mysql' || driver === 'vertica';
 }
 
 function supportsMaxPoolSize(driver: ConnectionFormDriverSelection): boolean {
-  return driver === 'postgres' || driver === 'mysql' || driver === 'mssql';
+  return driver === 'postgres' || driver === 'mysql' || driver === 'mssql' || driver === 'vertica';
 }
 
 function getDefaultVerifyServerCertificate(driver: ConnectionFormDriverSelection): boolean {
@@ -96,6 +98,13 @@ function getVerifyServerCertificateValue(connection: Partial<StoredConnectionCon
       : true;
   }
 
+  if (connection.driver === 'vertica') {
+    const verticaSettings = settings as VerticaConnectionSettings | undefined;
+    return typeof verticaSettings?.verifyServerCertificate === 'boolean'
+      ? verticaSettings.verifyServerCertificate
+      : true;
+  }
+
   return false;
 }
 
@@ -115,6 +124,11 @@ function getMaxPoolSizeValue(connection: Partial<StoredConnectionConfig>): strin
   if (connection.driver === 'mssql') {
     const mssqlSettings = settings as MssqlConnectionSettings | undefined;
     return typeof mssqlSettings?.maxPoolSize === 'number' ? String(mssqlSettings.maxPoolSize) : '';
+  }
+
+  if (connection.driver === 'vertica') {
+    const verticaSettings = settings as VerticaConnectionSettings | undefined;
+    return typeof verticaSettings?.maxPoolSize === 'number' ? String(verticaSettings.maxPoolSize) : '';
   }
 
   return '';
@@ -173,7 +187,7 @@ export function buildFieldPresentation(driver: ConnectionFormDriverSelection): C
       helpText:
         driver === 'trino'
           ? 'Disable this only for development endpoints with self-signed certificates.'
-          : driver === 'postgres' || driver === 'mysql'
+          : driver === 'postgres' || driver === 'mysql' || driver === 'vertica'
             ? 'Disable this only when you explicitly trust the server certificate chain.'
             : undefined,
     },
@@ -203,6 +217,8 @@ export function buildFieldPresentation(driver: ConnectionFormDriverSelection): C
             ? `Leave blank to use the MySQL default (${DEFAULT_MYSQL_MAX_POOL_SIZE}).`
             : driver === 'mssql'
               ? `Leave blank to use the SQL Server default (${DEFAULT_MSSQL_MAX_POOL_SIZE}).`
+              : driver === 'vertica'
+                ? `Leave blank to use the Vertica default (${DEFAULT_VERTICA_MAX_POOL_SIZE}).`
               : undefined,
     },
   };
@@ -629,7 +645,9 @@ function toConnectionDraft(
           schema: values.schema,
           user: values.user,
           ssl: values.ssl,
+          verifyServerCertificate: values.verifyServerCertificate,
           timeoutSeconds: values.timeoutSeconds,
+          maxPoolSize: values.maxPoolSize,
         },
       };
     case '':

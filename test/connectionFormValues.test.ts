@@ -310,6 +310,7 @@ describe('connection form values helpers', () => {
       schema: 'analytics',
       user: 'reader',
       ssl: true,
+      verifyServerCertificate: true,
       timeoutSeconds: '35',
     });
     expect(message.driverLocked).toBe(false);
@@ -323,6 +324,52 @@ describe('connection form values helpers', () => {
     });
     expect(message.fields.headers.visible).toBe(false);
     expect(message.fields.properties.visible).toBe(false);
+    expect(message.fields.verifyServerCertificate.visible).toBe(true);
+    expect(message.fields.maxPoolSize.visible).toBe(true);
+  });
+
+  it('parses Vertica settings into the shared connection draft', () => {
+    const parsed = parseConnectionForm(
+      {
+        name: 'Warehouse Vertica',
+        driver: 'vertica',
+        host: 'vertica.example.com',
+        port: '5433',
+        catalog: 'warehouse',
+        schema: 'analytics',
+        user: 'reader',
+        password: '',
+        passwordMode: 'clear',
+        ssl: true,
+        verifyServerCertificate: false,
+        headers: '',
+        properties: '',
+        timeoutSeconds: '35',
+        trustServerCertificate: false,
+        maxPoolSize: '9',
+      },
+      undefined,
+    );
+
+    expect(parsed).toEqual({
+      draft: {
+        name: 'Warehouse Vertica',
+        driver: 'vertica',
+        settings: {
+          host: 'vertica.example.com',
+          port: 5433,
+          database: 'warehouse',
+          schema: 'analytics',
+          user: 'reader',
+          ssl: true,
+          verifyServerCertificate: false,
+          timeoutSeconds: 35,
+          maxPoolSize: 9,
+        },
+      },
+      passwordUpdate: { kind: 'clear' },
+      resolvedPassword: undefined,
+    });
   });
 
   it('clears SQL Server-only advanced fields when switching away from SQL Server', () => {

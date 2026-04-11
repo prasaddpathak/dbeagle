@@ -9,6 +9,7 @@ export const KNOWN_CONNECTION_DRIVER_IDS = [
 export const DEFAULT_MSSQL_TRUST_SERVER_CERTIFICATE = false;
 export const DEFAULT_MSSQL_MAX_POOL_SIZE = 6;
 export const DEFAULT_MYSQL_MAX_POOL_SIZE = 6;
+export const DEFAULT_VERTICA_MAX_POOL_SIZE = 6;
 
 export type ConnectionDriverId = (typeof KNOWN_CONNECTION_DRIVER_IDS)[number];
 
@@ -56,6 +57,8 @@ export interface MssqlConnectionSettings extends SharedNetworkConnectionSettings
 export interface VerticaConnectionSettings extends SharedNetworkConnectionSettings {
   readonly database?: string;
   readonly schema?: string;
+  readonly verifyServerCertificate?: boolean;
+  readonly maxPoolSize?: number;
 }
 
 export interface StoredConnectionConfigBase {
