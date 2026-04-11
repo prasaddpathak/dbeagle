@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import csv
+import http.client
 import io
 import json
 import os
@@ -273,6 +274,10 @@ def raise_for_trino_error(payload: dict, sql: str) -> None:
     fail(f"{error_name}: {message}\nSQL: {sql}")
 
 
+def format_trino_connection_error(error: Exception) -> str:
+    return f"Could not reach Trino at {trino_base_url()}: {error}"
+
+
 def submit_sql(sql: str, catalog: str = TRINO_CATALOG, schema: str | None = None) -> dict:
     request = urllib.request.Request(
         url=f"{trino_base_url()}/v1/statement",
@@ -284,8 +289,13 @@ def submit_sql(sql: str, catalog: str = TRINO_CATALOG, schema: str | None = None
     try:
         with urllib.request.urlopen(request, timeout=30) as response:
             payload = decode_response(response)
-    except urllib.error.URLError as error:
-        fail(f"Could not reach Trino at {trino_base_url()}: {error}")
+    except (
+        ConnectionResetError,
+        TimeoutError,
+        http.client.RemoteDisconnected,
+        urllib.error.URLError,
+    ) as error:
+        fail(format_trino_connection_error(error))
 
     raise_for_trino_error(payload, sql)
     all_rows = list(payload.get("data") or [])
@@ -296,7 +306,12 @@ def submit_sql(sql: str, catalog: str = TRINO_CATALOG, schema: str | None = None
         try:
             with urllib.request.urlopen(poll_request, timeout=30) as response:
                 payload = decode_response(response)
-        except urllib.error.URLError as error:
+        except (
+            ConnectionResetError,
+            TimeoutError,
+            http.client.RemoteDisconnected,
+            urllib.error.URLError,
+        ) as error:
             fail(f"Could not poll Trino query state: {error}")
 
         raise_for_trino_error(payload, sql)
