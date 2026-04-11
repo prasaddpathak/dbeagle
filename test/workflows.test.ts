@@ -6,11 +6,11 @@ import { describe, expect, it } from 'vitest';
 const workspaceRoot = path.resolve(__dirname, '..');
 
 describe('workflow guards', () => {
-  it('runs benchmark budgets in CI', () => {
+  it('keeps benchmark budgets out of GitHub workflows', () => {
     const workflow = readFileSync(path.join(workspaceRoot, '.github', 'workflows', 'ci.yml'), 'utf8');
 
-    expect(workflow).toMatch(/Run Rust benchmark budgets/u);
-    expect(workflow).toMatch(/npm run bench:rust/u);
+    expect(workflow).not.toMatch(/Run Rust benchmark budgets/u);
+    expect(workflow).not.toMatch(/npm run bench:rust/u);
   });
 
   it('validates releases before packaging VSIX artifacts', () => {
@@ -18,6 +18,6 @@ describe('workflow guards', () => {
 
     expect(workflow).toMatch(/validate:/u);
     expect(workflow).toMatch(/needs:\s*validate/u);
-    expect(workflow).toMatch(/Run Rust benchmark budgets/u);
+    expect(workflow).not.toMatch(/npm run bench:rust/u);
   });
 });

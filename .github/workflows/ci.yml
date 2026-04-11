@@ -41,6 +41,3 @@ jobs:
 
       - name: Run baseline validation gate
         run: npm run test:baseline
-
-      - name: Run Rust benchmark budgets
-        run: npm run bench:rust

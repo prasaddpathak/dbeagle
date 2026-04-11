@@ -97,7 +97,7 @@ npm run bench:rust
 
 `npm run test:baseline` runs the current validation gate: lint, typecheck, Rust workspace tests, Vitest coverage, and the extension build.
 
-CI additionally runs `npm run bench:rust` so the native and parser benchmark budgets stay enforced on pull requests and release validation.
+Run `npm run bench:rust` locally before pushing when you want to verify the native and parser benchmark budgets.
 
 For reproducible local database checks:
 
