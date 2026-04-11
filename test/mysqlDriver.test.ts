@@ -323,6 +323,35 @@ describe('MySqlDriver', () => {
     });
   });
 
+  it('passes TLS verification and pool overrides into the MySQL runtime config', async () => {
+    queueHealthCheck();
+
+    const { MySqlDriver } = await import('../src/drivers/mysqlDriver');
+    const driver = new MySqlDriver();
+    await driver.connect(
+      createConnectionConfig({
+        settings: {
+          host: 'mysql.example.com',
+          port: 3306,
+          database: 'warehouse',
+          user: 'reader',
+          ssl: true,
+          verifyServerCertificate: false,
+          timeoutSeconds: 45,
+          maxPoolSize: 12,
+        },
+      }),
+    );
+
+    expect(poolConfigs[0]).toMatchObject({
+      connectionLimit: 12,
+      maxIdle: 12,
+      ssl: {
+        rejectUnauthorized: false,
+      },
+    });
+  });
+
   it('reports useful connection details after a successful health check', async () => {
     queueHealthCheck();
 

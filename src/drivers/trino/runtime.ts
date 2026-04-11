@@ -35,8 +35,9 @@ export function createRuntimeState(config: ConnectionConfig, driverId: 'trino'):
     auth: password && user ? new BasicAuth(user, password) : undefined,
     session: trinoConfig.settings.properties,
     extraHeaders: trinoConfig.settings.headers,
-    // Phase 1.6 keeps TLS validation strict; finer certificate controls belong with future advanced connection settings.
-    ssl: trinoConfig.settings.ssl ? { rejectUnauthorized: true } : undefined,
+    ssl: trinoConfig.settings.ssl
+      ? { rejectUnauthorized: trinoConfig.settings.verifyServerCertificate ?? true }
+      : undefined,
   }) as unknown as TrinoWithInternals;
 
   client.client.clientConfig.httpAgent = httpAgent;

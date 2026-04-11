@@ -98,16 +98,20 @@ function formatTimeoutMessage(timeoutSeconds: number | undefined): string {
 }
 
 function buildPoolConfig(config: MySqlConnectionConfig): PoolOptions {
+  const maxPoolSize = config.settings.maxPoolSize ?? 6;
+
   return {
     host: config.settings.host,
     port: config.settings.port,
     database: trimOptional(config.settings.database),
     user: trimOptional(config.settings.user),
     password: trimOptional(config.password),
-    ssl: config.settings.ssl ? { rejectUnauthorized: true } : undefined,
+    ssl: config.settings.ssl
+      ? { rejectUnauthorized: config.settings.verifyServerCertificate ?? true }
+      : undefined,
     waitForConnections: true,
-    connectionLimit: 6,
-    maxIdle: 6,
+    connectionLimit: maxPoolSize,
+    maxIdle: maxPoolSize,
     idleTimeout: 60_000,
     queueLimit: 0,
     connectTimeout: toTimeoutMs(config.settings.timeoutSeconds) || undefined,

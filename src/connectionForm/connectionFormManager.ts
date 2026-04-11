@@ -15,19 +15,17 @@ import type { StoredConnectionConfig } from '../types/connections';
 import {
   buildInitialValues,
   buildInitializeMessage,
-  buildPasswordOptions,
 } from './formValues';
 import { runConnectionFormAction } from './actions';
 import {
-  getDefaultConnectionFormDriverId,
   getDriverDisplayName,
   supportsConnectionForm,
 } from '../drivers/descriptors';
+import { getConnectionDriverIcon } from '../providers/connectionTreeIcons';
 import type {
   ConnectionFormMode,
   ConnectionFormOutboundMessage,
   ConnectionFormPasswordMode,
-  ConnectionFormPasswordOption,
   ConnectionFormRunActionMessage,
   ConnectionFormValues,
 } from './protocol';
@@ -41,8 +39,8 @@ interface ConnectionFormLaunchOptions {
   readonly description: string;
   readonly sourceConnection?: StoredConnectionConfig;
   readonly passwordMode: ConnectionFormPasswordMode;
-  readonly passwordOptions: readonly ConnectionFormPasswordOption[];
   readonly preferredAction: 'save' | 'saveAndConnect';
+  readonly hasStoredPassword: boolean;
 }
 
 interface ConnectionFormSession {
@@ -86,8 +84,8 @@ export class ConnectionFormManager implements Disposable {
       title: 'New Connection',
       description: 'Configure connection settings.',
       passwordMode: 'clear',
-      passwordOptions: buildPasswordOptions('create', false),
       preferredAction: options.preferSaveAndConnect ? 'saveAndConnect' : 'save',
+      hasStoredPassword: false,
     });
   }
 
@@ -110,8 +108,8 @@ export class ConnectionFormManager implements Disposable {
       description: 'Update the saved connection settings.',
       sourceConnection: connection,
       passwordMode: hasSavedPassword ? 'preserve' : 'clear',
-      passwordOptions: buildPasswordOptions('edit', hasSavedPassword),
       preferredAction: options.preferSaveAndConnect ? 'saveAndConnect' : 'save',
+      hasStoredPassword: hasSavedPassword,
     });
   }
 
@@ -134,8 +132,8 @@ export class ConnectionFormManager implements Disposable {
       description: 'Create a new connection from these settings.',
       sourceConnection: connection,
       passwordMode: hasSavedPassword ? 'preserve' : 'clear',
-      passwordOptions: buildPasswordOptions('duplicate', hasSavedPassword),
       preferredAction: options.preferSaveAndConnect ? 'saveAndConnect' : 'save',
+      hasStoredPassword: hasSavedPassword,
     });
   }
 
@@ -151,10 +149,11 @@ export class ConnectionFormManager implements Disposable {
             ...options.sourceConnection,
             name: `${options.sourceConnection.name} Copy`,
           }
-        : options.sourceConnection ?? {
-            driver: getDefaultConnectionFormDriverId(),
-          },
+        : options.sourceConnection ?? {},
       options.passwordMode,
+      {
+        allowUnselectedDriver: options.mode === 'create' && !options.sourceConnection,
+      },
     );
 
     const panel = window.createWebviewPanel(
@@ -164,7 +163,10 @@ export class ConnectionFormManager implements Disposable {
       {
         enableScripts: true,
         retainContextWhenHidden: true,
-        localResourceRoots: [Uri.joinPath(this.context.extensionUri, 'dist', 'webview')],
+        localResourceRoots: [
+          Uri.joinPath(this.context.extensionUri, 'dist', 'webview'),
+          Uri.joinPath(this.context.extensionUri, 'resources', 'icons', 'drivers'),
+        ],
       },
     );
     panel.webview.html = this.getWebviewHtml(panel.webview);
@@ -220,7 +222,16 @@ export class ConnectionFormManager implements Disposable {
     }
 
     if (rawMessage.type === 'ready') {
-      await this.postMessage(session, buildInitializeMessage(session.options, session.initialValues));
+      const initializeMessage = buildInitializeMessage(session.options, session.initialValues);
+      await this.postMessage(session, {
+        ...initializeMessage,
+        driverOptions: initializeMessage.driverOptions.map((option) => ({
+          ...option,
+          iconUri: session.panel.webview.asWebviewUri(
+            getConnectionDriverIcon(this.context.extensionUri, option.value) as Uri,
+          ).toString(),
+        })),
+      });
       return;
     }
 
@@ -264,7 +275,7 @@ export class ConnectionFormManager implements Disposable {
         status: 'error',
         message,
       });
-      await window.showErrorMessage(message);
+      void window.showErrorMessage(message);
     } finally {
       session.busy = false;
     }

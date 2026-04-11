@@ -23,7 +23,7 @@ function isConnectionFormValues(value: unknown): value is ConnectionFormValues {
   const candidate = value as Record<string, unknown>;
   return (
     typeof candidate.name === 'string' &&
-    isConnectionDriverId(candidate.driver) &&
+    (candidate.driver === '' || isConnectionDriverId(candidate.driver)) &&
     typeof candidate.host === 'string' &&
     typeof candidate.port === 'string' &&
     typeof candidate.catalog === 'string' &&
@@ -32,6 +32,7 @@ function isConnectionFormValues(value: unknown): value is ConnectionFormValues {
     typeof candidate.password === 'string' &&
     (candidate.passwordMode === 'preserve' || candidate.passwordMode === 'set' || candidate.passwordMode === 'clear') &&
     typeof candidate.ssl === 'boolean' &&
+    typeof candidate.verifyServerCertificate === 'boolean' &&
     typeof candidate.headers === 'string' &&
     typeof candidate.properties === 'string' &&
     typeof candidate.timeoutSeconds === 'string' &&

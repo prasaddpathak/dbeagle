@@ -8,6 +8,7 @@ import {
   types as pgTypes,
   type ClientConfig,
   type FieldDef,
+  type PoolConfig,
   type PoolClient,
   type QueryArrayResult,
 } from 'pg';
@@ -125,12 +126,21 @@ function buildClientConfig(config: PostgresConnectionConfig): ClientConfig {
     database: trimOptional(config.settings.database),
     user: trimOptional(config.settings.user),
     password: trimOptional(config.password),
-    ssl: config.settings.ssl ? { rejectUnauthorized: true } : false,
+    ssl: config.settings.ssl
+      ? { rejectUnauthorized: config.settings.verifyServerCertificate ?? true }
+      : false,
     statement_timeout: toStatementTimeout(config.settings.timeoutSeconds),
     connectionTimeoutMillis: toTimeoutMs(config.settings.timeoutSeconds) || undefined,
     keepAlive: true,
     keepAliveInitialDelayMillis: 10_000,
     application_name: 'dbeagle',
+  };
+}
+
+function buildPoolConfig(config: PostgresConnectionConfig): PoolConfig {
+  return {
+    ...buildClientConfig(config),
+    max: config.settings.maxPoolSize,
   };
 }
 
@@ -474,7 +484,7 @@ export class PostgresDriver implements DatabaseDriver {
 
   async testConnection(config: ConnectionConfig): Promise<DriverHealthStatus> {
     const postgresConfig = requirePostgresConnectionConfig(config);
-    const pool = new Pool(buildClientConfig(postgresConfig));
+    const pool = new Pool(buildPoolConfig(postgresConfig));
     pool.on('error', () => undefined);
 
     try {
@@ -850,7 +860,7 @@ export class PostgresDriver implements DatabaseDriver {
 
   private async connectInternal(config: ConnectionConfig): Promise<DatabaseConnection> {
     const postgresConfig = requirePostgresConnectionConfig(config);
-    const pool = new Pool(buildClientConfig(postgresConfig));
+    const pool = new Pool(buildPoolConfig(postgresConfig));
     pool.on('error', () => undefined);
 
     try {

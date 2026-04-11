@@ -150,6 +150,35 @@ describe('TrinoDriver', () => {
     ).toBe(true);
   });
 
+  it('passes TLS verification overrides into the Trino runtime config', async () => {
+    queueHealthCheck();
+    const { TrinoDriver } = await import('../src/drivers/trinoDriver');
+    const driver = new TrinoDriver();
+
+    await driver.connect(
+      createConnectionConfig({
+        settings: {
+          host: 'trino.example.com',
+          port: 8443,
+          user: 'analyst',
+          ssl: true,
+          verifyServerCertificate: false,
+          headers: {
+            'x-dbeagle-test': '1',
+          },
+          properties: {
+            query_max_run_time: '5m',
+          },
+        },
+      }),
+    );
+
+    expect(createdClients[0]?.options.server).toBe('https://trino.example.com:8443');
+    expect(createdClients[0]?.options.ssl).toEqual({
+      rejectUnauthorized: false,
+    });
+  });
+
   it('reports useful connection details after a successful health check', async () => {
     queueHealthCheck();
     const { TrinoDriver } = await import('../src/drivers/trinoDriver');

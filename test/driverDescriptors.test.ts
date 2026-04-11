@@ -8,9 +8,9 @@ import {
 } from '../src/drivers/descriptors';
 
 describe('driver descriptors', () => {
-  it('exposes the shipped connection-form drivers and leaves placeholders unsupported', () => {
-    expect(getSupportedConnectionFormDriverIds()).toEqual(['trino', 'postgres', 'mysql', 'mssql']);
-    expect(supportsConnectionForm('vertica')).toBe(false);
+  it('exposes the shipped connection-form drivers', () => {
+    expect(getSupportedConnectionFormDriverIds()).toEqual(['trino', 'postgres', 'mysql', 'mssql', 'vertica']);
+    expect(supportsConnectionForm('vertica')).toBe(true);
   });
 
   it('boots the supported SQL language ids for all shipped runtimes', () => {

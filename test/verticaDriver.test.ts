@@ -305,6 +305,50 @@ describe('VerticaDriver', () => {
       port: 5433,
       database: 'warehouse',
       user: 'dbadmin',
+      tls_mode: 'verify-full',
+    });
+  });
+
+  it('uses basic TLS mode when certificate verification is disabled', async () => {
+    clientPlans.push({
+      queries: [
+        {
+          expectedText: 'SELECT CURRENT_DATABASE() AS database_name, CURRENT_SCHEMA() AS schema_name',
+          fields: [{ name: 'database_name' }, { name: 'schema_name' }],
+          rows: [['warehouse', 'public']],
+        },
+        {
+          expectedText: 'FROM v_catalog.schemata',
+          expectedValues: ['demo'],
+          fields: [{ name: 'schema_name' }],
+          rows: [['demo']],
+        },
+        {
+          expectedText: 'SET SEARCH_PATH TO "demo"',
+          rows: [],
+        },
+      ],
+    });
+
+    const { VerticaDriver } = await import('../src/drivers/verticaDriver');
+    const driver = new VerticaDriver();
+    const result = await driver.testConnection(
+      createConfig({
+        settings: {
+          host: 'vertica.example.com',
+          port: 5433,
+          database: 'warehouse',
+          schema: 'demo',
+          user: 'dbadmin',
+          ssl: true,
+          verifyServerCertificate: false,
+          timeoutSeconds: 30,
+        },
+      }),
+    );
+
+    expect(result.ok).toBe(true);
+    expect(clientConfigs[0]).toMatchObject({
       tls_mode: 'require',
     });
   });

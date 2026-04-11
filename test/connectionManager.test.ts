@@ -225,4 +225,55 @@ describe('ConnectionManager', () => {
       },
     });
   });
+
+  it('preserves Vertica-specific connection settings when loading and saving', async () => {
+    storedConnections.value = [
+      {
+        id: 'vertica-1',
+        name: 'Warehouse Vertica',
+        driver: 'vertica',
+        settings: {
+          host: 'vertica.example.com',
+          port: 5433,
+          database: 'warehouse',
+          schema: 'analytics',
+          ssl: true,
+          verifyServerCertificate: false,
+          maxPoolSize: 9,
+        },
+      },
+    ];
+
+    const { ConnectionManager } = await import('../src/managers/connectionManager');
+    const manager = new ConnectionManager(createTestContext());
+
+    expect(manager.getConnection('vertica-1')).toMatchObject({
+      settings: {
+        verifyServerCertificate: false,
+        maxPoolSize: 9,
+      },
+    });
+
+    await manager.saveConnection({
+      name: 'Replica Vertica',
+      driver: 'vertica',
+      settings: {
+        host: 'replica.example.com',
+        port: 5433,
+        database: 'warehouse',
+        schema: 'analytics',
+        ssl: true,
+        verifyServerCertificate: false,
+        maxPoolSize: 4,
+      },
+      password: undefined,
+    });
+
+    expect(manager.getConnections().find((connection) => connection.name === 'Replica Vertica')).toMatchObject({
+      settings: {
+        verifyServerCertificate: false,
+        maxPoolSize: 4,
+      },
+    });
+  });
 });

@@ -351,6 +351,38 @@ describe('PostgresDriver', () => {
     });
   });
 
+  it('passes TLS verification and pool overrides into the PostgreSQL runtime config', async () => {
+    queueHealthCheckClient({
+      database: 'warehouse',
+      schema: 'analytics',
+    });
+
+    const { PostgresDriver } = await import('../src/drivers/postgresDriver');
+    const driver = new PostgresDriver();
+    await driver.connect(
+      createConnectionConfig({
+        settings: {
+          host: 'pg.example.com',
+          port: 5432,
+          database: 'warehouse',
+          schema: 'analytics',
+          user: 'reader',
+          ssl: true,
+          verifyServerCertificate: false,
+          timeoutSeconds: 45,
+          maxPoolSize: 14,
+        },
+      }),
+    );
+
+    expect(poolConfigs[0]).toMatchObject({
+      max: 14,
+      ssl: {
+        rejectUnauthorized: false,
+      },
+    });
+  });
+
   it('reports useful connection details after a successful health check', async () => {
     queueHealthCheckClient({
       database: 'warehouse',

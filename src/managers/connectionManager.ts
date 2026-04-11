@@ -53,6 +53,7 @@ function sanitizeTrinoSettings(value: unknown): TrinoConnectionSettings | undefi
     ssl,
     properties,
     headers,
+    verifyServerCertificate,
     timeoutSeconds,
   } = value;
 
@@ -68,6 +69,7 @@ function sanitizeTrinoSettings(value: unknown): TrinoConnectionSettings | undefi
     (catalog !== undefined && typeof catalog !== 'string') ||
     (schema !== undefined && typeof schema !== 'string') ||
     (user !== undefined && typeof user !== 'string') ||
+    (verifyServerCertificate !== undefined && typeof verifyServerCertificate !== 'boolean') ||
     (timeoutSeconds !== undefined && typeof timeoutSeconds !== 'number') ||
     (properties !== undefined && !isStringRecord(properties)) ||
     (headers !== undefined && !isStringRecord(headers))
@@ -82,6 +84,7 @@ function sanitizeTrinoSettings(value: unknown): TrinoConnectionSettings | undefi
     schema,
     user,
     ssl,
+    verifyServerCertificate,
     properties,
     headers,
     timeoutSeconds,
@@ -98,6 +101,8 @@ function sanitizeBasicDatabaseSettings(
   readonly schema?: string;
   readonly user?: string;
   readonly ssl: boolean;
+  readonly verifyServerCertificate?: boolean;
+  readonly maxPoolSize?: number;
   readonly timeoutSeconds?: number;
 } | undefined {
   if (!isRecord(value)) {
@@ -111,6 +116,8 @@ function sanitizeBasicDatabaseSettings(
     schema,
     user,
     ssl,
+    verifyServerCertificate,
+    maxPoolSize,
     timeoutSeconds,
   } = value;
 
@@ -125,6 +132,8 @@ function sanitizeBasicDatabaseSettings(
   if (
     (database !== undefined && typeof database !== 'string') ||
     (user !== undefined && typeof user !== 'string') ||
+    (verifyServerCertificate !== undefined && typeof verifyServerCertificate !== 'boolean') ||
+    (maxPoolSize !== undefined && (!Number.isInteger(maxPoolSize) || (maxPoolSize as number) < 1)) ||
     (timeoutSeconds !== undefined && typeof timeoutSeconds !== 'number')
   ) {
     return undefined;
@@ -145,6 +154,8 @@ function sanitizeBasicDatabaseSettings(
     ...(options.allowSchema ? { schema } : {}),
     user,
     ssl,
+    verifyServerCertificate: verifyServerCertificate as boolean | undefined,
+    maxPoolSize: maxPoolSize as number | undefined,
     timeoutSeconds,
   };
 }
