@@ -2,16 +2,35 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const vscodeMocks = vi.hoisted(() => ({
   executeCommand: vi.fn().mockResolvedValue(undefined),
+  configurationListeners: [] as Array<(event: { affectsConfiguration: (section: string) => boolean }) => void>,
+}));
+
+const configMocks = vi.hoisted(() => ({
+  getConfiguration: vi.fn(),
 }));
 
 vi.mock('vscode', () => ({
   commands: {
     executeCommand: vscodeMocks.executeCommand,
   },
+  workspace: {
+    onDidChangeConfiguration: vi.fn((listener: (event: { affectsConfiguration: (section: string) => boolean }) => void) => {
+      vscodeMocks.configurationListeners.push(listener);
+      return {
+        dispose: vi.fn(),
+      };
+    }),
+  },
 }));
 
 import { CONTEXT_KEYS } from '../src/constants';
+import { BLOCK_MUTATIONS_CONFIGURATION_KEY } from '../src/config';
 import { ConnectionCommandContext } from '../src/status/connectionCommandContext';
+
+vi.mock('../src/config', () => ({
+  BLOCK_MUTATIONS_CONFIGURATION_KEY: 'dbeagle.query.blockMutations',
+  getConfiguration: configMocks.getConfiguration,
+}));
 
 class TestEventEmitter<T> {
   private readonly listeners = new Set<(event: T) => void>();
@@ -40,6 +59,9 @@ async function flushMicrotasks(): Promise<void> {
 describe('ConnectionCommandContext', () => {
   beforeEach(() => {
     vscodeMocks.executeCommand.mockClear();
+    vscodeMocks.configurationListeners.length = 0;
+    configMocks.getConfiguration.mockReset();
+    configMocks.getConfiguration.mockReturnValue({ blockMutations: true });
   });
 
   it('sets disconnected toolbar context when there is no active connection', async () => {
@@ -65,6 +87,12 @@ describe('ConnectionCommandContext', () => {
       'setContext',
       CONTEXT_KEYS.activeConnectionDriver,
       '',
+    );
+    expect(vscodeMocks.executeCommand).toHaveBeenNthCalledWith(
+      3,
+      'setContext',
+      CONTEXT_KEYS.readOnlyModeEnabled,
+      true,
     );
 
     context.dispose();
@@ -107,6 +135,50 @@ describe('ConnectionCommandContext', () => {
       'setContext',
       CONTEXT_KEYS.activeConnectionDriver,
       'mysql',
+    );
+    expect(vscodeMocks.executeCommand).toHaveBeenNthCalledWith(
+      3,
+      'setContext',
+      CONTEXT_KEYS.readOnlyModeEnabled,
+      true,
+    );
+
+    context.dispose();
+  });
+
+  it('refreshes the read-only context when the configuration changes', async () => {
+    const emitter = new TestEventEmitter<void>();
+    const context = new ConnectionCommandContext({
+      getActiveConnection: vi.fn(() => undefined),
+      onDidChangeConnections: emitter.event,
+    } as unknown as import('../src/managers/connectionManager').ConnectionManager);
+
+    await flushMicrotasks();
+    vscodeMocks.executeCommand.mockClear();
+
+    configMocks.getConfiguration.mockReturnValue({ blockMutations: false });
+    vscodeMocks.configurationListeners[0]?.({
+      affectsConfiguration: (section: string) => section === BLOCK_MUTATIONS_CONFIGURATION_KEY,
+    });
+    await flushMicrotasks();
+
+    expect(vscodeMocks.executeCommand).toHaveBeenNthCalledWith(
+      1,
+      'setContext',
+      CONTEXT_KEYS.hasActiveConnection,
+      false,
+    );
+    expect(vscodeMocks.executeCommand).toHaveBeenNthCalledWith(
+      2,
+      'setContext',
+      CONTEXT_KEYS.activeConnectionDriver,
+      '',
+    );
+    expect(vscodeMocks.executeCommand).toHaveBeenNthCalledWith(
+      3,
+      'setContext',
+      CONTEXT_KEYS.readOnlyModeEnabled,
+      false,
     );
 
     context.dispose();

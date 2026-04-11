@@ -3,12 +3,14 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 const vscodeMocks = vi.hoisted(() => ({
   registeredCommands: new Map<string, (...args: unknown[]) => Promise<unknown>>(),
   activeTextEditor: undefined as unknown,
+  workspaceFolders: [{ uri: { fsPath: '/workspace' } }],
   showInputBox: vi.fn(),
   showQuickPick: vi.fn(),
   showInformationMessage: vi.fn(),
   showErrorMessage: vi.fn(),
   showWarningMessage: vi.fn(),
   setStatusBarMessage: vi.fn(),
+  updateConfiguration: vi.fn().mockResolvedValue(undefined),
   withProgress: vi.fn(async (_options: unknown, task: (...args: unknown[]) => Promise<unknown>) =>
     task(
       { report: vi.fn() },
@@ -28,11 +30,16 @@ const {
   showErrorMessage,
   showWarningMessage,
   setStatusBarMessage,
+  updateConfiguration,
   withProgress,
   executeCommand,
 } = vscodeMocks;
 
 vi.mock('vscode', () => ({
+  ConfigurationTarget: {
+    Global: 1,
+    Workspace: 2,
+  },
   Disposable: class Disposable {
     constructor(private readonly disposeCallback: () => void) {}
 
@@ -97,7 +104,11 @@ vi.mock('vscode', () => ({
   workspace: {
     getConfiguration: vi.fn(() => ({
       get: vi.fn((_key: string, defaultValue: unknown) => defaultValue),
+      update: vscodeMocks.updateConfiguration,
     })),
+    get workspaceFolders() {
+      return vscodeMocks.workspaceFolders;
+    },
   },
 }));
 
@@ -185,8 +196,53 @@ describe('registerCommands', () => {
     showErrorMessage.mockReset();
     showWarningMessage.mockReset();
     setStatusBarMessage.mockReset();
+    updateConfiguration.mockReset();
     withProgress.mockClear();
     executeCommand.mockReset();
+  });
+
+  it('enables read-only mode from the connections title action', async () => {
+    registerCommands(
+      {} as unknown as import('../src/managers/connectionManager').ConnectionManager,
+      {} as unknown as import('../src/managers/driverManager').DriverManager,
+      {} as unknown as import('../src/providers/connectionTreeProvider').ConnectionTreeProvider,
+      createConnectionFormManager(),
+      {} as import('../src/native/nativeBinding').NativeBinding,
+      { executeEditorQuery: vi.fn() } as unknown as import('../src/query/executionManager').QueryExecutionManager,
+      createQueryParametersManager(),
+      createResultViewManager(),
+      createScratchService(),
+    );
+
+    await registeredCommands.get(COMMANDS.enableReadOnlyMode)?.();
+
+    expect(updateConfiguration).toHaveBeenCalledWith('query.blockMutations', true, 2);
+    expect(setStatusBarMessage).toHaveBeenCalledWith(
+      'DBeagle read-only mode enabled. Mutating SQL is blocked.',
+      4000,
+    );
+  });
+
+  it('disables read-only mode from the connections title action', async () => {
+    registerCommands(
+      {} as unknown as import('../src/managers/connectionManager').ConnectionManager,
+      {} as unknown as import('../src/managers/driverManager').DriverManager,
+      {} as unknown as import('../src/providers/connectionTreeProvider').ConnectionTreeProvider,
+      createConnectionFormManager(),
+      {} as import('../src/native/nativeBinding').NativeBinding,
+      { executeEditorQuery: vi.fn() } as unknown as import('../src/query/executionManager').QueryExecutionManager,
+      createQueryParametersManager(),
+      createResultViewManager(),
+      createScratchService(),
+    );
+
+    await registeredCommands.get(COMMANDS.disableReadOnlyMode)?.();
+
+    expect(updateConfiguration).toHaveBeenCalledWith('query.blockMutations', false, 2);
+    expect(setStatusBarMessage).toHaveBeenCalledWith(
+      'DBeagle read-only mode disabled. Writes are now allowed.',
+      4000,
+    );
   });
 
   it('opens the webview form when adding a connection', async () => {

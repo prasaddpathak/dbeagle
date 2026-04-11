@@ -60,12 +60,14 @@ const vscodeMocks = vi.hoisted(() => {
       },
     ),
   );
+  const showErrorMessage = vi.fn().mockResolvedValue(undefined);
   return {
     Position,
     Range,
     Diagnostic,
     EventEmitter: MockEventEmitter,
     diagnosticCollection,
+    showErrorMessage,
     withProgress,
   };
 });
@@ -92,6 +94,7 @@ vi.mock('vscode', () => ({
     createDiagnosticCollection: vi.fn(() => vscodeMocks.diagnosticCollection),
   },
   window: {
+    showErrorMessage: vscodeMocks.showErrorMessage,
     withProgress: vscodeMocks.withProgress,
   },
 }));
@@ -371,6 +374,7 @@ describe('QueryExecutionManager', () => {
     vscodeMocks.diagnosticCollection.set.mockReset();
     vscodeMocks.diagnosticCollection.delete.mockReset();
     vscodeMocks.withProgress.mockClear();
+    vscodeMocks.showErrorMessage.mockReset();
   });
 
   it('executes the active selection when configured and records metadata', async () => {
@@ -552,6 +556,9 @@ describe('QueryExecutionManager', () => {
 
     expect(result.outcome).toBe('failed');
     expect(vscodeMocks.diagnosticCollection.set).toHaveBeenCalledTimes(1);
+    expect(vscodeMocks.showErrorMessage).toHaveBeenCalledWith(
+      'Only SELECT, WITH, EXPLAIN, SHOW, DESCRIBE, and USE statements are allowed in read-only mode.',
+    );
     expect((driverManager as { stream: ReturnType<typeof vi.fn> }).stream).not.toHaveBeenCalled();
     expect(historyState.update).toHaveBeenCalledWith(
       'dbeagle.queryHistory',
