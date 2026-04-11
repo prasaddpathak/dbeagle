@@ -1,6 +1,6 @@
 /* global console, process */
 
-import { cpSync, existsSync, mkdtempSync, mkdirSync, rmSync } from 'node:fs';
+import { cpSync, existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -31,6 +31,7 @@ if (!target || !outputArgument || outputArgument.startsWith('--')) {
 const outputPath = path.resolve(workspaceRoot, outputArgument);
 
 const nativeBinaryByTarget = {
+  'darwin-arm64': 'index.darwin-arm64.node',
   'darwin-x64': 'index.darwin-x64.node',
   'linux-x64': 'index.linux-x64-gnu.node',
   'win32-x64': 'index.win32-x64-msvc.node',
@@ -45,6 +46,10 @@ if (!nativeBinaryName) {
 const requiredPaths = [
   path.join(workspaceRoot, 'package.json'),
   path.join(workspaceRoot, '.vscodeignore'),
+  path.join(workspaceRoot, 'README.md'),
+  path.join(workspaceRoot, 'CHANGELOG.md'),
+  path.join(workspaceRoot, 'SUPPORT.md'),
+  path.join(workspaceRoot, 'LICENSE'),
   path.join(workspaceRoot, 'dist', 'extension.js'),
   path.join(workspaceRoot, 'dist', 'webview'),
   path.join(workspaceRoot, 'dist', 'sql-parser'),
@@ -64,8 +69,16 @@ const stagingDirectory = mkdtempSync(path.join(os.tmpdir(), 'dbeagle-vsix-'));
 const stagingNativeDirectory = path.join(stagingDirectory, 'native');
 
 try {
-  cpSync(path.join(workspaceRoot, 'package.json'), path.join(stagingDirectory, 'package.json'));
+  const packageJson = JSON.parse(readFileSync(path.join(workspaceRoot, 'package.json'), 'utf8'));
+  if (packageJson.scripts && typeof packageJson.scripts === 'object') {
+    delete packageJson.scripts['vscode:prepublish'];
+  }
+  writeFileSync(path.join(stagingDirectory, 'package.json'), `${JSON.stringify(packageJson, null, 2)}\n`);
   cpSync(path.join(workspaceRoot, '.vscodeignore'), path.join(stagingDirectory, '.vscodeignore'));
+  cpSync(path.join(workspaceRoot, 'README.md'), path.join(stagingDirectory, 'README.md'));
+  cpSync(path.join(workspaceRoot, 'CHANGELOG.md'), path.join(stagingDirectory, 'CHANGELOG.md'));
+  cpSync(path.join(workspaceRoot, 'SUPPORT.md'), path.join(stagingDirectory, 'SUPPORT.md'));
+  cpSync(path.join(workspaceRoot, 'LICENSE'), path.join(stagingDirectory, 'LICENSE'));
   cpSync(path.join(workspaceRoot, 'dist'), path.join(stagingDirectory, 'dist'), { recursive: true });
   cpSync(path.join(workspaceRoot, 'resources'), path.join(stagingDirectory, 'resources'), { recursive: true });
 
@@ -83,6 +96,8 @@ try {
       '--out',
       outputPath,
       '--no-dependencies',
+      '--githubBranch',
+      'master',
       '--skip-license',
     ],
     {

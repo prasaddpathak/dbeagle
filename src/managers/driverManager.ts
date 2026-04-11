@@ -1,3 +1,5 @@
+import type { Disposable } from 'vscode';
+
 import { getConfiguration } from '../config';
 import { getDriverDisplayName } from '../drivers/descriptors';
 import type { DriverRegistry } from '../drivers/registry';
@@ -67,7 +69,7 @@ function getConnectionSignature(connection: ConnectionConfig): string {
   return JSON.stringify(normalizeConnectionSignatureConfig(connection));
 }
 
-export class DriverManager {
+export class DriverManager implements Disposable {
   private readonly runtimeConnections = new Map<string, DatabaseConnection>();
 
   constructor(
@@ -133,9 +135,21 @@ export class DriverManager {
   }
 
   async resolveConnectionConfig(connection: StoredConnectionConfig): Promise<ConnectionConfig> {
+    const password = await this.connectionManager.getPassword(connection.id);
+    if (connection.driver === 'trino') {
+      return this.withResolvedTimeout({
+        ...connection,
+        password,
+        settings: {
+          ...connection.settings,
+          headers: await this.connectionManager.getTrinoHeaders(connection.id),
+        },
+      });
+    }
+
     return this.withResolvedTimeout({
       ...connection,
-      password: await this.connectionManager.getPassword(connection.id),
+      password,
     });
   }
 
@@ -289,5 +303,20 @@ export class DriverManager {
       timeoutSeconds: options.timeoutSeconds ?? configuration.queryTimeoutSeconds,
       abortSignal: options.abortSignal,
     };
+  }
+
+  dispose(): void {
+    void this.disposeAsync();
+  }
+
+  async disposeAsync(): Promise<void> {
+    const activeConnections = [...this.runtimeConnections.values()];
+    this.runtimeConnections.clear();
+
+    await Promise.allSettled(
+      activeConnections.map(async (connection) => {
+        await this.requireRuntimeDriver(connection).disconnect(connection);
+      }),
+    );
   }
 }

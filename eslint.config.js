@@ -4,9 +4,13 @@ const tseslint = require('typescript-eslint');
 module.exports = tseslint.config(
   {
     ignores: [
+      '.vscode-test/**',
+      '.opencode/**',
+      'artifacts/**',
       'dist/**',
       'coverage/**',
       'node_modules/**',
+      'out/**',
       'target/**',
       'crates/sql-parser/dist/**',
       'esbuild.mjs',

@@ -12,6 +12,14 @@ permissions:
 jobs:
   validate:
     runs-on: ubuntu-latest
+    timeout-minutes: 40
+
+    env:
+      TRINO_SEED_ROW_COUNT: 2500
+      POSTGRES_SEED_ROW_COUNT: 2500
+      MYSQL_SEED_ROW_COUNT: 2500
+      VERTICA_SEED_ROW_COUNT: 2500
+      MSSQL_SEED_ROW_COUNT: 2500
 
     steps:
       - name: Check out repository
@@ -39,7 +47,23 @@ jobs:
         run: npm audit
 
       - name: Run baseline validation gate
-        run: npm run test:baseline
+        run: npm run ci:validate
+
+      - name: Run VS Code smoke tests
+        run: xvfb-run -a npm run test:vscode
+
+      - name: Start local database targets
+        run: npm run test:local:up
+
+      - name: Seed local database targets
+        run: npm run test:local:seed
+
+      - name: Run driver integration suite
+        run: npm run test:integration:drivers
+
+      - name: Tear down local database targets
+        if: always()
+        run: npm run test:local:down
 
   package:
     needs: validate
@@ -51,6 +75,8 @@ jobs:
             target: linux-x64
           - os: macos-13
             target: darwin-x64
+          - os: macos-14
+            target: darwin-arm64
           - os: windows-latest
             target: win32-x64
 
@@ -90,17 +116,8 @@ jobs:
       - name: Run npm audit
         run: npm audit
 
-      - name: Run TypeScript typecheck
-        run: npm run typecheck
-
-      - name: Build native addon
-        run: npm run build:native:release
-
-      - name: Build SQL parser bundle
-        run: npm run build:sql-parser:release
-
-      - name: Bundle extension assets
-        run: node ./esbuild.mjs
+      - name: Build release package inputs
+        run: npm run vscode:prepublish
 
       - name: Package VSIX
         run: node ./scripts/package-vsix.mjs --target ${{ matrix.target }} --output artifacts/dbeagle-${{ matrix.target }}.vsix

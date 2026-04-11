@@ -52,6 +52,7 @@ function createRuntimeConnection(
 
 describe('DriverManager', () => {
   const getPassword = vi.fn();
+  const getTrinoHeaders = vi.fn();
   const connect = vi.fn();
   const disconnect = vi.fn();
   const testConnection = vi.fn();
@@ -66,6 +67,7 @@ describe('DriverManager', () => {
 
   beforeEach(() => {
     getPassword.mockReset();
+    getTrinoHeaders.mockReset();
     connect.mockReset();
     disconnect.mockReset();
     testConnection.mockReset();
@@ -99,11 +101,13 @@ describe('DriverManager', () => {
     getTables.mockResolvedValue([]);
     getSchemaColumns.mockResolvedValue([]);
     getColumns.mockResolvedValue([]);
+    getTrinoHeaders.mockResolvedValue(undefined);
   });
 
   function createManager(drivers: DatabaseDriver | readonly DatabaseDriver[]): DriverManager {
     const connectionManager = {
       getPassword,
+      getTrinoHeaders,
     } as unknown as import('../src/managers/connectionManager').ConnectionManager;
 
     return new DriverManager(
@@ -179,6 +183,18 @@ describe('DriverManager', () => {
     );
   });
 
+  it('hydrates Trino headers from SecretStorage-backed connection state', async () => {
+    const storedConnection = createStoredConnection();
+    const manager = createManager(createDriver());
+
+    getPassword.mockResolvedValue('secret');
+    getTrinoHeaders.mockResolvedValue({ Authorization: 'Bearer token' });
+
+    await manager.resolveConnectionConfig(storedConnection);
+
+    expect(getTrinoHeaders).toHaveBeenCalledWith('stored-1');
+  });
+
   it('applies the configured default timeout to non-Trino connections too', async () => {
     const manager = createManager({
       ...createDriver(),
@@ -233,6 +249,21 @@ describe('DriverManager', () => {
     expect(disconnect).toHaveBeenCalledWith(initialRuntimeConnection);
     expect(connect).toHaveBeenCalledTimes(2);
     expect(reconnected).toBe(updatedRuntimeConnection);
+  });
+
+  it('disconnects all live runtimes during async disposal', async () => {
+    const storedConnection = createStoredConnection();
+    const runtimeConnection = createRuntimeConnection({ ...storedConnection, password: 'secret' });
+
+    getPassword.mockResolvedValue('secret');
+    connect.mockResolvedValue(runtimeConnection);
+
+    const manager = createManager(createDriver());
+    await manager.connect(storedConnection);
+
+    await manager.disposeAsync();
+
+    expect(disconnect).toHaveBeenCalledWith(runtimeConnection);
   });
 
   it('disconnects an existing runtime with its original driver when the saved driver changes', async () => {

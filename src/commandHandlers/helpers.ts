@@ -88,7 +88,7 @@ export async function chooseConnection(
       {
         label: 'Add new connection',
         description: 'Create and save a connection',
-        detail: 'Stored in DBeagle settings, password kept in SecretStorage',
+        detail: 'Stored in DBeagle settings, with passwords and Trino headers kept in SecretStorage',
         connection: 'create' as const,
       },
     ],
@@ -161,7 +161,9 @@ export async function connectToConnection(
   connectionTreeProvider.refresh();
 
   const passwordState = await connectionManager.getPassword(connection.id);
-  const securityHint = passwordState ? 'Password available in SecretStorage.' : 'No password stored.';
+  const securityHint = passwordState
+    ? 'Password available in SecretStorage.'
+    : 'No password stored.';
   void window.showInformationMessage(`Connected to ${connection.name}. ${securityHint}`);
 }
 

@@ -97,9 +97,9 @@ export function initializeNativeBinding(threadCount: number): NativeBinding {
   return cachedBinding;
 }
 
-export function getNativeBinding(): NativeBinding {
+export function getNativeBinding(threadCount = 0): NativeBinding {
   if (!cachedBinding) {
-    throw new Error('DBeagle: Native binding has not been initialized yet.');
+    return initializeNativeBinding(threadCount);
   }
 
   return cachedBinding;

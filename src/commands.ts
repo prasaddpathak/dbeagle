@@ -3,7 +3,6 @@ import { registerQueryCommands } from './commandHandlers/query';
 import { registerScratchCommands } from './commandHandlers/scratch';
 import { registerSchemaCommands } from './commandHandlers/schema';
 import type { CommandRegistrationDependencies } from './commandHandlers/types';
-import type { NativeBinding } from './native/nativeBinding';
 import type { ScratchService } from './scratches/scratchService';
 
 export function registerCommands(
@@ -11,7 +10,6 @@ export function registerCommands(
   driverManager: CommandRegistrationDependencies['driverManager'],
   connectionTreeProvider: CommandRegistrationDependencies['connectionTreeProvider'],
   connectionFormManager: CommandRegistrationDependencies['connectionFormManager'],
-  _nativeBinding: NativeBinding,
   queryExecutionManager: CommandRegistrationDependencies['queryExecutionManager'],
   queryParametersManager: CommandRegistrationDependencies['queryParametersManager'],
   resultViewManager: CommandRegistrationDependencies['resultViewManager'],

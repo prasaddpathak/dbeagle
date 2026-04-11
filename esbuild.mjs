@@ -1,12 +1,13 @@
 import { context } from 'esbuild';
 
 const isWatch = process.argv.includes('--watch');
+const isProduction = process.argv.includes('--production');
 
 const shared = {
   bundle: true,
   format: 'cjs',
-  minify: false,
-  sourcemap: true,
+  minify: isProduction,
+  sourcemap: !isProduction,
   sourcesContent: false,
   logLevel: 'info',
   target: 'node18',

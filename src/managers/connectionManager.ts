@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 
 import {
   ConfigurationTarget,
+  Disposable,
   Event,
   EventEmitter,
   ExtensionContext,
@@ -16,36 +17,102 @@ import {
   ConnectionDraft,
   ConnectionPasswordUpdate,
   StoredConnectionConfig,
+  TrinoConnectionSettings,
+  TrinoStoredConnectionConfig,
 } from '../types/connections';
 
 function getConnectionSecretKey(connectionId: string): string {
   return `${EXTENSION_PREFIX}.connection.password.${connectionId}`;
 }
 
-export class ConnectionManager {
+function getConnectionHeadersSecretKey(connectionId: string): string {
+  return `${EXTENSION_PREFIX}.connection.headers.${connectionId}`;
+}
+
+function normalizeHeaders(
+  value: Record<string, string> | undefined,
+): Record<string, string> | undefined {
+  if (!value) {
+    return undefined;
+  }
+
+  return Object.keys(value)
+    .sort()
+    .reduce<Record<string, string>>((headers, key) => {
+      headers[key] = value[key];
+      return headers;
+    }, {});
+}
+
+function stripStoredTrinoHeaders(connection: StoredConnectionConfig): StoredConnectionConfig {
+  if (connection.driver !== 'trino' || connection.settings.headers === undefined) {
+    return connection;
+  }
+
+  const { headers, ...settings } = connection.settings;
+  void headers;
+  return {
+    ...connection,
+    settings,
+  };
+}
+
+function hasLegacyStoredTrinoHeaders(
+  connection: StoredConnectionConfig,
+): connection is TrinoStoredConnectionConfig {
+  return connection.driver === 'trino' && connection.settings.headers !== undefined;
+}
+
+function parseHeadersSecret(rawValue: string | undefined): Record<string, string> | undefined {
+  if (!rawValue) {
+    return undefined;
+  }
+
+  try {
+    const parsed = JSON.parse(rawValue) as unknown;
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      return undefined;
+    }
+
+    return Object.fromEntries(
+      Object.entries(parsed).flatMap(([key, value]) =>
+        typeof value === 'string' ? [[key, value]] : [],
+      ),
+    );
+  } catch {
+    return undefined;
+  }
+}
+
+export class ConnectionManager implements Disposable {
   private readonly onDidChangeConnectionsEmitter = new EventEmitter<void>();
+  private readonly configurationSubscription: Disposable;
   private activeConnectionId: string | undefined;
   private invalidConnectionWarningShown = false;
+  private legacyHeadersMigration: Promise<void> | undefined;
+  private disposed = false;
 
   readonly onDidChangeConnections: Event<void> = this.onDidChangeConnectionsEmitter.event;
 
   constructor(private readonly context: ExtensionContext) {
     this.maybeWarnAboutInvalidConnections();
-    this.context.subscriptions.push(
-      workspace.onDidChangeConfiguration((event) => {
-        if (event.affectsConfiguration(`${EXTENSION_PREFIX}.connections`)) {
-          this.maybeWarnAboutInvalidConnections();
-          const activeConnectionStillExists = this.getConnections().some(
-            (connection) => connection.id === this.activeConnectionId,
-          );
-          if (!activeConnectionStillExists) {
-            this.activeConnectionId = undefined;
-          }
+    this.scheduleLegacyTrinoHeadersMigration();
+    this.configurationSubscription = workspace.onDidChangeConfiguration((event) => {
+      if (!event.affectsConfiguration(`${EXTENSION_PREFIX}.connections`)) {
+        return;
+      }
 
-          this.onDidChangeConnectionsEmitter.fire();
-        }
-      }),
-    );
+      this.maybeWarnAboutInvalidConnections();
+      this.scheduleLegacyTrinoHeadersMigration();
+      const activeConnectionStillExists = this.getConnections().some(
+        (connection) => connection.id === this.activeConnectionId,
+      );
+      if (!activeConnectionStillExists) {
+        this.activeConnectionId = undefined;
+      }
+
+      this.onDidChangeConnectionsEmitter.fire();
+    });
   }
 
   getConnections(): StoredConnectionConfig[] {
@@ -83,6 +150,7 @@ export class ConnectionManager {
     if (draft.password && draft.password.trim().length > 0) {
       await this.context.secrets.store(getConnectionSecretKey(storedConnection.id), draft.password);
     }
+    await this.storeTrinoHeaders(storedConnection.id, draft.driver === 'trino' ? draft.settings.headers : undefined);
 
     this.onDidChangeConnectionsEmitter.fire();
     return storedConnection;
@@ -118,6 +186,7 @@ export class ConnectionManager {
     } else if (passwordUpdate.kind === 'clear') {
       await this.context.secrets.delete(secretKey);
     }
+    await this.storeTrinoHeaders(connectionId, draft.driver === 'trino' ? draft.settings.headers : undefined);
 
     this.onDidChangeConnectionsEmitter.fire();
     return updatedConnection;
@@ -130,6 +199,7 @@ export class ConnectionManager {
       .update('connections', nextConnections, ConfigurationTarget.Global);
 
     await this.context.secrets.delete(getConnectionSecretKey(connectionId));
+    await this.context.secrets.delete(getConnectionHeadersSecretKey(connectionId));
 
     if (this.activeConnectionId === connectionId) {
       this.activeConnectionId = undefined;
@@ -147,10 +217,10 @@ export class ConnectionManager {
       throw new Error(`Connection ${connectionId} was not found.`);
     }
 
-    const updatedConnection: StoredConnectionConfig = {
+    const updatedConnection = stripStoredTrinoHeaders({
       ...existingConnection,
       activeSchemas: normalizeConnectionSchemaSelections(activeSchemas),
-    };
+    });
 
     const nextConnections = this.getConnections().map((connection) =>
       connection.id === connectionId ? updatedConnection : connection,
@@ -182,6 +252,31 @@ export class ConnectionManager {
     return this.context.secrets.get(getConnectionSecretKey(connectionId));
   }
 
+  async getTrinoHeaders(connectionId: string): Promise<Record<string, string> | undefined> {
+    const storedSecret = await this.context.secrets.get(getConnectionHeadersSecretKey(connectionId));
+    const secretHeaders = parseHeadersSecret(storedSecret);
+    if (secretHeaders && Object.keys(secretHeaders).length > 0) {
+      return normalizeHeaders(secretHeaders);
+    }
+
+    const connection = this.getConnection(connectionId);
+    if (connection?.driver !== 'trino') {
+      return undefined;
+    }
+
+    return normalizeHeaders(connection.settings.headers);
+  }
+
+  dispose(): void {
+    if (this.disposed) {
+      return;
+    }
+
+    this.disposed = true;
+    this.configurationSubscription.dispose();
+    this.onDidChangeConnectionsEmitter.dispose();
+  }
+
   private maybeWarnAboutInvalidConnections(): void {
     if (this.invalidConnectionWarningShown) {
       return;
@@ -197,5 +292,47 @@ export class ConnectionManager {
     void window.showWarningMessage(
       `DBeagle ignored ${invalidCount} saved connection${invalidCount === 1 ? '' : 's'} that ${invalidCount === 1 ? 'does' : 'do'} not match the current V1 connection schema. Recreate ${invalidCount === 1 ? 'it' : 'them'} from the current connection form.`,
     );
+  }
+
+  private async storeTrinoHeaders(
+    connectionId: string,
+    headers: TrinoConnectionSettings['headers'],
+  ): Promise<void> {
+    const normalizedHeaders = normalizeHeaders(headers);
+    const secretKey = getConnectionHeadersSecretKey(connectionId);
+    if (!normalizedHeaders || Object.keys(normalizedHeaders).length === 0) {
+      await this.context.secrets.delete(secretKey);
+      return;
+    }
+
+    await this.context.secrets.store(secretKey, JSON.stringify(normalizedHeaders));
+  }
+
+  private scheduleLegacyTrinoHeadersMigration(): void {
+    if (this.legacyHeadersMigration) {
+      return;
+    }
+
+    const legacyConnections = this.getConnections().filter(hasLegacyStoredTrinoHeaders);
+    if (legacyConnections.length === 0) {
+      return;
+    }
+
+    this.legacyHeadersMigration = this.migrateLegacyTrinoHeaders(legacyConnections).finally(() => {
+      this.legacyHeadersMigration = undefined;
+    });
+  }
+
+  private async migrateLegacyTrinoHeaders(
+    legacyConnections: readonly TrinoStoredConnectionConfig[],
+  ): Promise<void> {
+    for (const connection of legacyConnections) {
+      await this.storeTrinoHeaders(connection.id, connection.settings.headers);
+    }
+
+    const nextConnections = this.getConnections().map(stripStoredTrinoHeaders);
+    await workspace
+      .getConfiguration(EXTENSION_PREFIX)
+      .update('connections', nextConnections, ConfigurationTarget.Global);
   }
 }

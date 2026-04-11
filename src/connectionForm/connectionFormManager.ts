@@ -143,13 +143,23 @@ export class ConnectionFormManager implements Disposable {
     const existingPassword = options.sourceConnection
       ? await this.connectionManager.getPassword(options.sourceConnection.id)
       : undefined;
-    const initialValues = buildInitialValues(
-      options.mode === 'duplicate' && options.sourceConnection
+    const sourceConnection =
+      options.sourceConnection?.driver === 'trino'
         ? {
             ...options.sourceConnection,
-            name: `${options.sourceConnection.name} Copy`,
+            settings: {
+              ...options.sourceConnection.settings,
+              headers: await this.connectionManager.getTrinoHeaders(options.sourceConnection.id),
+            },
           }
-        : options.sourceConnection ?? {},
+        : options.sourceConnection;
+    const initialValues = buildInitialValues(
+      options.mode === 'duplicate' && sourceConnection
+        ? {
+            ...sourceConnection,
+            name: `${sourceConnection.name} Copy`,
+          }
+        : sourceConnection ?? {},
       options.passwordMode,
       {
         allowUnselectedDriver: options.mode === 'create' && !options.sourceConnection,
