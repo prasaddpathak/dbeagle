@@ -16,6 +16,8 @@ You can run the full gate locally with:
 
 CI runs the same non-benchmark baseline through `npm run test:baseline`.
 
+CI also runs `npm run bench:rust` as the performance gate for pull requests and release validation.
+
 `src/query/parameterProtocol.ts` is intentionally excluded from coverage because it is a type-only message contract.
 
 ## Coverage Policy

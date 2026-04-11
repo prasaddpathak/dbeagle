@@ -1,0 +1,310 @@
+import {
+  DatabaseError,
+  type Client,
+  type VerticaField,
+  type VerticaQueryResult,
+} from 'vertica-nodejs';
+
+import type {
+  BoundedQueryRequest,
+  ConnectionConfig,
+  DatabaseConnection,
+  QueryResult,
+  QueryRow,
+} from '../interfaces';
+import type { VerticaConnectionPool } from './runtime';
+
+export type VerticaConnectionConfig = Extract<ConnectionConfig, { readonly driver: 'vertica' }>;
+export type VerticaDatabaseConnection = DatabaseConnection & {
+  readonly driver: 'vertica';
+  readonly config: VerticaConnectionConfig;
+};
+
+export interface ManagedVerticaClient {
+  readonly client: Client;
+  closed: boolean;
+}
+
+export interface VerticaRuntimeState {
+  readonly pool: VerticaConnectionPool;
+  readonly connection: VerticaDatabaseConnection;
+  readonly resolvedDatabase: string;
+  readonly resolvedSchema?: string;
+  readonly configuredSchema?: string;
+}
+
+export interface VerticaHealthCheckResult {
+  readonly database: string;
+  readonly schema?: string;
+}
+
+export interface VerticaQueryLifecycle {
+  readonly cancelled: boolean;
+  readonly timedOut: boolean;
+  dispose(): void;
+}
+
+export interface ActiveVerticaQuery {
+  readonly state: VerticaRuntimeState;
+  readonly managedClient: ManagedVerticaClient;
+}
+
+export interface VerticaQueueItem {
+  readonly kind: 'page' | 'done' | 'error';
+  readonly page?: import('../interfaces').QueryResultPage;
+  readonly error?: Error;
+  readonly resume?: () => void;
+}
+
+export interface VerticaBoundedQueryRequest extends BoundedQueryRequest {
+  readonly values?: readonly unknown[];
+}
+
+export function requireVerticaConnectionConfig(config: ConnectionConfig): VerticaConnectionConfig {
+  if (config.driver !== 'vertica') {
+    throw new Error(`Expected a Vertica connection config, received '${config.driver}'.`);
+  }
+
+  return config;
+}
+
+export function requireVerticaDatabaseConnection(connection: DatabaseConnection): VerticaDatabaseConnection {
+  if (connection.driver !== 'vertica' || connection.config.driver !== 'vertica') {
+    throw new Error(`Expected a Vertica runtime connection, received '${connection.driver}'.`);
+  }
+
+  return connection as VerticaDatabaseConnection;
+}
+
+export function trimOptional(value: string | undefined): string | undefined {
+  const trimmed = value?.trim();
+  return trimmed && trimmed.length > 0 ? trimmed : undefined;
+}
+
+export function toTimeoutMs(timeoutSeconds: number | undefined): number {
+  return timeoutSeconds !== undefined && timeoutSeconds > 0 ? Math.trunc(timeoutSeconds * 1000) : 0;
+}
+
+export function formatTimeoutMessage(timeoutSeconds: number | undefined): string {
+  return timeoutSeconds !== undefined && timeoutSeconds > 0
+    ? `The Vertica query exceeded the configured timeout of ${timeoutSeconds} seconds.`
+    : 'The Vertica query exceeded the configured timeout.';
+}
+
+export function buildMetadataRequest(
+  connection: VerticaDatabaseConnection,
+  sql: string,
+  values?: readonly unknown[],
+): VerticaBoundedQueryRequest {
+  return {
+    kind: 'bounded',
+    sql,
+    values,
+    rowLimit: 10_000,
+    purpose: 'metadata',
+    timeoutSeconds: connection.config.settings.timeoutSeconds,
+  };
+}
+
+function buildServerLocation(config: VerticaConnectionConfig): string {
+  return `${config.settings.host}:${config.settings.port}`;
+}
+
+export function buildHealthCheckSuccessMessage(
+  config: VerticaConnectionConfig,
+  result: VerticaHealthCheckResult,
+): string {
+  const location = buildServerLocation(config);
+  const user = trimOptional(config.settings.user);
+  const schema = trimOptional(config.settings.schema) ?? result.schema;
+
+  if (user && schema) {
+    return `Connection verified. Vertica is reachable at ${location} as ${user} in database ${result.database} with default schema ${schema}.`;
+  }
+
+  if (user) {
+    return `Connection verified. Vertica is reachable at ${location} as ${user} in database ${result.database}.`;
+  }
+
+  if (schema) {
+    return `Connection verified. Vertica is reachable at ${location} in database ${result.database} with default schema ${schema}.`;
+  }
+
+  return `Connection verified. Vertica is reachable at ${location} in database ${result.database}.`;
+}
+
+export function normalizeVerticaQueryResult<Row = unknown>(
+  result: VerticaQueryResult<Row> | readonly VerticaQueryResult<Row>[],
+): VerticaQueryResult<Row> {
+  if (Array.isArray(result)) {
+    if (result.length !== 1) {
+      throw new Error('Vertica returned multiple result sets, which DBeagle does not support yet.');
+    }
+
+    return result[0] ?? {
+      rows: [],
+      fields: [],
+    };
+  }
+
+  return result as VerticaQueryResult<Row>;
+}
+
+export function toColumns(fields: readonly VerticaField[] | undefined): QueryResult['columns'] {
+  if (!fields) {
+    return [];
+  }
+
+  return fields.map((field) => ({
+    name: field.name,
+  }));
+}
+
+export function toQueryRow(row: unknown): QueryRow {
+  if (Array.isArray(row)) {
+    return [...row];
+  }
+
+  if (row && typeof row === 'object') {
+    return Object.values(row as Record<string, unknown>);
+  }
+
+  return [row];
+}
+
+export function toQueryStats(rowCount: number, startedAt: number) {
+  return {
+    rowCount,
+    executionTimeMs: Date.now() - startedAt,
+  };
+}
+
+export function isVerticaNullable(value: unknown): boolean {
+  if (typeof value === 'boolean') {
+    return value;
+  }
+
+  if (typeof value === 'string') {
+    const normalized = value.trim().toLowerCase();
+    return normalized === 't' || normalized === 'true';
+  }
+
+  return false;
+}
+
+export function createAsyncQueue() {
+  const items: VerticaQueueItem[] = [];
+  const waiters: Array<(item: VerticaQueueItem) => void> = [];
+
+  return {
+    push(item: VerticaQueueItem) {
+      const waiter = waiters.shift();
+      if (waiter) {
+        waiter(item);
+        return;
+      }
+
+      items.push(item);
+    },
+    shift(): Promise<VerticaQueueItem> {
+      const item = items.shift();
+      if (item) {
+        return Promise.resolve(item);
+      }
+
+      return new Promise((resolve) => {
+        waiters.push(resolve);
+      });
+    },
+  };
+}
+
+export function createQueryLifecycle(
+  abortSignal: AbortSignal | undefined,
+  timeoutSeconds: number | undefined,
+  cancelQuery: () => Promise<void>,
+): VerticaQueryLifecycle {
+  let cancelled = abortSignal?.aborted ?? false;
+  let timedOut = false;
+  let cancelRequested = false;
+  let timeoutHandle: NodeJS.Timeout | undefined;
+  let cancelListener: (() => void) | undefined;
+
+  const requestCancellation = () => {
+    if (cancelRequested) {
+      return;
+    }
+
+    cancelRequested = true;
+    void cancelQuery().catch(() => undefined);
+  };
+
+  if (abortSignal) {
+    cancelListener = () => {
+      cancelled = true;
+      requestCancellation();
+    };
+    abortSignal.addEventListener('abort', cancelListener);
+
+    if (abortSignal.aborted) {
+      requestCancellation();
+    }
+  }
+
+  if (timeoutSeconds !== undefined && timeoutSeconds > 0) {
+    timeoutHandle = setTimeout(() => {
+      timedOut = true;
+      requestCancellation();
+    }, timeoutSeconds * 1000);
+  }
+
+  return {
+    get cancelled() {
+      return cancelled;
+    },
+    get timedOut() {
+      return timedOut;
+    },
+    dispose() {
+      if (cancelListener) {
+        abortSignal?.removeEventListener('abort', cancelListener);
+      }
+      if (timeoutHandle) {
+        clearTimeout(timeoutHandle);
+      }
+    },
+  };
+}
+
+export function normalizeVerticaError(
+  error: unknown,
+  options: {
+    readonly timeoutSeconds: number | undefined;
+    readonly lifecycle?: Pick<VerticaQueryLifecycle, 'cancelled' | 'timedOut'>;
+  },
+): Error {
+  if (options.lifecycle?.cancelled) {
+    return new Error('The Vertica query was cancelled.');
+  }
+
+  if (options.lifecycle?.timedOut) {
+    return new Error(formatTimeoutMessage(options.timeoutSeconds));
+  }
+
+  if (error instanceof DatabaseError) {
+    const message = [error.message, error.detail, error.hint ? `Hint: ${error.hint}` : undefined]
+      .filter(Boolean)
+      .join(' ');
+    return new Error(message || 'The Vertica query failed.');
+  }
+
+  if (error instanceof Error) {
+    if (/query read timeout/i.test(error.message)) {
+      return new Error(formatTimeoutMessage(options.timeoutSeconds));
+    }
+
+    return new Error(error.message || 'The Vertica query failed.');
+  }
+
+  return new Error('The Vertica query failed.');
+}

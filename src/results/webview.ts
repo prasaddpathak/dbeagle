@@ -11,6 +11,20 @@ function createNonce(): string {
   return randomUUID().replace(/-/g, '');
 }
 
+export function sanitizeExportBaseName(value: string | undefined): string {
+  const baseName = path.basename(value?.trim() || '');
+  const sanitized = baseName
+    .split('')
+    .map((character) => character.charCodeAt(0) < 32 ? '-' : character)
+    .join('')
+    .replace(/[<>:"/\\|?*]/g, '-')
+    .replace(/\s+/g, ' ')
+    .replace(/-+/g, '-')
+    .replace(/^[-. ]+|[-. ]+$/g, '');
+
+  return sanitized.length > 0 ? sanitized : 'query-results';
+}
+
 export function isResultWebviewInboundMessage(value: unknown): value is ResultViewWebviewInboundMessage {
   if (!value || typeof value !== 'object' || !('type' in value)) {
     return false;
@@ -66,10 +80,11 @@ export function buildDefaultExportUri(
   format: 'csv' | 'json' | 'png',
 ): Uri | undefined {
   const documentUri = session.getDocumentUri();
-  const baseName =
+  const rawBaseName =
     documentUri?.scheme === 'file'
       ? session.getDocumentLabel().replace(/\.[^.]+$/, '') || 'query-results'
       : session.getDocumentLabel() || 'query-results';
+  const baseName = sanitizeExportBaseName(rawBaseName);
   const parentDirectory =
     documentUri?.scheme === 'file'
       ? path.dirname(documentUri.fsPath)

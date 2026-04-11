@@ -101,15 +101,18 @@ describe('DriverManager', () => {
     getColumns.mockResolvedValue([]);
   });
 
-  function createManager(driver: DatabaseDriver): DriverManager {
+  function createManager(drivers: DatabaseDriver | readonly DatabaseDriver[]): DriverManager {
     const connectionManager = {
       getPassword,
     } as unknown as import('../src/managers/connectionManager').ConnectionManager;
 
-    return new DriverManager(connectionManager, new DriverRegistry([driver]));
+    return new DriverManager(
+      connectionManager,
+      new DriverRegistry(Array.isArray(drivers) ? drivers : [drivers]),
+    );
   }
 
-  function createDriver(): DatabaseDriver {
+  function createDriver(overrides: Partial<DatabaseDriver> = {}): DatabaseDriver {
     return {
       id: 'trino',
       displayName: 'Trino',
@@ -132,6 +135,7 @@ describe('DriverManager', () => {
       getTables: async (connection, catalog, schema) => getTables(connection, catalog, schema),
       getSchemaColumns: async (connection, catalog, schema) => getSchemaColumns(connection, catalog, schema),
       getColumns: async (connection, catalog, schema, table) => getColumns(connection, catalog, schema, table),
+      ...overrides,
     };
   }
 
@@ -229,6 +233,48 @@ describe('DriverManager', () => {
     expect(disconnect).toHaveBeenCalledWith(initialRuntimeConnection);
     expect(connect).toHaveBeenCalledTimes(2);
     expect(reconnected).toBe(updatedRuntimeConnection);
+  });
+
+  it('disconnects an existing runtime with its original driver when the saved driver changes', async () => {
+    const initialStoredConnection = createStoredConnection();
+    const updatedStoredConnection = createStoredConnection({
+      driver: 'mysql',
+      settings: {
+        host: 'mysql.example.com',
+        port: 3306,
+        ssl: false,
+      },
+    });
+    const initialConfig = { ...initialStoredConnection, password: 'secret' };
+    const updatedConfig = { ...updatedStoredConnection, password: 'secret' };
+    const initialRuntimeConnection = createRuntimeConnection(initialConfig);
+    const updatedRuntimeConnection = createRuntimeConnection(updatedConfig);
+    const mysqlConnect = vi.fn().mockResolvedValue(updatedRuntimeConnection);
+    const mysqlDisconnect = vi.fn();
+
+    getPassword.mockResolvedValue('secret');
+    connect.mockResolvedValueOnce(initialRuntimeConnection);
+
+    const manager = createManager([
+      createDriver(),
+      createDriver({
+        id: 'mysql',
+        displayName: 'MySQL',
+        connect: async (connection) => mysqlConnect(connection),
+        disconnect: async (connection) => mysqlDisconnect(connection),
+      }),
+    ]);
+
+    await manager.connect(initialStoredConnection);
+    await manager.connect(updatedStoredConnection);
+
+    expect(disconnect).toHaveBeenCalledWith(initialRuntimeConnection);
+    expect(mysqlDisconnect).not.toHaveBeenCalled();
+    expect(mysqlConnect).toHaveBeenCalledWith(
+      expect.objectContaining({
+        driver: 'mysql',
+      }),
+    );
   });
 
   it('surfaces bounded work failures without retrying', async () => {

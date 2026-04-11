@@ -42,7 +42,7 @@ This roadmap is kept as repo truth for the unreleased V1 branch. Checked items r
 - [x] Package platform-specific VSIX builds in CI
 - [ ] Build the WASM parser once and include it in all VSIX artifacts
 - [x] Use a performance-oriented Cargo release profile
-- [ ] Gate pull requests on benchmark regressions
+- [x] Gate pull requests on benchmark regressions
 - [ ] Publish platform-specific VSIXs to the VS Code Marketplace
 
 ### 1.5 Driver Abstraction Layer

@@ -75,17 +75,29 @@ export class DriverManager {
     private readonly registry: DriverRegistry,
   ) {}
 
-  getDriver(connection: Pick<StoredConnectionConfig, 'driver'>): DatabaseDriver | undefined {
-    return this.registry.get(connection.driver);
+  private getDriverById(driverId: DriverId): DatabaseDriver | undefined {
+    return this.registry.get(driverId);
   }
 
-  private requireDriver(connection: Pick<StoredConnectionConfig, 'driver'>): DatabaseDriver {
-    const driver = this.getDriver(connection);
+  getDriver(connection: Pick<StoredConnectionConfig, 'driver'>): DatabaseDriver | undefined {
+    return this.getDriverById(connection.driver);
+  }
+
+  private requireDriverById(driverId: DriverId): DatabaseDriver {
+    const driver = this.getDriverById(driverId);
     if (!driver) {
-      throw new Error(`No driver is registered for ${this.getDriverDisplayName(connection.driver)}.`);
+      throw new Error(`No driver is registered for ${this.getDriverDisplayName(driverId)}.`);
     }
 
     return driver;
+  }
+
+  private requireDriver(connection: Pick<StoredConnectionConfig, 'driver'>): DatabaseDriver {
+    return this.requireDriverById(connection.driver);
+  }
+
+  private requireRuntimeDriver(connection: DatabaseConnection): DatabaseDriver {
+    return this.requireDriverById(connection.driver);
   }
 
   hasDriver(driverId: DriverId): boolean {
@@ -144,7 +156,8 @@ export class DriverManager {
     }
 
     if (existingRuntimeConnection) {
-      await driver.disconnect(existingRuntimeConnection);
+      await this.requireRuntimeDriver(existingRuntimeConnection).disconnect(existingRuntimeConnection);
+      this.runtimeConnections.delete(connection.id);
     }
 
     const runtimeConnection = await driver.connect(resolvedConfig);
@@ -177,10 +190,7 @@ export class DriverManager {
       return;
     }
 
-    const driver = this.getDriver(connection);
-    if (driver) {
-      await driver.disconnect(runtimeConnection);
-    }
+    await this.requireRuntimeDriver(runtimeConnection).disconnect(runtimeConnection);
 
     this.runtimeConnections.delete(connection.id);
   }
@@ -191,7 +201,7 @@ export class DriverManager {
       throw new Error(`No active runtime exists for connection ${connection.id}.`);
     }
 
-    await this.requireDriver(connection).cancel(runtimeConnection, queryId);
+    await this.requireRuntimeDriver(runtimeConnection).cancel(runtimeConnection, queryId);
   }
 
   async getCatalogs(connection: StoredConnectionConfig): Promise<readonly CatalogInfo[]> {
