@@ -1,7 +1,8 @@
 /* global console, process */
 
 import { spawnSync } from 'node:child_process';
-import { rmSync } from 'node:fs';
+import { existsSync, rmSync } from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -120,13 +121,60 @@ function resolveRustupToolchainBinPath() {
   return rustcPath.length > 0 ? path.dirname(rustcPath) : undefined;
 }
 
+function resolveCargoBinPath() {
+  if (process.env.CARGO_HOME) {
+    return path.join(process.env.CARGO_HOME, 'bin');
+  }
+
+  return path.join(os.homedir(), '.cargo', 'bin');
+}
+
+function resolveExecutablePath(command, preferredDirectory) {
+  const commandWithExtension =
+    process.platform === 'win32' && !command.endsWith('.exe') ? `${command}.exe` : command;
+
+  if (preferredDirectory) {
+    const preferredPath = path.join(preferredDirectory, commandWithExtension);
+    if (existsSync(preferredPath)) {
+      return preferredPath;
+    }
+  }
+
+  const locator = process.platform === 'win32' ? 'where' : 'which';
+  const result = spawnSync(locator, [command], {
+    cwd: workspaceRoot,
+    encoding: 'utf8',
+  });
+
+  if (result.status !== 0) {
+    return undefined;
+  }
+
+  const resolvedPath = result.stdout
+    .split(/\r?\n/u)
+    .map((entry) => entry.trim())
+    .find((entry) => entry.length > 0);
+
+  return resolvedPath && existsSync(resolvedPath) ? resolvedPath : undefined;
+}
+
 const rustupToolchainBinPath = resolveRustupToolchainBinPath();
+const cargoBinPath = resolveCargoBinPath();
+const cargoExecutablePath = resolveExecutablePath('cargo', cargoBinPath);
 const env = { ...process.env };
 
-if (rustupToolchainBinPath) {
+const pathEntries = [cargoBinPath, rustupToolchainBinPath].filter(
+  (entry) => typeof entry === 'string' && entry.length > 0,
+);
+
+if (pathEntries.length > 0) {
   env.PATH = env.PATH
-    ? `${rustupToolchainBinPath}${path.delimiter}${env.PATH}`
-    : rustupToolchainBinPath;
+    ? `${pathEntries.join(path.delimiter)}${path.delimiter}${env.PATH}`
+    : pathEntries.join(path.delimiter);
+}
+
+if (cargoExecutablePath && !env.CARGO) {
+  env.CARGO = cargoExecutablePath;
 }
 
 function cleanGeneratedDirectory(directoryPath) {
