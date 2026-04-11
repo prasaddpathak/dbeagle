@@ -1,6 +1,6 @@
-import { commands, window } from 'vscode';
+import { commands, ConfigurationTarget, window, workspace } from 'vscode';
 
-import { COMMANDS } from '../constants';
+import { COMMANDS, EXTENSION_PREFIX } from '../constants';
 import { chooseConnection, connectToConnection, resolveConnection, withConnectionProgress, isConnectionSelectionArg } from './helpers';
 import type { CommandRegistrationDependencies, CommandRegistrations } from './types';
 
@@ -27,6 +27,14 @@ export function registerConnectionCommands(
   return [
     commands.registerCommand(COMMANDS.addConnection, async () => {
       await connectionFormManager.openCreate();
+    }),
+    commands.registerCommand(COMMANDS.enableReadOnlyMode, async () => {
+      await updateReadOnlyMode(true);
+      void window.setStatusBarMessage('DBeagle read-only mode enabled. Mutating SQL is blocked.', 4000);
+    }),
+    commands.registerCommand(COMMANDS.disableReadOnlyMode, async () => {
+      await updateReadOnlyMode(false);
+      void window.setStatusBarMessage('DBeagle read-only mode disabled. Writes are now allowed.', 4000);
     }),
     ...CONNECT_COMMAND_IDS.map((commandId) =>
       commands.registerCommand(commandId, async (value?: unknown) => {
@@ -106,4 +114,9 @@ export function registerConnectionCommands(
       await connectionFormManager.openDuplicate(connection);
     }),
   ];
+}
+
+async function updateReadOnlyMode(enabled: boolean): Promise<void> {
+  const target = workspace.workspaceFolders?.length ? ConfigurationTarget.Workspace : ConfigurationTarget.Global;
+  await workspace.getConfiguration(EXTENSION_PREFIX).update('query.blockMutations', enabled, target);
 }

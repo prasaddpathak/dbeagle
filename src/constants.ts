@@ -2,6 +2,8 @@ export const EXTENSION_PREFIX = 'dbeagle';
 
 export const COMMANDS = {
   addConnection: 'dbeagle.addConnection',
+  enableReadOnlyMode: 'dbeagle.enableReadOnlyMode',
+  disableReadOnlyMode: 'dbeagle.disableReadOnlyMode',
   connect: 'dbeagle.connect',
   connectToolbar: 'dbeagle.connectToolbar',
   connectToolbarTrino: 'dbeagle.connectToolbarTrino',
@@ -42,4 +44,5 @@ export const VIEW_IDS = {
 export const CONTEXT_KEYS = {
   hasActiveConnection: 'dbeagle.hasActiveConnection',
   activeConnectionDriver: 'dbeagle.activeConnectionDriver',
+  readOnlyModeEnabled: 'dbeagle.readOnlyModeEnabled',
 } as const;

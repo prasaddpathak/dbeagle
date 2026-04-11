@@ -202,6 +202,7 @@ export class QueryExecutionManager extends Disposable {
           blockedPlan?.range ?? inputRange,
           message,
         );
+        await window.showErrorMessage(message);
 
         await this.history.record({
           id: randomUUID(),

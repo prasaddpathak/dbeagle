@@ -3,6 +3,8 @@ import { workspace } from 'vscode';
 import { EXTENSION_PREFIX } from './constants';
 import { DEFAULT_RESULT_PAGE_SIZE } from './results/pageSizing';
 
+export const BLOCK_MUTATIONS_CONFIGURATION_KEY = `${EXTENSION_PREFIX}.query.blockMutations`;
+
 export interface DBeagleConfiguration {
   readonly resultGridPageSize: number;
   readonly resultGridMaxRows: number;
