@@ -107,6 +107,14 @@ function escapeVerticaIdentifier(value: string): string {
   return `"${value.replaceAll('"', '""')}"`;
 }
 
+function getVerticaTlsMode(config: VerticaConnectionConfig): 'disable' | 'require' | 'verify-full' {
+  if (!config.settings.ssl) {
+    return 'disable';
+  }
+
+  return (config.settings.verifyServerCertificate ?? true) ? 'verify-full' : 'require';
+}
+
 function buildClientConfig(config: VerticaConnectionConfig): Record<string, unknown> {
   return {
     host: config.settings.host,
@@ -114,9 +122,7 @@ function buildClientConfig(config: VerticaConnectionConfig): Record<string, unkn
     database: trimOptional(config.settings.database),
     user: trimOptional(config.settings.user),
     password: trimOptional(config.password),
-    tls_mode: config.settings.ssl
-      ? (config.settings.verifyServerCertificate ?? true) ? 'verify-full' : 'require'
-      : 'disable',
+    tls_mode: getVerticaTlsMode(config),
     connectionTimeoutMillis: toTimeoutMs(config.settings.timeoutSeconds) || undefined,
     keepAlive: true,
     keepAliveInitialDelayMillis: 10_000,
