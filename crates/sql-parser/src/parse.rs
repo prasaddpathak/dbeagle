@@ -179,4 +179,20 @@ mod tests {
         assert!(parsed.statements[0].normalized_sql.contains("TOP 5"));
         assert!(parsed.statements[0].normalized_sql.contains("[demo].[customers]"));
     }
+
+    #[test]
+    fn parses_vertica_interval_syntax_with_the_vertica_dialect() {
+        let parsed = parse_sql(
+            "SELECT CURRENT_DATE - INTERVAL '6 months'",
+            SqlDialectName::Vertica,
+        )
+        .unwrap();
+
+        assert_eq!(parsed.statement_count, 1);
+        assert_eq!(parsed.statements[0].statement_type, "query");
+        assert_eq!(
+            parsed.statements[0].normalized_sql,
+            "SELECT CURRENT_DATE - INTERVAL '6 months'"
+        );
+    }
 }

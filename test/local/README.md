@@ -9,7 +9,7 @@ This naming keeps the existing unit tests in `test/` untouched while scaling wel
 - `test/local/trino/`
 - `test/local/postgres/`
 - `test/local/mysql/`
-- shared compose services for PostgreSQL, MySQL, and SQL Server
+- shared compose services for PostgreSQL, MySQL, Vertica, and SQL Server
 
 ## Shared Dataset
 
@@ -18,6 +18,7 @@ All current targets seed the same logical dataset:
 - Trino catalog/schema: `dbeagle.demo`
 - PostgreSQL database/schema: `dbeagle.demo`
 - MySQL database: `dbeagle`
+- Vertica database/schema: `dbeagle.demo`
 - SQL Server database/schema: `dbeagle.demo`
 - tables: `customers`, `categories`, `products`, `addresses`, `dummy_orders`, `order_items`, `payments`
 - default order rows: `100000`
@@ -51,7 +52,7 @@ npm run test:local:down
 If you still have the older standalone local containers from before the shared compose setup, remove them once before the first shared `up`:
 
 ```bash
-docker rm -f dbeagle-local-trino dbeagle-local-postgres dbeagle-local-mysql dbeagle-local-mssql
+docker rm -f dbeagle-local-trino dbeagle-local-postgres dbeagle-local-mysql dbeagle-local-vertica dbeagle-local-mssql
 ```
 
 ## Trino
@@ -208,6 +209,58 @@ npm run test:local:mysql:down
 - The compose service enables `local_infile`, and the seed script stages CSV files inside the container before loading them with `LOAD DATA LOCAL INFILE`.
 - This avoids requiring a host-side MySQL client or Python driver while still being fast enough for local smoke tests.
 - Because MySQL collapses database and schema, DBeagle will surface the `dbeagle` database as both the shared catalog and schema in tree and schema-scope workflows.
+
+## Vertica
+
+The Vertica service uses the shared compose project in `test/local/docker-compose.yml` and runs `opentext/vertica-k8s:23.4.0-0-minimal`.
+
+On Apple Silicon Macs, Docker Desktop runs this image through `linux/amd64` emulation, so the first bootstrap and seed pass can take noticeably longer than PostgreSQL or MySQL.
+
+### Start Vertica
+
+```bash
+npm run test:local:vertica:up
+```
+
+Vertica will be available at `localhost:5433` once the seed/bootstrap flow has created and started the local `dbeagle` database.
+
+### Seed Dummy Data
+
+```bash
+npm run test:local:vertica:seed
+```
+
+The Vertica seed path bootstraps the local database with `admintools` if it does not exist yet, then writes the shared demo dataset into the `demo` schema.
+
+To change the volume without editing the script:
+
+```bash
+VERTICA_SEED_ROW_COUNT=250000 npm run test:local:vertica:seed
+```
+
+### Stop Vertica
+
+```bash
+npm run test:local:vertica:down
+```
+
+### Suggested DBeagle Connection
+
+- Name: `Local Vertica`
+- Driver: `Vertica`
+- Host: `localhost`
+- Port: `5433`
+- Database: `dbeagle`
+- Schema: `demo`
+- User: `dbadmin`
+- Password: leave blank
+- SSL: `false`
+
+### Notes
+
+- The seed script uses `admintools` plus `vsql` inside the container, so it does not require a host-side Vertica client or Python driver.
+- The image already ships a Community Edition license cache, so the local bootstrap only needs to create and start the database before seeding.
+- Vertica follows the shared database/schema model directly, so DBeagle surfaces `dbeagle.demo` without the MySQL-style namespace reuse workaround.
 
 ## SQL Server
 

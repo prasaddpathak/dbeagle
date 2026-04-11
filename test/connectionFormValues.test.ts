@@ -57,6 +57,7 @@ describe('connection form values helpers', () => {
       { value: 'postgres', label: 'PostgreSQL' },
       { value: 'mysql', label: 'MySQL' },
       { value: 'mssql', label: 'Microsoft SQL Server' },
+      { value: 'vertica', label: 'Vertica' },
     ]);
     expect(message.fields.catalog).toEqual({
       label: 'Database',
@@ -262,6 +263,60 @@ describe('connection form values helpers', () => {
     expect(message.fields.trustServerCertificate.visible).toBe(true);
     expect(message.fields.maxPoolSize.visible).toBe(true);
     expect(message.advancedInitiallyExpanded).toBe(true);
+  });
+
+  it('maps Vertica settings into the shared form fields and presentation', () => {
+    const form = buildInitialValues(
+      {
+        id: 'vertica-1',
+        name: 'Warehouse Vertica',
+        driver: 'vertica',
+        settings: {
+          host: 'vertica.example.com',
+          port: 5433,
+          database: 'warehouse',
+          schema: 'analytics',
+          user: 'reader',
+          ssl: true,
+          timeoutSeconds: 35,
+        },
+      },
+      'clear',
+    );
+
+    const message = buildInitializeMessage(
+      {
+        mode: 'create',
+        title: 'New Connection',
+        description: 'Configure connection settings.',
+        passwordMode: 'clear',
+        passwordOptions: buildPasswordOptions('create', false),
+        preferredAction: 'save',
+      },
+      form,
+    );
+
+    expect(form).toMatchObject({
+      driver: 'vertica',
+      host: 'vertica.example.com',
+      port: '5433',
+      catalog: 'warehouse',
+      schema: 'analytics',
+      user: 'reader',
+      ssl: true,
+      timeoutSeconds: '35',
+    });
+    expect(message.driverLabel).toBe('Vertica');
+    expect(message.fields.catalog).toEqual({
+      label: 'Database',
+      visible: true,
+    });
+    expect(message.fields.schema).toEqual({
+      label: 'Schema',
+      visible: true,
+    });
+    expect(message.fields.headers.visible).toBe(false);
+    expect(message.fields.properties.visible).toBe(false);
   });
 
   it('clears SQL Server-only advanced fields when switching away from SQL Server', () => {

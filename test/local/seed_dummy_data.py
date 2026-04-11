@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 
-"""Seed local Trino, PostgreSQL, MySQL, or SQL Server instances with the same sizeable demo dataset."""
+"""Seed local Trino, PostgreSQL, MySQL, Vertica, or SQL Server instances with the same sizeable demo dataset."""
 
 from __future__ import annotations
 
@@ -51,6 +51,19 @@ MYSQL_TABLE = os.environ.get("MYSQL_TABLE", "dummy_orders")
 MYSQL_SEED_ROW_COUNT = int(os.environ.get("MYSQL_SEED_ROW_COUNT", str(TRINO_SEED_ROW_COUNT)))
 MYSQL_WAIT_TIMEOUT_SECONDS = float(os.environ.get("MYSQL_WAIT_TIMEOUT_SECONDS", os.environ.get("LOCAL_WAIT_TIMEOUT_SECONDS", "90")))
 MYSQL_POLL_INTERVAL_SECONDS = float(os.environ.get("MYSQL_POLL_INTERVAL_SECONDS", os.environ.get("LOCAL_POLL_INTERVAL_SECONDS", "2")))
+
+VERTICA_HOST = os.environ.get("VERTICA_HOST", "localhost")
+VERTICA_PORT = int(os.environ.get("VERTICA_PORT", "5433"))
+VERTICA_CONTAINER_NAME = os.environ.get("VERTICA_CONTAINER_NAME", "dbeagle-local-vertica")
+VERTICA_USER = os.environ.get("VERTICA_USER", "dbadmin")
+VERTICA_PASSWORD = os.environ.get("VERTICA_PASSWORD", "")
+VERTICA_DATABASE = os.environ.get("VERTICA_DATABASE", "dbeagle")
+VERTICA_SCHEMA = os.environ.get("VERTICA_SCHEMA", "demo")
+VERTICA_TABLE = os.environ.get("VERTICA_TABLE", "dummy_orders")
+VERTICA_SEED_ROW_COUNT = int(os.environ.get("VERTICA_SEED_ROW_COUNT", str(TRINO_SEED_ROW_COUNT)))
+VERTICA_WAIT_TIMEOUT_SECONDS = float(os.environ.get("VERTICA_WAIT_TIMEOUT_SECONDS", os.environ.get("LOCAL_WAIT_TIMEOUT_SECONDS", "240")))
+VERTICA_POLL_INTERVAL_SECONDS = float(os.environ.get("VERTICA_POLL_INTERVAL_SECONDS", os.environ.get("LOCAL_POLL_INTERVAL_SECONDS", "3")))
+VERTICA_INSERT_BATCH_SIZE = int(os.environ.get("VERTICA_INSERT_BATCH_SIZE", "250"))
 
 MSSQL_HOST = os.environ.get("MSSQL_HOST", "localhost")
 MSSQL_PORT = int(os.environ.get("MSSQL_PORT", "1433"))
@@ -221,6 +234,10 @@ def postgres_base_url() -> str:
 
 def mysql_base_url() -> str:
     return f"mysql://{MYSQL_HOST}:{MYSQL_PORT}/{MYSQL_DATABASE}"
+
+
+def vertica_base_url() -> str:
+    return f"vertica://{VERTICA_HOST}:{VERTICA_PORT}/{VERTICA_DATABASE}"
 
 
 def mssql_base_url() -> str:
@@ -643,6 +660,10 @@ def run_mysql_subprocess(command: list[str], input_text: str | None = None) -> s
     return run_local_subprocess(command, input_text=input_text)
 
 
+def run_vertica_subprocess(command: list[str], input_text: str | None = None) -> subprocess.CompletedProcess[str]:
+    return run_local_subprocess(command, input_text=input_text)
+
+
 def run_mssql_subprocess(command: list[str], input_text: str | None = None) -> subprocess.CompletedProcess[str]:
     return run_local_subprocess(command, input_text=input_text)
 
@@ -698,6 +719,53 @@ def run_mysql_cli(
     if result.returncode != 0:
         message = result.stderr.strip() or result.stdout.strip() or "unknown error"
         fail(f"MySQL command failed: {message}")
+    return result.stdout
+
+
+def run_vertica_admintools(*arguments: str, input_text: str | None = None) -> str:
+    command = [
+        "docker",
+        "exec",
+        "-i",
+        VERTICA_CONTAINER_NAME,
+        "admintools",
+        *arguments,
+    ]
+    result = run_vertica_subprocess(command, input_text=input_text)
+    if result.returncode != 0:
+        message = result.stderr.strip() or result.stdout.strip() or "unknown error"
+        fail(f"Vertica admintools command failed: {message}")
+    return result.stdout
+
+
+def run_vertica_vsql(
+    *arguments: str,
+    input_text: str | None = None,
+    database: str | None = VERTICA_DATABASE,
+) -> str:
+    command = ["docker", "exec", "-i"]
+    if VERTICA_PASSWORD:
+        command.extend(["-e", f"PGPASSWORD={VERTICA_PASSWORD}"])
+    command.extend(
+        [
+            VERTICA_CONTAINER_NAME,
+            "vsql",
+            "-X",
+            "-v",
+            "ON_ERROR_STOP=1",
+            "-w",
+        ]
+    )
+    if VERTICA_USER:
+        command.extend(["-U", VERTICA_USER])
+    if database:
+        command.extend(["-d", database])
+
+    command.extend(arguments)
+    result = run_vertica_subprocess(command, input_text=input_text)
+    if result.returncode != 0:
+        message = result.stderr.strip() or result.stdout.strip() or "unknown error"
+        fail(f"Vertica vsql command failed: {message}")
     return result.stdout
 
 
@@ -788,6 +856,111 @@ def wait_for_mysql() -> None:
     fail(f"Timed out waiting for MySQL at {mysql_base_url()}. Last error: {last_error}")
 
 
+def vertica_database_exists() -> bool:
+    result = run_vertica_subprocess(
+        [
+            "docker",
+            "exec",
+            "-i",
+            VERTICA_CONTAINER_NAME,
+            "admintools",
+            "-t",
+            "list_db",
+            "-d",
+            VERTICA_DATABASE,
+        ]
+    )
+    return result.returncode == 0 and VERTICA_DATABASE in result.stdout
+
+
+def ensure_vertica_database() -> None:
+    if vertica_database_exists():
+        return
+
+    print(f"Creating Vertica database {VERTICA_DATABASE}...")
+    run_vertica_admintools(
+        "-t",
+        "create_db",
+        "-d",
+        VERTICA_DATABASE,
+        "-s",
+        "127.0.0.1",
+        "-i",
+        "--timeout",
+        "600",
+    )
+
+
+def start_vertica_database() -> None:
+    run_vertica_admintools(
+        "-t",
+        "start_db",
+        "-d",
+        VERTICA_DATABASE,
+        "-i",
+        "--timeout",
+        "600",
+    )
+
+
+def wait_for_vertica() -> None:
+    deadline = time.time() + VERTICA_WAIT_TIMEOUT_SECONDS
+    last_error = "unknown error"
+
+    while time.time() < deadline:
+        result = run_vertica_subprocess(
+            [
+                "docker",
+                "exec",
+                VERTICA_CONTAINER_NAME,
+                "/bin/sh",
+                "-lc",
+                "test -x /opt/vertica/bin/admintools && test -x /opt/vertica/bin/vsql",
+            ]
+        )
+        if result.returncode == 0:
+            break
+
+        last_error = result.stderr.strip() or result.stdout.strip() or "vertica tools not ready yet"
+        time.sleep(VERTICA_POLL_INTERVAL_SECONDS)
+    else:
+        fail(f"Timed out waiting for Vertica container tools. Last error: {last_error}")
+
+    ensure_vertica_database()
+
+    while time.time() < deadline:
+        result = run_vertica_subprocess(
+            [
+                "docker",
+                "exec",
+                "-i",
+                VERTICA_CONTAINER_NAME,
+                "vsql",
+                "-X",
+                "-w",
+                "-U",
+                VERTICA_USER,
+                "-d",
+                VERTICA_DATABASE,
+                "-c",
+                "SELECT 1",
+            ]
+        )
+        if result.returncode == 0:
+            print(f"Vertica is ready at {vertica_base_url()}")
+            return
+
+        last_error = result.stderr.strip() or result.stdout.strip() or "vertica database not ready yet"
+        try:
+            start_vertica_database()
+        except LocalSeedError as error:
+            last_error = str(error)
+
+        time.sleep(VERTICA_POLL_INTERVAL_SECONDS)
+
+    fail(f"Timed out waiting for Vertica at {vertica_base_url()}. Last error: {last_error}")
+
+
 def wait_for_mssql() -> None:
     deadline = time.time() + MSSQL_WAIT_TIMEOUT_SECONDS
     last_error = "unknown error"
@@ -828,6 +1001,10 @@ def postgres_bool(value: bool) -> str:
 
 def mysql_bool(value: bool) -> int:
     return 1 if value else 0
+
+
+def vertica_bool(value: bool) -> bool:
+    return value
 
 
 def mssql_bool(value: bool) -> int:
@@ -1444,6 +1621,260 @@ def seed_mysql_data() -> None:
     print("\n=== MySQL seed complete ===")
 
 
+def vertica_quote_identifier(value: str) -> str:
+    return '"' + value.replace('"', '""') + '"'
+
+
+def vertica_qualified_name(table: str, schema: str = VERTICA_SCHEMA) -> str:
+    return f"{vertica_quote_identifier(schema)}.{vertica_quote_identifier(table)}"
+
+
+def vertica_sql_literal(value: object) -> str:
+    if value is None:
+        return "NULL"
+
+    if isinstance(value, bool):
+        return "TRUE" if value else "FALSE"
+
+    if isinstance(value, (int, float)):
+        return str(value)
+
+    return sql_string(str(value))
+
+
+def vertica_create_schema_sql(schema: str) -> str:
+    return f"CREATE SCHEMA IF NOT EXISTS {vertica_quote_identifier(schema)};"
+
+
+def vertica_create_table_sql(schema: str, table: str, columns_sql: str) -> str:
+    return f"CREATE TABLE {vertica_qualified_name(table, schema)} (\n{columns_sql}\n);"
+
+
+def vertica_drop_table(full_name: str) -> None:
+    run_vertica_vsql("-c", f"DROP TABLE IF EXISTS {full_name} CASCADE;")
+
+
+def vertica_insert_table(full_name: str, columns: Sequence[str], rows: Iterable[tuple[object, ...]]) -> None:
+    buffer = io.StringIO()
+    quoted_columns = ", ".join(vertica_quote_identifier(column) for column in columns)
+    batch: list[tuple[object, ...]] = []
+
+    def flush_batch() -> None:
+        if not batch:
+            return
+
+        buffer.write(f"INSERT INTO {full_name} ({quoted_columns}) VALUES\n")
+        buffer.write(
+            ",\n".join(
+                "(" + ", ".join(vertica_sql_literal(value) for value in row) + ")"
+                for row in batch
+            )
+        )
+        buffer.write(";\n")
+        batch.clear()
+
+    for row in rows:
+        batch.append(row)
+        if len(batch) >= VERTICA_INSERT_BATCH_SIZE:
+            flush_batch()
+
+    flush_batch()
+    if not buffer.getvalue():
+        return
+
+    # `vsql` does not auto-commit SQL fed over stdin in our container setup,
+    # so persist the generated insert batches explicitly before the session exits.
+    buffer.write("COMMIT;\n")
+    run_vertica_vsql(input_text=buffer.getvalue())
+
+
+def vertica_count_rows(full_name: str) -> int:
+    output = run_vertica_vsql("-A", "-t", "-c", f"SELECT COUNT(*) FROM {full_name};")
+    lines = [line.strip() for line in output.splitlines() if line.strip()]
+    if not lines:
+        fail(f"Could not parse Vertica row count for {full_name}: empty output")
+
+    try:
+        return int(lines[-1])
+    except ValueError as error:
+        fail(f"Could not parse Vertica row count for {full_name}: {error}")
+
+
+def seed_vertica_data() -> None:
+    if VERTICA_SEED_ROW_COUNT < 1:
+        fail("VERTICA_SEED_ROW_COUNT must be greater than 0.")
+
+    qualified_schema = VERTICA_SCHEMA
+    qualified_table = vertica_qualified_name(VERTICA_TABLE, qualified_schema)
+    tables = [
+        (
+            "customers",
+            vertica_qualified_name("customers", qualified_schema),
+            vertica_create_table_sql(
+                qualified_schema,
+                "customers",
+                """  customer_id INT PRIMARY KEY,
+  name VARCHAR(255) NOT NULL,
+  email VARCHAR(255) NOT NULL,
+  region VARCHAR(64) NOT NULL,
+  country_code CHAR(2) NOT NULL,
+  registered_at TIMESTAMP NOT NULL,
+  is_vip BOOLEAN NOT NULL""",
+            ),
+            ("customer_id", "name", "email", "region", "country_code", "registered_at", "is_vip"),
+            lambda: iter_customers(VERTICA_SEED_ROW_COUNT, vertica_bool),
+        ),
+        (
+            "categories",
+            vertica_qualified_name("categories", qualified_schema),
+            vertica_create_table_sql(
+                qualified_schema,
+                "categories",
+                """  category_id INT PRIMARY KEY,
+  name VARCHAR(255) NOT NULL,
+  discount_percent NUMERIC(6, 2) NOT NULL""",
+            ),
+            ("category_id", "name", "discount_percent"),
+            iter_categories,
+        ),
+        (
+            "products",
+            vertica_qualified_name("products", qualified_schema),
+            vertica_create_table_sql(
+                qualified_schema,
+                "products",
+                """  product_id INT PRIMARY KEY,
+  name VARCHAR(255) NOT NULL,
+  category_id INT NOT NULL,
+  price NUMERIC(12, 2) NOT NULL,
+  stock_quantity INT NOT NULL,
+  is_active BOOLEAN NOT NULL""",
+            ),
+            ("product_id", "name", "category_id", "price", "stock_quantity", "is_active"),
+            lambda: iter_products(vertica_bool),
+        ),
+        (
+            "addresses",
+            vertica_qualified_name("addresses", qualified_schema),
+            vertica_create_table_sql(
+                qualified_schema,
+                "addresses",
+                """  address_id INT PRIMARY KEY,
+  customer_id INT NOT NULL,
+  address_type VARCHAR(32) NOT NULL,
+  city VARCHAR(128) NOT NULL,
+  state VARCHAR(32) NOT NULL,
+  postal_code VARCHAR(16) NOT NULL,
+  street_address VARCHAR(255) NOT NULL""",
+            ),
+            ("address_id", "customer_id", "address_type", "city", "state", "postal_code", "street_address"),
+            lambda: iter_addresses(VERTICA_SEED_ROW_COUNT),
+        ),
+        (
+            VERTICA_TABLE,
+            qualified_table,
+            vertica_create_table_sql(
+                qualified_schema,
+                VERTICA_TABLE,
+                """  order_id INT PRIMARY KEY,
+  customer_id INT NOT NULL,
+  customer_name VARCHAR(255) NOT NULL,
+  email VARCHAR(255) NOT NULL,
+  order_total NUMERIC(12, 2) NOT NULL,
+  tax_amount NUMERIC(12, 2) NOT NULL,
+  discount_amount NUMERIC(12, 2) NOT NULL,
+  quantity INT NOT NULL,
+  order_status VARCHAR(32) NOT NULL,
+  priority VARCHAR(32) NOT NULL,
+  payment_method VARCHAR(32) NOT NULL,
+  region VARCHAR(32) NOT NULL,
+  country_code CHAR(2) NOT NULL,
+  sales_channel VARCHAR(32) NOT NULL,
+  is_priority_customer BOOLEAN NOT NULL,
+  created_at TIMESTAMP NOT NULL,
+  updated_at TIMESTAMP NOT NULL,
+  expected_ship_at TIMESTAMP NOT NULL,
+  expected_delivery_date DATE NOT NULL,
+  notes VARCHAR(512)""",
+            ),
+            (
+                "order_id",
+                "customer_id",
+                "customer_name",
+                "email",
+                "order_total",
+                "tax_amount",
+                "discount_amount",
+                "quantity",
+                "order_status",
+                "priority",
+                "payment_method",
+                "region",
+                "country_code",
+                "sales_channel",
+                "is_priority_customer",
+                "created_at",
+                "updated_at",
+                "expected_ship_at",
+                "expected_delivery_date",
+                "notes",
+            ),
+            lambda: iter_orders(VERTICA_SEED_ROW_COUNT, vertica_bool),
+        ),
+        (
+            "order_items",
+            vertica_qualified_name("order_items", qualified_schema),
+            vertica_create_table_sql(
+                qualified_schema,
+                "order_items",
+                """  order_id INT NOT NULL,
+  product_id INT NOT NULL,
+  quantity INT NOT NULL,
+  unit_price NUMERIC(12, 2) NOT NULL,
+  discount_percent NUMERIC(6, 2) NOT NULL""",
+            ),
+            ("order_id", "product_id", "quantity", "unit_price", "discount_percent"),
+            lambda: iter_order_items(VERTICA_SEED_ROW_COUNT),
+        ),
+        (
+            "payments",
+            vertica_qualified_name("payments", qualified_schema),
+            vertica_create_table_sql(
+                qualified_schema,
+                "payments",
+                """  payment_id INT PRIMARY KEY,
+  order_id INT NOT NULL,
+  customer_id INT NOT NULL,
+  amount NUMERIC(12, 2) NOT NULL,
+  payment_method VARCHAR(32) NOT NULL,
+  payment_status VARCHAR(32) NOT NULL,
+  paid_at TIMESTAMP NOT NULL""",
+            ),
+            ("payment_id", "order_id", "customer_id", "amount", "payment_method", "payment_status", "paid_at"),
+            lambda: iter_payments(VERTICA_SEED_ROW_COUNT),
+        ),
+    ]
+
+    print(f"\n=== Preparing Vertica database: {VERTICA_DATABASE} ===")
+    print(f"\n=== Creating Vertica schema: {qualified_schema} ===")
+    run_vertica_vsql("-c", vertica_create_schema_sql(qualified_schema))
+
+    print("\n=== Dropping old Vertica tables ===")
+    for _, full_name, _, _, _ in tables:
+        print(f"  DROP TABLE IF EXISTS {full_name}")
+        vertica_drop_table(full_name)
+
+    print("\n=== Creating and populating Vertica tables ===")
+    for name, full_name, create_sql, columns, rows_factory in tables:
+        print(f"\n  Creating {name} ({full_name})...")
+        run_vertica_vsql("-c", create_sql)
+        vertica_insert_table(full_name, columns, rows_factory())
+        print(f"    -> {vertica_count_rows(full_name)} rows")
+
+    print_relationships()
+    print("\n=== Vertica seed complete ===")
+
+
 def mssql_quote_identifier(value: str) -> str:
     return "[" + value.replace("]", "]]") + "]"
 
@@ -1732,10 +2163,10 @@ def resolve_targets(argv: Sequence[str], default_target: str) -> list[str]:
         requested_target = default_target
 
     if requested_target == "all":
-        return ["trino", "postgres", "mysql", "mssql"]
+        return ["trino", "postgres", "mysql", "vertica", "mssql"]
 
-    if requested_target not in {"trino", "postgres", "mysql", "mssql"}:
-        fail("Usage: seed_dummy_data.py [trino|postgres|mysql|mssql|all]")
+    if requested_target not in {"trino", "postgres", "mysql", "vertica", "mssql"}:
+        fail("Usage: seed_dummy_data.py [trino|postgres|mysql|vertica|mssql|all]")
 
     return [requested_target]
 
@@ -1756,6 +2187,10 @@ def main(argv: Sequence[str] | None = None, default_target: str = "trino") -> No
                 print(f"Waiting for MySQL at {mysql_base_url()} using database '{MYSQL_DATABASE}'")
                 wait_for_mysql()
                 seed_mysql_data()
+            elif target == "vertica":
+                print(f"Waiting for Vertica at {vertica_base_url()} using schema '{VERTICA_SCHEMA}'")
+                wait_for_vertica()
+                seed_vertica_data()
             else:
                 print(f"Waiting for SQL Server at {mssql_base_url()} using database '{MSSQL_DATABASE}' and schema '{MSSQL_SCHEMA}'")
                 wait_for_mssql()

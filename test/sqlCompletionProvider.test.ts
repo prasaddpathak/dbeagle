@@ -259,6 +259,22 @@ function createMssqlActiveConnection() {
   };
 }
 
+function createVerticaActiveConnection() {
+  return {
+    id: 'connection-vertica',
+    name: 'Warehouse Vertica',
+    driver: 'vertica' as const,
+    settings: {
+      host: 'localhost',
+      port: 5433,
+      database: 'warehouse',
+      schema: 'demo',
+      user: 'dbadmin',
+      ssl: true,
+    },
+  };
+}
+
 function createConnectionManager(
   activeConnection?: ReturnType<typeof createActiveConnection>,
 ) {
@@ -555,6 +571,63 @@ describe('SqlCompletionProvider', () => {
       'selec',
       5,
       'mssql',
+      undefined,
+      undefined,
+      200,
+    );
+  });
+
+  it('uses the vertica dialect for active Vertica connections on generic sql documents', async () => {
+    const provider = new SqlCompletionProvider(
+      createConnectionManager(createVerticaActiveConnection()),
+      createDriverManager({
+        getCatalogs: vi.fn().mockResolvedValue([{ name: 'warehouse' }]),
+        getSchemas: vi.fn().mockResolvedValue([{ catalog: 'warehouse', name: 'demo' }]),
+        getTables: vi.fn().mockResolvedValue([
+          {
+            catalog: 'warehouse',
+            schema: 'demo',
+            name: 'orders',
+            type: 'table' as const,
+          },
+        ]),
+        getSchemaColumns: vi.fn().mockResolvedValue([]),
+      }),
+    );
+    sqlParserMocks.completionContext.mockReturnValue(
+      createCompletionContext({
+        dialect: 'vertica',
+        cursorOffset: 6,
+        currentWord: 'selec',
+        suggestionKinds: ['keyword'],
+      }),
+    );
+    sqlParserMocks.completeWithMetadata.mockReturnValue(
+      createCompletionResult([
+        {
+          kind: 'keyword',
+          label: 'SELECT',
+          insertText: 'SELECT',
+          sortText: '2:select',
+        },
+      ]),
+    );
+
+    const request = provider.provideCompletionItems(
+      createDocument('selec'),
+      new vscodeMocks.Position(0, 5),
+      createCancellationToken() as unknown as import('vscode').CancellationToken,
+    );
+
+    await advanceCompletionTimers();
+    await request;
+
+    expect(sqlParserMocks.completionContext).toHaveBeenCalledWith('selec', 5, 'vertica');
+    expect(sqlParserMocks.completeWithMetadata).toHaveBeenCalledWith(
+      'connection-vertica',
+      'selec',
+      5,
+      'vertica',
       undefined,
       undefined,
       200,

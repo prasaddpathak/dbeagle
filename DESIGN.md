@@ -4,9 +4,9 @@
 
 DBeagle is a read-only VS Code extension for querying and inspecting SQL data from inside VS Code. V1 is intentionally narrow:
 
-- Four shipped driver implementations: Trino, PostgreSQL, MySQL, and SQL Server
-- Shared connection storage, driver IDs, and dialect wiring are generalized for future engines. Trino, PostgreSQL, MySQL, and SQL Server are shipped today; additional engines still build on the same shared model.
-- Five SQL dialect modes in the parser: `trino`, `postgres`, `mysql`, `mssql`, and `ansi`
+- Five shipped driver implementations: Trino, PostgreSQL, MySQL, SQL Server, and Vertica
+- Shared connection storage, driver IDs, and dialect wiring are generalized for future engines. Trino, PostgreSQL, MySQL, SQL Server, and Vertica are shipped today; additional engines still build on the same shared model.
+- Six SQL dialect modes in the parser: `trino`, `postgres`, `mysql`, `mssql`, `vertica`, and `ansi`
 - One result surface: grid first, charting after finalization
 - No backward-compatibility shims, compatibility aliases, or runtime fallback data paths
 
@@ -57,7 +57,7 @@ This decision keeps the current metadata APIs stable while making the driver-spe
 
 1. Query text is selected or derived from the active SQL editor.
 2. The parser splits statements and enforces read-only execution.
-3. The Trino driver streams result pages.
+3. The active runtime driver streams result pages.
 4. The extension appends each page into the native result store.
 5. The result session publishes incremental state to the webview.
 6. Once the configured `dbeagle.resultGrid.maxRows` limit is reached, ingestion stops, the statement is marked truncated, and the session completes with an explicit status message.
@@ -118,7 +118,7 @@ crates/sql-parser/src/
 ## V1 Boundaries
 
 - No released data migration system exists yet.
-- No extra drivers are supported in the shipped runtime.
+- No extra drivers beyond Trino, PostgreSQL, MySQL, SQL Server, and Vertica are supported in the shipped runtime.
 - No compatibility aliases like `presto`.
 - No legacy native binding name resolution.
 - No manual metadata or hardcoded query results in production paths.

@@ -774,6 +774,7 @@ fn functions_for_dialect(dialect: SqlDialectName) -> &'static [(&'static str, &'
         SqlDialectName::Mssql => &[],
         SqlDialectName::Postgres => POSTGRES_FUNCTIONS,
         SqlDialectName::Trino => TRINO_FUNCTIONS,
+        SqlDialectName::Vertica => POSTGRES_FUNCTIONS,
     }
 }
 
@@ -1390,6 +1391,7 @@ fn dialect_label(dialect: SqlDialectName) -> &'static str {
         SqlDialectName::Mssql => "SQL Server",
         SqlDialectName::Postgres => "PostgreSQL",
         SqlDialectName::Trino => "TRINO",
+        SqlDialectName::Vertica => "Vertica",
     }
 }
 

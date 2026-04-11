@@ -220,7 +220,7 @@ Note: SQL completion context and candidate generation now run in the WASM parser
 - [x] Decide and document the shared namespace model for engines that differ on `catalog`, `database`, and `schema`
 - [ ] Reuse schema selection consistently in autocomplete, metadata search, and all driver introspection flows
 
-Note: The completed Phase 3.0 items now back four shipped runtimes: Trino, PostgreSQL, MySQL, and SQL Server. Vertica remains a typed but unsupported placeholder until its runtime lands.
+Note: The completed Phase 3.0 items now back five shipped runtimes: Trino, PostgreSQL, MySQL, SQL Server, and Vertica.
 
 ### 3.1 PostgreSQL Driver
 
@@ -252,15 +252,26 @@ Note: The original plan called for `information_schema` plus `pg_catalog` intros
 
 Note: The shipped Phase 3.3 implementation uses `tedious` row events plus request `pause()` / `resume()` internally, while the shared DBeagle driver contract continues to expose paged async-iterator result pages.
 
-### 3.4 Local Driver Test Matrix
+### 3.4 Vertica Driver
+
+- [x] Implement using `vertica-nodejs`
+- [x] Add pooled client lifecycle, cancellation, and timeout handling that fit the shared driver contract
+- [x] Add schema introspection via `v_catalog` for the shared tree and completion layers
+- [x] Map Vertica database/schema defaults into the shared metadata model
+- [x] Add a Vertica parser dialect path that currently reuses the PostgreSQL grammar until `sqlparser-rs` ships native Vertica support
+
+Note: The shipped Phase 3.4 parser path intentionally maps Vertica to the PostgreSQL parser grammar internally because the current `sqlparser-rs` release does not yet expose a native Vertica dialect.
+
+### 3.5 Local Driver Test Matrix
 
 - [x] Add a reproducible local PostgreSQL target under `test/local/`
 - [x] Add reproducible local targets for MySQL and SQL Server under `test/local/`
+- [x] Add a reproducible local Vertica target under `test/local/`
 - [ ] Add unit coverage for multi-driver connection parsing, form flows, registry bootstrap, and preview-SQL generation
 - [ ] Add manual smoke checks for connect, browse, preview, run query, cancel, and completion in each shipped driver
 - [ ] Keep driver rollout gated on the existing lint, typecheck, Rust, Vitest, and build baseline
 
-Note: The shared local matrix now covers Trino, PostgreSQL, MySQL, and SQL Server. The MySQL target landed during Phase 3.2; SQL Server completes the remaining Phase 3.4 local-target gap.
+Note: The shared local matrix now covers Trino, PostgreSQL, MySQL, Vertica, and SQL Server. The MySQL target landed during Phase 3.2; Vertica and SQL Server close the remaining Phase 3 local-target gaps.
 
 ## Phase 4: Query Intelligence + AI Workflows
 
@@ -382,7 +393,8 @@ Phase 3:
 3.1  PostgreSQL driver
 3.2  MySQL driver
 3.3  SQL Server driver
-3.4  Local driver test matrix
+3.4  Vertica driver
+3.5  Local driver test matrix
 
 Phase 4:
 4.1  Query plan + explain workflows

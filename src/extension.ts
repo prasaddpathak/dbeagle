@@ -10,6 +10,7 @@ import { MySqlDriver } from './drivers/mysqlDriver';
 import { PostgresDriver } from './drivers/postgresDriver';
 import { DriverRegistry } from './drivers/registry';
 import { TrinoDriver } from './drivers/trinoDriver';
+import { VerticaDriver } from './drivers/verticaDriver';
 import { ConnectionManager } from './managers/connectionManager';
 import { DriverManager } from './managers/driverManager';
 import { ConnectionTreeProvider } from './providers/connectionTreeProvider';
@@ -41,6 +42,7 @@ export async function activate(context: ExtensionContext): Promise<void> {
     new PostgresDriver(),
     new MySqlDriver(),
     new MssqlDriver(),
+    new VerticaDriver(),
   ]);
   const driverManager = new DriverManager(connectionManager, driverRegistry);
   const connectionTreeProvider = new ConnectionTreeProvider(connectionManager, driverManager, context.extensionUri);

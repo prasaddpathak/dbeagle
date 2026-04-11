@@ -1,4 +1,4 @@
-export type SqlDialect = 'ansi' | 'mysql' | 'mssql' | 'postgres' | 'trino';
+export type SqlDialect = 'ansi' | 'mysql' | 'mssql' | 'postgres' | 'trino' | 'vertica';
 
 export interface SqlSplitStatement {
   readonly index: number;

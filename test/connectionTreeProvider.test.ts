@@ -269,6 +269,52 @@ describe('ConnectionTreeProvider', () => {
     );
   });
 
+  it('uses the registered Vertica asset for Vertica root connections', async () => {
+    const connectionManager = createConnectionManager({
+      getConnections: vi.fn().mockReturnValue([
+        {
+          id: 'saved-vertica-1',
+          name: 'Warehouse Vertica',
+          driver: 'vertica' as const,
+          settings: {
+            host: 'localhost',
+            port: 5433,
+            database: 'warehouse',
+            user: 'dbadmin',
+            ssl: true,
+            schema: 'public',
+          },
+        },
+      ]),
+      getConnection: vi.fn().mockReturnValue({
+        id: 'saved-vertica-1',
+        name: 'Warehouse Vertica',
+        driver: 'vertica' as const,
+        settings: {
+          host: 'localhost',
+          port: 5433,
+          database: 'warehouse',
+          user: 'dbadmin',
+          ssl: true,
+          schema: 'public',
+        },
+      }),
+      getActiveConnection: vi.fn().mockReturnValue(undefined),
+      isActiveConnection: vi.fn().mockReturnValue(false),
+    });
+    const driverManager = createDriverManager();
+    const provider = new ConnectionTreeProvider(connectionManager, driverManager, extensionUri as never);
+
+    const rootItems = await provider.getChildren();
+
+    expect(rootItems).toHaveLength(1);
+    expect(rootItems[0].iconPath).toEqual(
+      expect.objectContaining({
+        fsPath: '/extension-root/resources/icons/drivers/vertica.png',
+      }),
+    );
+  });
+
   it('filters catalogs and schemas to the active connection schema scope', async () => {
     const scopedConnection = {
       id: 'saved-1',
