@@ -65,6 +65,7 @@ interface VerticaQueueItem {
   readonly kind: 'page' | 'done' | 'error';
   readonly page?: QueryResultPage;
   readonly error?: Error;
+  readonly resume?: () => void;
 }
 
 interface VerticaBoundedQueryRequest extends BoundedQueryRequest {
@@ -215,6 +216,19 @@ function toQueryStats(rowCount: number, startedAt: number) {
     rowCount,
     executionTimeMs: Date.now() - startedAt,
   };
+}
+
+function isVerticaNullable(value: unknown): boolean {
+  if (typeof value === 'boolean') {
+    return value;
+  }
+
+  if (typeof value === 'string') {
+    const normalized = value.trim().toLowerCase();
+    return normalized === 't' || normalized === 'true';
+  }
+
+  return false;
 }
 
 function createAsyncQueue() {
@@ -670,6 +684,7 @@ export class VerticaDriver implements DatabaseDriver {
     let completed = false;
     let settled = false;
     let destroyClient = false;
+    let transportPaused = false;
 
     this.activeQueries.set(queryId, {
       state,
@@ -683,7 +698,30 @@ export class VerticaDriver implements DatabaseDriver {
       let currentPage: QueryRow[] = [];
       let readyPage: QueryRow[] | undefined;
 
-      const enqueuePage = (rows: readonly QueryRow[], isLast: boolean) => {
+      const pauseTransport = () => {
+        if (transportPaused) {
+          return;
+        }
+
+        const stream = managedClient.client.connection.stream;
+        if (!stream?.pause || !stream.resume) {
+          return;
+        }
+
+        stream.pause();
+        transportPaused = true;
+      };
+
+      const resumeTransport = () => {
+        if (!transportPaused) {
+          return;
+        }
+
+        managedClient.client.connection.stream!.resume?.();
+        transportPaused = false;
+      };
+
+      const enqueuePage = (rows: readonly QueryRow[], isLast: boolean, resume?: () => void) => {
         emittedRowCount += rows.length;
         queue.push({
           kind: 'page',
@@ -695,6 +733,7 @@ export class VerticaDriver implements DatabaseDriver {
             queryId,
             stats: toQueryStats(emittedRowCount, startedAt),
           },
+          resume,
         });
         pageNumber += 1;
         if (isLast) {
@@ -774,10 +813,11 @@ export class VerticaDriver implements DatabaseDriver {
         }
 
         if (readyPage) {
+          pauseTransport();
           const pageToEmit = readyPage;
           readyPage = currentPage;
           currentPage = [];
-          enqueuePage(pageToEmit, false);
+          enqueuePage(pageToEmit, false, resumeTransport);
           return;
         }
 
@@ -805,6 +845,7 @@ export class VerticaDriver implements DatabaseDriver {
         }
 
         yield item.page!;
+        item.resume?.();
       }
     } finally {
       lifecycle?.dispose();
@@ -812,6 +853,11 @@ export class VerticaDriver implements DatabaseDriver {
 
       if (!settled && !managedClient.closed) {
         destroyClient = true;
+      }
+
+      if (!destroyClient && transportPaused && !managedClient.closed) {
+        managedClient.client.connection.stream?.resume?.();
+        transportPaused = false;
       }
 
       if (destroyClient && !managedClient.closed) {
@@ -946,7 +992,7 @@ export class VerticaDriver implements DatabaseDriver {
           table,
           name,
           type,
-          nullable: row[3] === true || String(row[3]).toLowerCase() === 't' || String(row[3]).toLowerCase() === 'true',
+          nullable: isVerticaNullable(row[3]),
         },
       ];
     });
@@ -991,7 +1037,7 @@ export class VerticaDriver implements DatabaseDriver {
           table,
           name,
           type,
-          nullable: row[2] === true || String(row[2]).toLowerCase() === 't' || String(row[2]).toLowerCase() === 'true',
+          nullable: isVerticaNullable(row[2]),
         },
       ];
     });

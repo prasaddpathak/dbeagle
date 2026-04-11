@@ -27,6 +27,7 @@ function textMatches(text: string, expected: string | RegExp): boolean {
 
 const clientConfigs: Record<string, unknown>[] = [];
 const clientPlans: MockClientPlan[] = [];
+const createdClients: MockClient[] = [];
 
 class MockDatabaseError extends Error {
   readonly code?: string;
@@ -56,6 +57,11 @@ class MockQuery<Row = readonly unknown[]> extends EventEmitter {
   readonly values: readonly unknown[] | undefined;
   private plan: MockQueryPlan | undefined;
   private settled = false;
+  private rowsToEmit: Row[] = [];
+  private fields: MockField[] = [];
+  private nextRowIndex = 0;
+  private drainScheduled = false;
+  private isPaused: (() => boolean) | undefined;
 
   constructor(config: { readonly text?: string; readonly values?: readonly unknown[] }) {
     super();
@@ -63,12 +69,27 @@ class MockQuery<Row = readonly unknown[]> extends EventEmitter {
     this.values = config.values ? [...config.values] : undefined;
   }
 
-  attachPlan(plan: MockQueryPlan): void {
+  attachPlan(plan: MockQueryPlan, isPaused?: () => boolean): void {
     this.plan = plan;
+    this.isPaused = isPaused;
   }
 
   start(): void {
+    this.scheduleDrain();
+  }
+
+  resume(): void {
+    this.scheduleDrain();
+  }
+
+  private scheduleDrain(): void {
+    if (this.drainScheduled || this.settled) {
+      return;
+    }
+
+    this.drainScheduled = true;
     queueMicrotask(() => {
+      this.drainScheduled = false;
       if (!this.plan || this.settled) {
         return;
       }
@@ -82,14 +103,23 @@ class MockQuery<Row = readonly unknown[]> extends EventEmitter {
         return;
       }
 
-      const fields = [...(this.plan.fields ?? [])];
-      const rows = [...(this.plan.streamRows ?? this.plan.rows ?? [])].map((row) => [...row]) as Row[];
-      for (const row of rows) {
-        this.emit('row', row, { fields });
+      if (this.rowsToEmit.length === 0 && this.nextRowIndex === 0) {
+        this.fields = [...(this.plan.fields ?? [])];
+        this.rowsToEmit = [...(this.plan.streamRows ?? this.plan.rows ?? [])].map((row) => [...row]) as Row[];
+      }
+
+      while (this.nextRowIndex < this.rowsToEmit.length) {
+        const row = this.rowsToEmit[this.nextRowIndex];
+        this.nextRowIndex += 1;
+        this.emit('row', row, { fields: this.fields });
+
+        if (this.isPaused?.()) {
+          return;
+        }
       }
 
       this.settled = true;
-      this.emit('end', { rows, fields });
+      this.emit('end', { rows: this.rowsToEmit, fields: this.fields });
     });
   }
 
@@ -107,9 +137,23 @@ class MockClient extends EventEmitter {
   private readonly queryPlans: MockQueryPlan[];
   private activeStreamQuery: MockQuery | undefined;
   private readonly plan: MockClientPlan;
+  readonly streamState = {
+    paused: false,
+    pauseCalls: 0,
+    resumeCalls: 0,
+  };
 
   readonly connection = {
     stream: {
+      pause: () => {
+        this.streamState.paused = true;
+        this.streamState.pauseCalls += 1;
+      },
+      resume: () => {
+        this.streamState.paused = false;
+        this.streamState.resumeCalls += 1;
+        this.activeStreamQuery?.resume();
+      },
       destroy: (_error?: Error) => {
         this.end();
       },
@@ -119,6 +163,7 @@ class MockClient extends EventEmitter {
   constructor(config?: Record<string, unknown>) {
     super();
     clientConfigs.push(config ?? {});
+    createdClients.push(this);
     this.plan = clientPlans.shift() ?? { queries: [] };
     this.queryPlans = [...this.plan.queries];
   }
@@ -137,7 +182,7 @@ class MockClient extends EventEmitter {
   ) {
     if (query instanceof MockQuery) {
       const plan = this.shiftPlan(query.text, query.values);
-      query.attachPlan(plan);
+      query.attachPlan(plan, () => this.streamState.paused);
       this.activeStreamQuery = query;
       query.once('error', () => {
         if (this.activeStreamQuery === query) {
@@ -222,6 +267,7 @@ describe('VerticaDriver', () => {
   beforeEach(() => {
     clientConfigs.length = 0;
     clientPlans.length = 0;
+    createdClients.length = 0;
   });
 
   it('tests connections and reports the resolved database/schema', async () => {
@@ -347,15 +393,15 @@ describe('VerticaDriver', () => {
             { name: 'is_nullable' },
           ],
           rows: [
-            ['orders', 'order_id', 'int', false],
-            ['orders', 'customer_name', 'varchar', true],
+            ['orders', 'order_id', 'int', 'f'],
+            ['orders', 'customer_name', 'varchar', 't'],
           ],
         },
         {
           expectedText: 'FROM v_catalog.columns WHERE table_schema = ? AND table_name = ?',
           expectedValues: ['demo', 'orders'],
           fields: [{ name: 'column_name' }, { name: 'data_type' }, { name: 'is_nullable' }],
-          rows: [['order_id', 'int', false], ['customer_name', 'varchar', true]],
+          rows: [['order_id', 'int', 'f'], ['customer_name', 'varchar', 't']],
         },
       ],
     });
@@ -449,6 +495,68 @@ describe('VerticaDriver', () => {
     });
     expect(pages[0]?.queryId).toBeTruthy();
     expect(pages[0]?.queryId).toBe(pages[1]?.queryId);
+  });
+
+  it('applies backpressure when the consumer lags behind streamed pages', async () => {
+    clientPlans.push({
+      queries: [
+        {
+          expectedText: 'SELECT CURRENT_DATABASE() AS database_name, CURRENT_SCHEMA() AS schema_name',
+          fields: [{ name: 'database_name' }, { name: 'schema_name' }],
+          rows: [['warehouse', 'public']],
+        },
+        {
+          expectedText: 'SELECT order_id FROM demo.orders',
+          fields: [{ name: 'order_id' }],
+          streamRows: [[1], [2], [3], [4], [5]],
+        },
+      ],
+    });
+
+    const { VerticaDriver } = await import('../src/drivers/verticaDriver');
+    const driver = new VerticaDriver();
+    const connection = await driver.connect(
+      createConfig({
+        settings: {
+          host: 'vertica.example.com',
+          port: 5433,
+          database: 'warehouse',
+          user: 'dbadmin',
+          ssl: true,
+          timeoutSeconds: 30,
+        },
+      }),
+    );
+
+    const iterator = driver.stream(connection, {
+      kind: 'stream',
+      sql: 'SELECT order_id FROM demo.orders',
+      pageSize: 2,
+    })[Symbol.asyncIterator]();
+
+    const firstPage = await iterator.next();
+    expect(firstPage.value).toMatchObject({
+      rows: [[1], [2]],
+      pageNumber: 0,
+      isLast: false,
+    });
+    expect(createdClients.some((client) => client.streamState.pauseCalls > 0)).toBe(true);
+    expect(createdClients.some((client) => client.streamState.resumeCalls > 0)).toBe(false);
+
+    const secondPage = await iterator.next();
+    expect(secondPage.value).toMatchObject({
+      rows: [[3], [4]],
+      pageNumber: 1,
+      isLast: false,
+    });
+    expect(createdClients.some((client) => client.streamState.resumeCalls > 0)).toBe(true);
+
+    const thirdPage = await iterator.next();
+    expect(thirdPage.value).toMatchObject({
+      rows: [[5]],
+      pageNumber: 2,
+      isLast: true,
+    });
   });
 
   it('cancels hanging streamed queries via the abort signal', async () => {

@@ -32,6 +32,8 @@ declare module 'vertica-nodejs' {
     readonly secretKey?: number;
     readonly connection: {
       readonly stream?: {
+        pause?(): void;
+        resume?(): void;
         destroy(error?: Error): void;
       };
     };
