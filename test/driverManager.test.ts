@@ -266,6 +266,32 @@ describe('DriverManager', () => {
     expect(disconnect).toHaveBeenCalledWith(runtimeConnection);
   });
 
+  it('times out slow disconnects during async disposal', async () => {
+    vi.useFakeTimers();
+    const storedConnection = createStoredConnection();
+    const runtimeConnection = createRuntimeConnection({ ...storedConnection, password: 'secret' });
+
+    getPassword.mockResolvedValue('secret');
+    connect.mockResolvedValue(runtimeConnection);
+    disconnect.mockImplementation(() => new Promise(() => undefined));
+
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const manager = createManager(createDriver());
+
+    await manager.connect(storedConnection);
+    const disposal = manager.disposeAsync();
+    await vi.advanceTimersByTimeAsync(5000);
+    await disposal;
+
+    expect(warnSpy).toHaveBeenCalledWith(
+      'DBeagle failed to fully disconnect a runtime connection during disposal.',
+      expect.any(Error),
+    );
+
+    warnSpy.mockRestore();
+    vi.useRealTimers();
+  });
+
   it('disconnects an existing runtime with its original driver when the saved driver changes', async () => {
     const initialStoredConnection = createStoredConnection();
     const updatedStoredConnection = createStoredConnection({

@@ -49,8 +49,8 @@ function stripStoredTrinoHeaders(connection: StoredConnectionConfig): StoredConn
     return connection;
   }
 
-  const { headers, ...settings } = connection.settings;
-  void headers;
+  const settings = { ...connection.settings };
+  delete (settings as { headers?: Record<string, string> }).headers;
   return {
     ...connection,
     settings,
@@ -277,6 +277,11 @@ export class ConnectionManager implements Disposable {
     this.onDidChangeConnectionsEmitter.dispose();
   }
 
+  async disposeAsync(): Promise<void> {
+    this.dispose();
+    await this.legacyHeadersMigration;
+  }
+
   private maybeWarnAboutInvalidConnections(): void {
     if (this.invalidConnectionWarningShown) {
       return;
@@ -309,7 +314,7 @@ export class ConnectionManager implements Disposable {
   }
 
   private scheduleLegacyTrinoHeadersMigration(): void {
-    if (this.legacyHeadersMigration) {
+    if (this.disposed || this.legacyHeadersMigration) {
       return;
     }
 
@@ -318,19 +323,27 @@ export class ConnectionManager implements Disposable {
       return;
     }
 
-    this.legacyHeadersMigration = this.migrateLegacyTrinoHeaders(legacyConnections).finally(() => {
-      this.legacyHeadersMigration = undefined;
-    });
+    this.legacyHeadersMigration = this.migrateLegacyTrinoHeaders(legacyConnections)
+      .catch((error) => {
+        console.error('DBeagle failed to migrate legacy Trino headers into SecretStorage.', error);
+      })
+      .finally(() => {
+        this.legacyHeadersMigration = undefined;
+      });
   }
 
   private async migrateLegacyTrinoHeaders(
     legacyConnections: readonly TrinoStoredConnectionConfig[],
   ): Promise<void> {
+    const migratedConnectionIds = new Set(legacyConnections.map((connection) => connection.id));
+
     for (const connection of legacyConnections) {
       await this.storeTrinoHeaders(connection.id, connection.settings.headers);
     }
 
-    const nextConnections = this.getConnections().map(stripStoredTrinoHeaders);
+    const nextConnections = this.getConnections().map((connection) =>
+      migratedConnectionIds.has(connection.id) ? stripStoredTrinoHeaders(connection) : connection,
+    );
     await workspace
       .getConfiguration(EXTENSION_PREFIX)
       .update('connections', nextConnections, ConfigurationTarget.Global);

@@ -160,6 +160,5 @@ export async function deactivate(): Promise<void> {
   activeConnectionManager = undefined;
   queryOutlineTreeView = undefined;
 
-  await driverManager?.disposeAsync();
-  connectionManager?.dispose();
+  await Promise.allSettled([driverManager?.disposeAsync(), connectionManager?.disposeAsync()]);
 }

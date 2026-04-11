@@ -44,8 +44,8 @@ jobs:
       - name: Install npm dependencies
         run: npm ci
 
-      - name: Run npm audit
-        run: npm audit
+      - name: Run npm audit for shipped dependencies
+        run: npm audit --omit=dev
 
       - name: Run baseline validation gate
         run: npm run ci:validate

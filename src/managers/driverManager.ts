@@ -24,6 +24,8 @@ import { ConnectionManager } from './connectionManager';
 import type { StoredConnectionConfig } from '../types/connections';
 import { getConnectionTimeoutSeconds, isTrinoConnectionConfig } from '../types/connections';
 
+const DISCONNECT_TIMEOUT_MS = 5000;
+
 function normalizeRecord(value: Record<string, string> | undefined): Record<string, string> | undefined {
   if (!value) {
     return undefined;
@@ -315,7 +317,21 @@ export class DriverManager implements Disposable {
 
     await Promise.allSettled(
       activeConnections.map(async (connection) => {
-        await this.requireRuntimeDriver(connection).disconnect(connection);
+        const driver = this.requireRuntimeDriver(connection);
+        await Promise.race([
+          driver.disconnect(connection),
+          new Promise<never>((_, reject) => {
+            setTimeout(() => {
+              reject(
+                new Error(
+                  `Timed out disconnecting ${driver.displayName} connection ${connection.id} after ${DISCONNECT_TIMEOUT_MS}ms.`,
+                ),
+              );
+            }, DISCONNECT_TIMEOUT_MS);
+          }),
+        ]).catch((error) => {
+          console.warn('DBeagle failed to fully disconnect a runtime connection during disposal.', error);
+        });
       }),
     );
   }
