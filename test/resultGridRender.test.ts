@@ -72,4 +72,21 @@ describe('result grid rendering', () => {
     expect(html).not.toContain('pinned-column');
     expect(html).not.toContain('result-cell sticky-row-index');
   });
+
+  it('renders a completion card for successful non-tabular statements', () => {
+    const html = renderGridCard({
+      ...createSession(),
+      sql: 'DROP TABLE demo.addresses',
+      sqlPreview: 'DROP TABLE demo.addresses',
+      statementType: 'drop',
+      statusMessage: 'Query complete. Streamed 0 rows in 12ms.',
+      materializedRows: 0,
+      visibleRows: 0,
+      rows: [],
+      columns: [],
+    });
+
+    expect(html).toContain('DROP completed');
+    expect(html).not.toContain('No rows on this page.');
+  });
 });
