@@ -652,7 +652,7 @@
     "test:coverage": "vitest run --coverage",
     "test:vscode:build": "tsc -p ./src/test/tsconfig.json",
     "test:vscode": "npm run build && npm run test:vscode:build && node ./out/test/runTest.js",
-    "test:integration:drivers": "vitest run test/localDriverIntegration.integration.ts",
+    "test:integration:drivers": "vitest run --config ./vitest.integration.config.ts",
     "ci:smoke": "npm run typecheck && npm run test:unit && npm run build:native:debug",
     "ci:validate": "npm run lint && npm run typecheck && cargo test --workspace && npm run test:coverage && npm run build",
     "test:baseline": "npm run ci:validate",
