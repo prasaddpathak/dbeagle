@@ -2,7 +2,7 @@
   "name": "dbeagle",
   "displayName": "DBeagle",
   "description": "Read-only database exploration for VS Code with a performance-first roadmap.",
-  "version": "0.0.1",
+  "version": "0.1.0",
   "publisher": "prasadpathak",
   "license": "MIT",
   "preview": true,
@@ -678,6 +678,7 @@
     "package:vsix": "node ./scripts/package-vsix.mjs",
     "package:preflight": "mkdir -p artifacts && vsce package --no-dependencies --githubBranch master --out artifacts/dbeagle-preflight.vsix",
     "package": "npm run package:preflight",
+    "publish:marketplace": "vsce publish --skip-duplicate --packagePath",
     "vscode:prepublish": "npm run typecheck && npm run build:release"
   },
   "devDependencies": {
