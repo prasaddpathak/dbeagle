@@ -183,3 +183,20 @@ fn suppresses_completion_after_as_aliases() {
 
     assert!(result.items.is_empty());
 }
+
+#[test]
+fn uses_postgres_style_functions_for_vertica_completion() {
+    let result = complete_with_metadata(
+        "__dbeagle_no_connection__",
+        "SELECT curr",
+        "SELECT curr".len(),
+        SqlDialectName::Vertica,
+        None,
+        None,
+        200,
+    )
+    .unwrap();
+
+    assert!(result.items.iter().any(|item| item.label == "current_date"));
+    assert!(result.items.iter().any(|item| item.label == "current_schema"));
+}

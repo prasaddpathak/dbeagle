@@ -96,10 +96,11 @@ Run the following matrix against the seeded `test/local/` targets before shippin
 | PostgreSQL | `localhost:5432`, database `dbeagle`, schema `demo` | Expand `dbeagle.demo` and confirm the shared tables appear | Preview `dummy_orders` from the tree | `SELECT order_id, order_status FROM demo.dummy_orders ORDER BY order_id DESC LIMIT 20;` | Start `SELECT COUNT(*) FROM demo.dummy_orders a CROSS JOIN demo.order_items b;` and cancel from the running session | In a `postgres` or `sql` editor, confirm table and column suggestions resolve for `demo.dummy_orders` |
 | MySQL | `localhost:3306`, database `dbeagle` | Expand the `dbeagle` database and confirm the shared tables appear | Preview `dummy_orders` from the tree | `SELECT order_id, order_status FROM dbeagle.dummy_orders ORDER BY order_id DESC LIMIT 20;` | Start `SELECT COUNT(*) FROM dbeagle.dummy_orders a CROSS JOIN dbeagle.order_items b;` and cancel from the running session | In a `mysql` or `sql` editor, confirm table and column suggestions resolve for `dbeagle.dummy_orders` |
 | SQL Server | `localhost:1433`, database `dbeagle`, schema `demo` | Expand `dbeagle.demo` and confirm the shared tables appear | Preview `dummy_orders` from the tree | `SELECT TOP (20) order_id, order_status FROM [dbeagle].[demo].[dummy_orders] ORDER BY order_id DESC;` | Start `SELECT COUNT(*) FROM [dbeagle].[demo].[dummy_orders] a CROSS JOIN [dbeagle].[demo].[order_items] b;` and cancel from the running session | In a `mssql`, `tsql`, or `sql` editor, confirm table and column suggestions resolve for `demo.dummy_orders` |
+| Vertica | `localhost:5433`, database `dbeagle`, schema `public` | Expand `dbeagle.public` and confirm the shared tables appear | Preview `dummy_orders` from the tree | `SELECT order_id, order_status FROM public.dummy_orders ORDER BY order_id DESC LIMIT 20;` | Start `SELECT COUNT(*) FROM public.dummy_orders a CROSS JOIN public.order_items b;` and cancel from the running session | In a generic `sql` editor, confirm table and column suggestions resolve for `public.dummy_orders` |
 
 ## Local Targets
 
-`test/local/` contains the reproducible Trino, PostgreSQL, MySQL, and SQL Server setups used for manual extension checks:
+`test/local/` contains the reproducible Trino, PostgreSQL, MySQL, Vertica, and SQL Server setups used for manual extension checks:
 
 - `npm run test:local:up`
 - `npm run test:local:seed`
@@ -110,6 +111,9 @@ Run the following matrix against the seeded `test/local/` targets before shippin
 - `npm run test:local:postgres:up`
 - `npm run test:local:postgres:seed`
 - `npm run test:local:postgres:down`
+- `npm run test:local:vertica:up`
+- `npm run test:local:vertica:seed`
+- `npm run test:local:vertica:down`
 - `npm run test:local:mysql:up`
 - `npm run test:local:mysql:seed`
 - `npm run test:local:mysql:down`

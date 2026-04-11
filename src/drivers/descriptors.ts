@@ -139,7 +139,7 @@ const DRIVER_DESCRIPTOR_LIST: readonly DriverDescriptor[] = [
   {
     id: 'vertica',
     displayName: 'Vertica',
-    sqlDialect: 'ansi',
+    sqlDialect: 'vertica',
     defaultPort: 5433,
     defaultSsl: true,
     supportedLanguageIds: ['sql'],
@@ -149,7 +149,7 @@ const DRIVER_DESCRIPTOR_LIST: readonly DriverDescriptor[] = [
       notes: 'Vertica follows a database/schema hierarchy that fits the shared model.',
     },
     connectionForm: {
-      supported: false,
+      supported: true,
       catalogLabel: 'Database',
       schemaLabel: 'Schema',
       sslLabel: 'Use SSL / TLS',

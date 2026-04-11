@@ -37,7 +37,7 @@ function createMssqlConnection(
   } as import('../src/types/connections').StoredConnectionConfig;
 }
 
-function createUnsupportedConnection() {
+function createVerticaConnection() {
   return {
     id: 'saved-pg',
     name: 'Warehouse Vertica',
@@ -201,6 +201,7 @@ describe('ConnectionFormManager', () => {
         { value: 'postgres', label: 'PostgreSQL' },
         { value: 'mysql', label: 'MySQL' },
         { value: 'mssql', label: 'Microsoft SQL Server' },
+        { value: 'vertica', label: 'Vertica' },
       ],
       form: expect.objectContaining({
         port: '8080',
@@ -452,6 +453,60 @@ describe('ConnectionFormManager', () => {
     });
   });
 
+  it('opens edit and duplicate forms for saved Vertica connections', async () => {
+    const editHarness = createPanelHarness();
+    const duplicateHarness = createPanelHarness();
+    vscodeMocks.createWebviewPanel
+      .mockReturnValueOnce(editHarness.panel)
+      .mockReturnValueOnce(duplicateHarness.panel);
+    const connectionManager = {
+      getPassword: vi.fn().mockResolvedValue(undefined),
+    } as unknown as import('../src/managers/connectionManager').ConnectionManager;
+    const driverManager = {} as import('../src/managers/driverManager').DriverManager;
+    const treeProvider = {} as import('../src/providers/connectionTreeProvider').ConnectionTreeProvider;
+    const verticaConnection = createVerticaConnection();
+
+    const manager = new ConnectionFormManager(createContext(), connectionManager, driverManager, treeProvider);
+
+    const editPromise = manager.openEdit(verticaConnection);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    await editHarness.sendMessage({ type: 'ready' });
+    expect(editHarness.postedMessages()[0]).toMatchObject({
+      type: 'initialize',
+      mode: 'edit',
+      driverLabel: 'Vertica',
+      driverLocked: true,
+      form: expect.objectContaining({
+        driver: 'vertica',
+        port: '5433',
+        catalog: 'warehouse',
+        schema: 'dbo',
+      }),
+    });
+    editHarness.panel.dispose();
+    await expect(editPromise).resolves.toBeUndefined();
+
+    const duplicatePromise = manager.openDuplicate(verticaConnection);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    await duplicateHarness.sendMessage({ type: 'ready' });
+    expect(duplicateHarness.postedMessages()[0]).toMatchObject({
+      type: 'initialize',
+      mode: 'duplicate',
+      driverLabel: 'Vertica',
+      driverLocked: true,
+      form: expect.objectContaining({
+        name: 'Warehouse Vertica Copy',
+        driver: 'vertica',
+        port: '5433',
+      }),
+    });
+    duplicateHarness.panel.dispose();
+    await expect(duplicatePromise).resolves.toBeUndefined();
+
+    expect(connectionManager.getPassword).toHaveBeenCalledTimes(4);
+    expect(vscodeMocks.showErrorMessage).not.toHaveBeenCalled();
+  });
+
   it('tests, saves, and connects a new SQL Server connection from the webview form', async () => {
     const harness = createPanelHarness();
     vscodeMocks.createWebviewPanel.mockReturnValue(harness.panel);
@@ -550,30 +605,5 @@ describe('ConnectionFormManager', () => {
       connection: savedConnection,
       connected: true,
     });
-  });
-
-  it('blocks unsupported drivers before opening edit or duplicate forms', async () => {
-    const connectionManager = {
-      getPassword: vi.fn(),
-    } as unknown as import('../src/managers/connectionManager').ConnectionManager;
-    const driverManager = {} as import('../src/managers/driverManager').DriverManager;
-    const treeProvider = {} as import('../src/providers/connectionTreeProvider').ConnectionTreeProvider;
-    const unsupportedConnection = createUnsupportedConnection();
-
-    const manager = new ConnectionFormManager(createContext(), connectionManager, driverManager, treeProvider);
-
-    await expect(manager.openEdit(unsupportedConnection)).resolves.toBeUndefined();
-    await expect(manager.openDuplicate(unsupportedConnection)).resolves.toBeUndefined();
-
-    expect(vscodeMocks.createWebviewPanel).not.toHaveBeenCalled();
-    expect(connectionManager.getPassword).not.toHaveBeenCalled();
-    expect(vscodeMocks.showErrorMessage).toHaveBeenNthCalledWith(
-      1,
-      'Vertica connections cannot be edited in the current form yet.',
-    );
-    expect(vscodeMocks.showErrorMessage).toHaveBeenNthCalledWith(
-      2,
-      'Vertica connections cannot be duplicated in the current form yet.',
-    );
   });
 });

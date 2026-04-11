@@ -2,9 +2,6 @@ import { describe, expect, it } from 'vitest';
 import { vi } from 'vitest';
 
 vi.mock('vscode', () => ({
-  ThemeIcon: class ThemeIcon {
-    constructor(readonly id: string) {}
-  },
   Uri: {
     joinPath: (base: { fsPath: string }, ...segments: string[]) => ({
       fsPath: [base.fsPath, ...segments].join('/'),
@@ -49,6 +46,18 @@ describe('getConnectionDriverIcon', () => {
     expect(getConnectionDriverIcon(extensionUri, 'mssql')).toEqual(
       expect.objectContaining({
         fsPath: '/extension-root/resources/icons/drivers/mssql.png',
+      }),
+    );
+  });
+
+  it('returns the registered Vertica asset path', () => {
+    const extensionUri = {
+      fsPath: '/extension-root',
+    } as import('vscode').Uri;
+
+    expect(getConnectionDriverIcon(extensionUri, 'vertica')).toEqual(
+      expect.objectContaining({
+        fsPath: '/extension-root/resources/icons/drivers/vertica.png',
       }),
     );
   });

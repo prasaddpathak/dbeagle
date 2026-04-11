@@ -41,7 +41,7 @@ More specifically, it is for people who already work in VS Code and regularly ne
 The current product scope is intentionally narrow and focused:
 
 - driver-shaped connection management with secure credential storage
-- four shipped runtime drivers today: Trino, PostgreSQL, MySQL, and SQL Server
+- five shipped runtime drivers today: Trino, PostgreSQL, MySQL, SQL Server, and Vertica
 - SQL execution from the active editor or selection
 - read-only query validation before execution
 - streamed result ingestion with paging, search, filtering, sorting, and export
@@ -78,9 +78,9 @@ If you want the implementation details, see [DESIGN.md](./DESIGN.md).
 
 V1 is intentionally constrained:
 
-- four shipped driver implementations: Trino, PostgreSQL, MySQL, and SQL Server
+- five shipped driver implementations: Trino, PostgreSQL, MySQL, SQL Server, and Vertica
 - shared driver descriptors and persisted connection models are already generalized for future engines
-- parser dialects focused on `trino`, `postgres`, `mysql`, `mssql`, and `ansi`
+- parser dialects focused on `trino`, `postgres`, `mysql`, `mssql`, `vertica`, and `ansi`
 - read-only exploration over administration
 - one primary result surface: grid first, charts after finalization
 - no backward-compatibility readers, compatibility aliases, or fail-soft runtime fallbacks
@@ -108,6 +108,9 @@ For reproducible local database checks:
 - `npm run test:local:postgres:up`
 - `npm run test:local:postgres:seed`
 - `npm run test:local:postgres:down`
+- `npm run test:local:vertica:up`
+- `npm run test:local:vertica:seed`
+- `npm run test:local:vertica:down`
 - `npm run test:local:mysql:up`
 - `npm run test:local:mysql:seed`
 - `npm run test:local:mysql:down`

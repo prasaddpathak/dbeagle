@@ -11,6 +11,7 @@ pub enum SqlDialectName {
     Mssql,
     Postgres,
     Trino,
+    Vertica,
 }
 
 impl SqlDialectName {
@@ -23,8 +24,9 @@ impl SqlDialectName {
             Some(value) if value == "mssql" => Ok(Self::Mssql),
             Some(value) if value == "postgres" => Ok(Self::Postgres),
             Some(value) if value == "trino" => Ok(Self::Trino),
+            Some(value) if value == "vertica" => Ok(Self::Vertica),
             Some(value) => Err(SqlParserError::new(format!(
-                "Unsupported SQL dialect '{value}'. Expected one of: ansi, mysql, mssql, postgres, trino."
+                "Unsupported SQL dialect '{value}'. Expected one of: ansi, mysql, mssql, postgres, trino, vertica."
             ))),
         }
     }
@@ -53,6 +55,12 @@ pub fn with_parser_dialect<T>(
         }
         SqlDialectName::Trino => {
             let dialect = GenericDialect {};
+            callback(&dialect)
+        }
+        // sqlparser-rs does not ship a native Vertica dialect today, so we reuse the
+        // PostgreSQL grammar as the closest supported parser behavior for Vertica SQL.
+        SqlDialectName::Vertica => {
+            let dialect = PostgreSqlDialect {};
             callback(&dialect)
         }
     }

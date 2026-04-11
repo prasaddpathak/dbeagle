@@ -99,6 +99,12 @@ vi.mock('../src/drivers/mssqlDriver', () => ({
   },
 }));
 
+vi.mock('../src/drivers/verticaDriver', () => ({
+  VerticaDriver: class VerticaDriver {
+    readonly id = 'vertica';
+  },
+}));
+
 vi.mock('../src/managers/connectionManager', () => ({
   ConnectionManager: class ConnectionManager {
     constructor(_context: ExtensionContext) {}
@@ -170,7 +176,7 @@ describe('activate', () => {
     vscodeMocks.registerDocumentSymbolProvider.mockClear();
   });
 
-  it('registers the shipped SQL Server runtime instead of the placeholder driver', async () => {
+  it('registers the shipped Vertica runtime alongside the other drivers', async () => {
     const { activate } = await import('../src/extension');
     const context = {
       extensionUri: { path: '/extension-root' },
@@ -180,7 +186,7 @@ describe('activate', () => {
 
     await activate(context);
 
-    expect(registryDriverIds).toEqual([['trino', 'postgres', 'mysql', 'mssql']]);
+    expect(registryDriverIds).toEqual([['trino', 'postgres', 'mysql', 'mssql', 'vertica']]);
     expect(vscodeMocks.registerCompletionItemProvider).toHaveBeenCalledWith(
       [
         { language: 'sql' },
