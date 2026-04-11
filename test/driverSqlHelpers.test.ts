@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { buildLimitedSql, buildTablePreviewSql } from '../src/drivers/sqlHelpers';
+import { buildLimitedSql, buildQualifiedTableName, buildTablePreviewSql } from '../src/drivers/sqlHelpers';
 
 describe('driver SQL helpers', () => {
   it('builds Trino/PostgreSQL-style limited SQL with LIMIT wrapping', () => {
@@ -63,5 +63,31 @@ describe('driver SQL helpers', () => {
         100,
       ),
     ).toBe('SELECT TOP (100) * FROM [warehouse].[dbo].[orders]');
+  });
+
+  it('qualifies identifiers using the driver-specific escaping rules', () => {
+    expect(
+      buildQualifiedTableName('postgres', {
+        catalog: 'warehouse',
+        schema: 'analytics.team',
+        table: 'orders"daily',
+      }),
+    ).toBe('"analytics.team"."orders""daily"');
+
+    expect(
+      buildQualifiedTableName('mysql', {
+        catalog: 'warehouse`prod',
+        schema: 'warehouse`prod',
+        table: 'orders`daily',
+      }),
+    ).toBe('`warehouse``prod`.`orders``daily`');
+
+    expect(
+      buildQualifiedTableName('mssql', {
+        catalog: 'warehouse]',
+        schema: 'dbo]',
+        table: 'orders]daily',
+      }),
+    ).toBe('[warehouse]]].[dbo]]].[orders]]daily]');
   });
 });

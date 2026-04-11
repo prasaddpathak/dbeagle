@@ -256,11 +256,12 @@ Note: The shipped Phase 3.3 implementation uses `tedious` row events plus reques
 
 - [x] Add a reproducible local PostgreSQL target under `test/local/`
 - [x] Add reproducible local targets for MySQL and SQL Server under `test/local/`
-- [ ] Add unit coverage for multi-driver connection parsing, form flows, registry bootstrap, and preview-SQL generation
-- [ ] Add manual smoke checks for connect, browse, preview, run query, cancel, and completion in each shipped driver
-- [ ] Keep driver rollout gated on the existing lint, typecheck, Rust, Vitest, and build baseline
+- [x] Add unit coverage for multi-driver connection parsing, form flows, registry bootstrap, and preview-SQL generation
+- [x] Add manual smoke checks for connect, browse, preview, run query, cancel, and completion in each shipped driver
+- [x] Keep driver rollout gated on the existing lint, typecheck, Rust, Vitest, and build baseline
 
 Note: The shared local matrix now covers Trino, PostgreSQL, MySQL, and SQL Server. The MySQL target landed during Phase 3.2; SQL Server completes the remaining Phase 3.4 local-target gap.
+The completion work for Phase 3.4 now also includes the driver-by-driver smoke matrix in `TESTING.md`, matching seed/query guidance in `test/local/README.md`, broader multi-driver Vitest coverage, and a shared `npm run test:baseline` gate that CI uses directly.
 
 ## Phase 4: Query Intelligence + AI Workflows
 

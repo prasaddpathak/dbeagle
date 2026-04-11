@@ -17,6 +17,26 @@ function createTrinoConnection(
   } as import('../src/types/connections').StoredConnectionConfig;
 }
 
+function createMssqlConnection(
+  overrides: Partial<import('../src/types/connections').StoredConnectionConfig> = {},
+) {
+  return {
+    id: 'saved-mssql-1',
+    name: 'Warehouse SQL Server',
+    driver: 'mssql' as const,
+    settings: {
+      host: 'sql.example.com',
+      port: 1433,
+      database: 'warehouse',
+      schema: 'analytics',
+      user: 'reader',
+      ssl: true,
+      trustServerCertificate: false,
+    },
+    ...overrides,
+  } as import('../src/types/connections').StoredConnectionConfig;
+}
+
 function createUnsupportedConnection() {
   return {
     id: 'saved-pg',
@@ -428,6 +448,106 @@ describe('ConnectionFormManager', () => {
     );
     expect(outcome).toEqual({
       connection: duplicatedConnection,
+      connected: true,
+    });
+  });
+
+  it('tests, saves, and connects a new SQL Server connection from the webview form', async () => {
+    const harness = createPanelHarness();
+    vscodeMocks.createWebviewPanel.mockReturnValue(harness.panel);
+
+    const savedConnection = createMssqlConnection({
+      settings: {
+        host: 'sql.example.com',
+        port: 1433,
+        database: 'warehouse',
+        schema: 'analytics',
+        user: 'reader',
+        ssl: true,
+        timeoutSeconds: 20,
+        trustServerCertificate: true,
+        maxPoolSize: 12,
+      },
+    });
+    const connectionManager = {
+      getPassword: vi.fn(),
+      saveConnection: vi.fn().mockResolvedValue(savedConnection),
+      setActiveConnection: vi.fn().mockResolvedValue(undefined),
+    } as unknown as import('../src/managers/connectionManager').ConnectionManager;
+    const driverManager = {
+      testConnection: vi.fn().mockResolvedValue({ ok: true, message: 'Connected.' }),
+      connect: vi.fn().mockResolvedValue(undefined),
+    } as unknown as import('../src/managers/driverManager').DriverManager;
+    const treeProvider = {
+      refresh: vi.fn(),
+    } as unknown as import('../src/providers/connectionTreeProvider').ConnectionTreeProvider;
+
+    const manager = new ConnectionFormManager(createContext(), connectionManager, driverManager, treeProvider);
+    const outcomePromise = manager.openCreate({ preferSaveAndConnect: true });
+
+    await harness.sendMessage({ type: 'ready' });
+    await harness.sendMessage({
+      type: 'runAction',
+      action: 'saveAndConnect',
+      form: {
+        name: 'Warehouse SQL Server',
+        driver: 'mssql',
+        host: 'sql.example.com',
+        port: '1433',
+        catalog: 'warehouse',
+        schema: 'analytics',
+        user: 'reader',
+        password: 'secret',
+        passwordMode: 'set',
+        ssl: true,
+        headers: '',
+        properties: '',
+        timeoutSeconds: '20',
+        trustServerCertificate: true,
+        maxPoolSize: '12',
+      },
+    });
+
+    const outcome = await outcomePromise;
+
+    expect(driverManager.testConnection).toHaveBeenCalledWith(
+      expect.objectContaining({
+        name: 'Warehouse SQL Server',
+        password: 'secret',
+        settings: expect.objectContaining({
+          host: 'sql.example.com',
+          port: 1433,
+          database: 'warehouse',
+          schema: 'analytics',
+          timeoutSeconds: 20,
+          trustServerCertificate: true,
+          maxPoolSize: 12,
+        }),
+      }),
+    );
+    expect(connectionManager.saveConnection).toHaveBeenCalledWith(
+      expect.objectContaining({
+        name: 'Warehouse SQL Server',
+        password: 'secret',
+        settings: expect.objectContaining({
+          host: 'sql.example.com',
+          port: 1433,
+          database: 'warehouse',
+          schema: 'analytics',
+          timeoutSeconds: 20,
+          trustServerCertificate: true,
+          maxPoolSize: 12,
+        }),
+      }),
+    );
+    expect(driverManager.connect).toHaveBeenCalledWith(savedConnection);
+    expect(connectionManager.setActiveConnection).toHaveBeenCalledWith(savedConnection.id);
+    expect(treeProvider.refresh).toHaveBeenCalledTimes(1);
+    expect(vscodeMocks.showInformationMessage).toHaveBeenCalledWith(
+      'Tested, saved, and connected Warehouse SQL Server.',
+    );
+    expect(outcome).toEqual({
+      connection: savedConnection,
       connected: true,
     });
   });

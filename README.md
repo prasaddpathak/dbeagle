@@ -41,7 +41,7 @@ More specifically, it is for people who already work in VS Code and regularly ne
 The current product scope is intentionally narrow and focused:
 
 - driver-shaped connection management with secure credential storage
-- two shipped runtime drivers today: Trino and PostgreSQL
+- four shipped runtime drivers today: Trino, PostgreSQL, MySQL, and SQL Server
 - SQL execution from the active editor or selection
 - read-only query validation before execution
 - streamed result ingestion with paging, search, filtering, sorting, and export
@@ -91,13 +91,11 @@ That narrow scope is what makes the positioning and product behavior coherent.
 
 ```bash
 npm ci
-npm run lint
-npm run typecheck
-cargo test --workspace
-npm run test:coverage
-npm run build
+npm run test:baseline
 npm run bench:rust
 ```
+
+`npm run test:baseline` runs the current validation gate: lint, typecheck, Rust workspace tests, Vitest coverage, and the extension build.
 
 For reproducible local database checks:
 
@@ -110,8 +108,14 @@ For reproducible local database checks:
 - `npm run test:local:postgres:up`
 - `npm run test:local:postgres:seed`
 - `npm run test:local:postgres:down`
+- `npm run test:local:mysql:up`
+- `npm run test:local:mysql:seed`
+- `npm run test:local:mysql:down`
+- `npm run test:local:mssql:up`
+- `npm run test:local:mssql:seed`
+- `npm run test:local:mssql:down`
 
-See [TESTING.md](./TESTING.md) for validation policy and benchmark budgets.
+See [TESTING.md](./TESTING.md) and [test/local/README.md](./test/local/README.md) for the validation policy, driver smoke matrix, and local target details.
 
 ## Packaging
 

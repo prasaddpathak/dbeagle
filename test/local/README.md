@@ -28,6 +28,19 @@ MySQL intentionally seeds directly into the `dbeagle` database because MySQL tre
 
 SQL Server seeds the same tables into the `demo` schema inside the `dbeagle` database and exposes all accessible databases as catalogs for tree and completion workflows.
 
+## Suggested Smoke Queries
+
+These queries line up with the manual Phase 3.4 smoke matrix in `TESTING.md` and give each shipped driver a quick run/cancel target against the shared seeded dataset:
+
+- Trino run: `SELECT order_id, order_status FROM dbeagle.demo.dummy_orders ORDER BY order_id DESC LIMIT 20;`
+- Trino cancel: `SELECT COUNT(*) FROM dbeagle.demo.dummy_orders a CROSS JOIN dbeagle.demo.order_items b;`
+- PostgreSQL run: `SELECT order_id, order_status FROM demo.dummy_orders ORDER BY order_id DESC LIMIT 20;`
+- PostgreSQL cancel: `SELECT COUNT(*) FROM demo.dummy_orders a CROSS JOIN demo.order_items b;`
+- MySQL run: `SELECT order_id, order_status FROM dbeagle.dummy_orders ORDER BY order_id DESC LIMIT 20;`
+- MySQL cancel: `SELECT COUNT(*) FROM dbeagle.dummy_orders a CROSS JOIN dbeagle.order_items b;`
+- SQL Server run: `SELECT TOP (20) order_id, order_status FROM [dbeagle].[demo].[dummy_orders] ORDER BY order_id DESC;`
+- SQL Server cancel: `SELECT COUNT(*) FROM [dbeagle].[demo].[dummy_orders] a CROSS JOIN [dbeagle].[demo].[order_items] b;`
+
 ## Start All Current Targets
 
 To start all currently shipped services together inside the shared `dbeagle` group:
