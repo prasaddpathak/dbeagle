@@ -234,15 +234,24 @@ export function toColumns(columns: readonly TediousColumnMetadata[] | undefined)
   }));
 }
 
-export function toQueryRow(columns: readonly TediousRowColumn[] | unknown): QueryRow {
-  if (!Array.isArray(columns)) {
-    return [];
+export function toQueryRow(row: unknown): QueryRow {
+  if (!Array.isArray(row)) {
+    if (row && typeof row === 'object') {
+      return Object.values(row as Record<string, unknown>).map((column) =>
+        column && typeof column === 'object' && 'value' in column
+          ? (column as TediousRowColumn).value
+          : column,
+      );
+    }
+
+    return [row];
   }
 
-  return columns.map((column) => {
-    const candidate = column as TediousRowColumn;
-    return candidate.value;
-  });
+  return row.map((column) =>
+    column && typeof column === 'object' && 'value' in column
+      ? (column as TediousRowColumn).value
+      : column,
+  );
 }
 
 export function toQueryStats(rowCount: number, startedAt: number) {

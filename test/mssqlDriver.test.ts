@@ -305,6 +305,19 @@ describe('MssqlDriver', () => {
     cancelCalls.length = 0;
   });
 
+  it('preserves scalar and object row payloads in the shared row normalizer', async () => {
+    const { toQueryRow } = await import('../src/drivers/mssql/shared');
+
+    expect(toQueryRow('value')).toEqual(['value']);
+    expect(
+      toQueryRow({
+        order_id: { value: 7 },
+        status: { value: 'paid' },
+      }),
+    ).toEqual([7, 'paid']);
+    expect(toQueryRow([{ value: 1 }, { value: 'ready' }])).toEqual([1, 'ready']);
+  });
+
   it('honors the configured TLS certificate validation mode', async () => {
     queueHealthCheck();
 
