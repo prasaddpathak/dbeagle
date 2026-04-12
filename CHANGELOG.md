@@ -4,6 +4,13 @@ All notable changes to DBeagle will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.1.3] - 2026-04-12
+
+### Fixed
+
+- stopped the add-connection password field from losing focus on every key press by avoiding a full webview rerender during password input
+- added regression coverage for password input rerender behavior and stored-password toggle syncing in the connection webview helpers
+
 ## [0.1.2] - 2026-04-11
 
 ### Fixed
