@@ -1,49 +1,28 @@
 <p align="center">
-  <img src="resources/marketplace/readme-header.png" alt="DBeagle" width="320" />
+  <img src="resources/marketplace/readme-header.png" alt="DBeagle logo" width="360" />
 </p>
 
-<h1 align="center">DBeagle</h1>
+# DBeagle
 
-<p align="center"><strong>Fast, read-only SQL exploration in VS Code.</strong></p>
+**SQL exploration in VS Code without leaving your flow.**
 
-<p align="center">Preview release for developers and data engineers who want safer production access, responsive large-result exploration, and a workflow that stays inside the editor.</p>
+DBeagle brings querying, result browsing, charting, and connection management directly into VS Code. Connect to your databases, run SQL from the editor, inspect large result sets, and keep working in the same environment where your code and AI tools already live.
 
-## Install
+Read-only mode is available when you want extra guardrails. Keep it on for safer production access, or turn it off when you need write access.
 
-Install DBeagle from the VS Code Marketplace, or install a local VSIX during preview validation:
+- Website: [dbeagle.fyi](https://dbeagle.fyi)
+- Marketplace: [PrasadPathak.dbeagle](https://marketplace.visualstudio.com/items?itemName=PrasadPathak.dbeagle)
 
-```bash
-code --install-extension dbeagle-<target>.vsix
-```
+## Why Teams Use DBeagle
 
-The preview release currently supports:
+- Stay inside VS Code instead of bouncing to a separate database client
+- Connect to Trino, PostgreSQL, MySQL, SQL Server, and Vertica from one extension
+- Stream large result sets with search, filter, sort, paging, and export
+- Turn query results into built-in charts without leaving the editor
+- Use named `$parameters`, SQL outline support, and completions to move faster
+- Keep passwords and Trino headers in VS Code `SecretStorage`
 
-- macOS: `darwin-x64`, `darwin-arm64`
-- Linux: `linux-x64`
-- Windows: `win32-x64`
-
-Virtual workspaces are not supported in this preview release.
-
-## Quick Start
-
-1. Open the `DBeagle` view container in the Activity Bar.
-2. Select `Add Connection`.
-3. Choose a driver and enter the host, port, and database or catalog details.
-4. Save the connection or use `Save and Connect`.
-5. Open a SQL, Trino, PostgreSQL, MySQL, MSSQL, or TSQL editor and run `DBeagle: Run Query`.
-
-## What DBeagle Is For
-
-DBeagle is built for fast, focused database exploration:
-
-- read-only query validation before execution
-- streamed result ingestion with paging, filtering, sorting, and export
-- table previews from the connection tree
-- result panels that stay attached to the editor or detach into their own panel
-- charting for finalized result sets
-- secure password storage via VS Code `SecretStorage`
-
-The preview release ships runtime support for:
+## Supported Databases
 
 - Trino
 - PostgreSQL
@@ -51,55 +30,69 @@ The preview release ships runtime support for:
 - Microsoft SQL Server
 - Vertica
 
-## Why It Exists
+## What You Can Do
 
-Most SQL workflows in VS Code force a tradeoff:
+- Add, test, save, duplicate, and switch database connections
+- Preview tables and browse catalogs and schemas from the connection tree
+- Run SQL from `.sql` files with `Cmd/Ctrl+Enter`
+- Stream results into the DBeagle panel or detach them into their own panel
+- Search, filter, sort, and export results to CSV or JSON
+- Build bar, line, pie, and scatter charts from query results
+- Export charts as PNG images
+- Use named `$parameters` in queries for reusable SQL
+- Keep reusable SQL scratch files outside your repo
+- Navigate faster with SQL outline support and completions
 
-- lightweight extensions often struggle once result sets grow
-- desktop clients break the flow between code, queries, and investigation
-- write-capable tools add risk when you only need safe inspection
+## Read-Only Mode
 
-DBeagle is intentionally narrow. It is not a database admin tool, a BI dashboard, or a general-purpose write client. The product goal is safer, faster, read-only exploration.
+DBeagle can block mutating SQL before it reaches your database. Read-only mode is enabled by default, and you can toggle it from the DBeagle connections view when you need write access.
 
-## How It Stays Responsive
+This makes DBeagle useful in both modes:
 
-DBeagle uses a hybrid extension architecture:
+- safer production exploration when guardrails matter
+- faster day-to-day querying when you need flexibility
 
-- TypeScript handles the VS Code extension host, connection flows, and editor integration
-- Rust handles performance-sensitive result ingestion, paging, filtering, sorting, chart shaping, and export
-- a Rust SQL parser compiled to WebAssembly handles splitting, read-only checks, completion context, and outline support
+## Quick Start
 
-If you want more implementation detail, see [DESIGN.md](./DESIGN.md).
+1. Install DBeagle from the VS Code Marketplace.
+2. Open the `DBeagle` view in the Activity Bar.
+3. Select `Add Connection`, choose a driver, and verify the connection.
+4. Open a SQL file and run `DBeagle: Run Query`.
+5. Explore the results grid, switch to chart view, or export what you need.
 
-## Security Notes
+## Platforms
 
-- DBeagle blocks mutating SQL by default.
-- Passwords are stored in VS Code `SecretStorage`.
-- Trino headers are stored in `SecretStorage` instead of workspace settings.
-- Webviews use nonce-based scripts with a restrictive CSP.
+The current preview supports:
+
+- macOS Apple Silicon
+- macOS Intel
+- Linux x64
+- Windows x64
+
+Virtual workspaces are not supported in this preview release.
+
+## Built For Speed
+
+DBeagle uses a hybrid architecture so the UI stays responsive even when the data does not:
+
+- TypeScript handles the VS Code extension experience
+- Rust powers result ingestion, filtering, sorting, chart shaping, and export
+- WebAssembly powers SQL parsing, read-only checks, outline support, and parameter extraction
 
 ## Development
+
+If you are working on the extension itself:
 
 ```bash
 npm ci
 npm run test:baseline
 ```
 
-Useful commands:
-
-- `npm run test:vscode`
-- `npm run package:preflight`
-- `npm run bench:rust`
-- `npm run test:local:up`
-- `npm run test:local:seed`
-- `npm run test:local:down`
-
-`npm run test:baseline` runs the current validation gate: lint, typecheck, Rust workspace tests, Vitest coverage, and the extension build.
-
-For packaging and local database validation details, see:
+More details:
 
 - [TESTING.md](./TESTING.md)
 - [test/local/README.md](./test/local/README.md)
+- [DESIGN.md](./DESIGN.md)
 - [ROADMAP.md](./ROADMAP.md)
 
 ## Support

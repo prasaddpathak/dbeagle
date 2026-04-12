@@ -4,6 +4,14 @@ All notable changes to DBeagle will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.1.1] - 2026-04-11
+
+### Changed
+
+- refreshed the Marketplace README to reflect the current DBeagle experience, optional read-only mode, and supported workflows
+- updated Marketplace branding assets and fixed the header and icon logo exports
+- pointed the extension homepage and README links to `dbeagle.fyi`
+
 ## [0.1.0] - 2026-04-11
 
 ### Added
