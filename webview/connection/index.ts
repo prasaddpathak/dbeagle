@@ -76,12 +76,13 @@ function updateFormValue<K extends keyof ConnectionFormValues>(key: K, value: Co
   }
 
   if (key === 'password') {
-    setState({
+    state = {
       ...state,
       form: withResolvedPasswordMode(state.form, {
         password: value as ConnectionFormValues['password'],
       }),
-    });
+    };
+    refreshUi();
     return;
   }
 

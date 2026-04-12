@@ -42,12 +42,26 @@ function updateActionButtons(hasErrors: boolean, busy: boolean): void {
   }
 }
 
-export function refreshFormUi(errors: FieldErrors, state: Pick<AppState, 'showValidation' | 'busyAction'>): void {
+function syncStoredPasswordToggle(state: Pick<AppState, 'hasStoredPassword' | 'form'>): void {
+  const removeStoredPassword = document.getElementById('removeStoredPassword') as HTMLInputElement | null;
+  if (!removeStoredPassword) {
+    return;
+  }
+
+  removeStoredPassword.checked =
+    state.hasStoredPassword && state.form.passwordMode === 'clear' && state.form.password.trim().length === 0;
+}
+
+export function refreshFormUi(
+  errors: FieldErrors,
+  state: Pick<AppState, 'showValidation' | 'busyAction' | 'hasStoredPassword' | 'form'>,
+): void {
   for (const key of fieldErrorKeys) {
     setFieldError(key, errors[key], state.showValidation);
   }
 
   updateActionButtons(Object.keys(errors).length > 0, Boolean(state.busyAction));
+  syncStoredPasswordToggle(state);
 }
 
 export function bindEvents(handlers: ConnectionFormDomHandlers): void {
