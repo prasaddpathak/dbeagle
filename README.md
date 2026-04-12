@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="resources/marketplace/readme-header.png" alt="DBeagle logo" width="360" />
+  <img src="https://pub-e2edea7403eb49c89594d601a2099dfe.r2.dev/readme-header.png" alt="DBeagle logo" width="360" />
 </p>
 
 # DBeagle

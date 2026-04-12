@@ -4,6 +4,12 @@ All notable changes to DBeagle will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.1.2] - 2026-04-11
+
+### Fixed
+
+- switched the Marketplace README header image to a public hosted asset so it renders correctly while the repository remains private
+
 ## [0.1.1] - 2026-04-11
 
 ### Changed
