@@ -1,4 +1,4 @@
-import type { QueryResult as TrinoQueryResult } from 'trino-client';
+import type { QueryResult as TrinoQueryResult } from '@trinodb/trino-js-client';
 
 import type {
   BoundedQueryRequest,

@@ -39,7 +39,7 @@ const queryMock = vi.fn(async (query: { query: string }) => {
 });
 const cancelMock = vi.fn(async (queryId: string) => ({ id: queryId }));
 
-vi.mock('trino-client', () => {
+vi.mock('@trinodb/trino-js-client', () => {
   class BasicAuth {
     readonly type = 'basic';
 
