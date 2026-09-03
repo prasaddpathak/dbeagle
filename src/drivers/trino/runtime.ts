@@ -1,7 +1,7 @@
 import http from 'node:http';
 import https from 'node:https';
 
-import { BasicAuth, Trino, type QueryResult as TrinoQueryResult } from 'trino-client';
+import { BasicAuth, Trino, type QueryResult as TrinoQueryResult } from '@trinodb/trino-js-client';
 
 import type { ConnectionConfig } from '../interfaces';
 import {

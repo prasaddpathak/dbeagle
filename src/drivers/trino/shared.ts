@@ -5,7 +5,7 @@ import type {
   Query as TrinoQuery,
   QueryResult as TrinoQueryResult,
   Trino,
-} from 'trino-client';
+} from '@trinodb/trino-js-client';
 
 import type {
   ConnectionConfig,
