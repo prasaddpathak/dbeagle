@@ -71,7 +71,7 @@ export async function runStatementExecution(options: {
         executionTimeMs,
         queryId,
         truncated: truncatedByRowLimit,
-        statusMessage: truncatedByRowLimit ? buildRowLimitMessage(maxRows) : undefined,
+        statusMessage: truncatedByRowLimit ? buildRowLimitMessage(rowCount) : undefined,
       });
     };
 
@@ -108,7 +108,7 @@ export async function runStatementExecution(options: {
         });
 
         const hitRowLimit = rowCount >= maxRows;
-        if (hitRowLimit && (pageRowsWereTruncated || !page.isLast)) {
+        if (page.truncated || (hitRowLimit && (pageRowsWereTruncated || !page.isLast))) {
           truncatedByRowLimit = true;
           statementAbortController.abort();
           if (queryId) {
@@ -116,7 +116,7 @@ export async function runStatementExecution(options: {
           }
 
           options.progress.report({
-            message: `${statementLabel(statement.fragment.index, options.statements.length)}: ${buildRowLimitMessage(maxRows)}`,
+            message: `${statementLabel(statement.fragment.index, options.statements.length)}: ${buildRowLimitMessage(rowCount)}`,
           });
           break;
         }

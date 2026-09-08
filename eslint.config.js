@@ -12,6 +12,7 @@ module.exports = tseslint.config(
       'node_modules/**',
       'out/**',
       'target/**',
+      '**/target/**',
       'crates/sql-parser/dist/**',
       'esbuild.mjs',
       'eslint.config.js',
@@ -21,6 +22,10 @@ module.exports = tseslint.config(
   },
   eslint.configs.recommended,
   ...tseslint.configs.recommended,
+  {
+    files: ['scripts/package-runtime.mjs'],
+    languageOptions: { globals: { process: 'readonly', console: 'readonly', fetch: 'readonly' } },
+  },
   {
     files: ['**/*.ts'],
     languageOptions: {

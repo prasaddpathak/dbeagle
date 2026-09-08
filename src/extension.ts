@@ -1,16 +1,15 @@
-import { commands, ExtensionContext, TreeView, languages, window } from 'vscode';
+import path from 'node:path';
+import { RuntimeClient } from './runtime/client';
+import type { ConnectionProfile } from './runtime/contracts';
+import { RuntimeDatabaseDriver } from './runtime/vscodeDriver';
+import { commands, ExtensionContext, TreeView, languages, window, workspace, ConfigurationTarget } from 'vscode';
 
 import { ConnectionFormManager } from './connectionForm/connectionFormManager';
 import { getConfiguration } from './config';
 import { registerCommands } from './commands';
 import { COMMANDS, VIEW_IDS } from './constants';
 import { getSupportedSqlLanguageIds } from './drivers/descriptors';
-import { MssqlDriver } from './drivers/mssqlDriver';
-import { MySqlDriver } from './drivers/mysqlDriver';
-import { PostgresDriver } from './drivers/postgresDriver';
 import { DriverRegistry } from './drivers/registry';
-import { TrinoDriver } from './drivers/trinoDriver';
-import { VerticaDriver } from './drivers/verticaDriver';
 import { ConnectionManager } from './managers/connectionManager';
 import { DriverManager } from './managers/driverManager';
 import { ConnectionTreeProvider } from './providers/connectionTreeProvider';
@@ -31,19 +30,49 @@ import { ConnectionStatusBar } from './status/connectionStatusBar';
 let queryOutlineTreeView: TreeView<QueryOutlineItemState> | undefined;
 let activeConnectionManager: ConnectionManager | undefined;
 let activeDriverManager: DriverManager | undefined;
+let activeRuntimeClient: RuntimeClient | undefined;
 const SQL_LANGUAGE_SELECTORS = getSupportedSqlLanguageIds().map((language) => ({ language }));
 
 export async function activate(context: ExtensionContext): Promise<void> {
   const configuration = getConfiguration();
   const connectionManager = new ConnectionManager(context);
   activeConnectionManager = connectionManager;
-  const driverRegistry = new DriverRegistry([
-    new TrinoDriver(),
-    new PostgresDriver(),
-    new MySqlDriver(),
-    new MssqlDriver(),
-    new VerticaDriver(),
-  ]);
+  const runtimeClient = new RuntimeClient({
+    executable: process.execPath,
+    args: [path.join(context.extensionPath, 'dist', 'cli.js'), 'serve', '--stdio'],
+    env: { ...process.env, ELECTRON_RUN_AS_NODE: '1', DBEAGLE_ROOT: context.extensionPath },
+  });
+  activeRuntimeClient = runtimeClient;
+  context.subscriptions.push(commands.registerCommand('dbeagle.importSharedConnections', async () => {
+    const profiles = await runtimeClient.invoke('connections.list') as ConnectionProfile[];
+    const existing = connectionManager.getConnections();
+    const ids = new Set(existing.map(connection => connection.id));
+  const additions = profiles.filter(profile => !ids.has(profile.id)).map(({ mcpEnabled: _mcp, allowWrites: _writes, secretRef: _secret, headersSecretRef: _headers, ...connection }) => connection);
+    await workspace.getConfiguration('dbeagle').update('connections', [...existing, ...additions], ConfigurationTarget.Global);
+    void window.showInformationMessage(`Imported ${additions.length} shared connection(s). Existing connections were preserved.`);
+  }));
+  context.subscriptions.push(commands.registerCommand('dbeagle.shareConnection', async () => {
+    const selected = await window.showQuickPick(connectionManager.getConnections().map(connection => ({ label: connection.name, description: connection.driver, connection })), { placeHolder: 'Choose a connection to share with CLI and desktop' });
+    if (!selected) return;
+    const connection = selected.connection;
+    const profiles = await runtimeClient.invoke('connections.list') as ConnectionProfile[];
+    const previous = profiles.find(profile => profile.id === connection.id);
+    const settings = { ...connection.settings };
+    delete (settings as { headers?: unknown }).headers;
+    const credentialChoice = await window.showQuickPick(['Share profile only', 'Copy credentials to macOS Keychain'], { placeHolder: 'Credentials remain in VS Code unless you choose to copy them' });
+    if (!credentialChoice) return;
+    const copySecrets = credentialChoice === 'Copy credentials to macOS Keychain';
+    await runtimeClient.invoke('connections.save', {
+      profile: { ...connection, settings, mcpEnabled: previous?.mcpEnabled ?? false, allowWrites: previous?.allowWrites ?? false, secretRef: previous?.secretRef, headersSecretRef: previous?.headersSecretRef },
+      password: copySecrets ? await connectionManager.getPassword(connection.id) : undefined,
+      headers: copySecrets && connection.driver === 'trino' ? await connectionManager.getTrinoHeaders(connection.id) : undefined,
+    });
+    void window.showInformationMessage('Connection shared. Enable MCP access separately in the CLI or desktop when needed.');
+  }));
+
+  const driverRegistry = new DriverRegistry(
+    (['trino', 'postgres', 'mysql', 'mssql', 'vertica'] as const).map(id => new RuntimeDatabaseDriver(id, runtimeClient, () => !getConfiguration().blockMutations, () => getConfiguration().resultGridMaxRows)),
+  );
   const driverManager = new DriverManager(connectionManager, driverRegistry);
   activeDriverManager = driverManager;
   const connectionTreeProvider = new ConnectionTreeProvider(connectionManager, driverManager, context.extensionUri);
@@ -161,4 +190,6 @@ export async function deactivate(): Promise<void> {
   queryOutlineTreeView = undefined;
 
   await Promise.allSettled([driverManager?.disposeAsync(), connectionManager?.disposeAsync()]);
+  await activeRuntimeClient?.dispose();
+  activeRuntimeClient = undefined;
 }

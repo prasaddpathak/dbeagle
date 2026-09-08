@@ -52,6 +52,7 @@ export interface QueryResultPage {
   readonly rows: readonly QueryRow[];
   readonly pageNumber: number;
   readonly isLast: boolean;
+  readonly truncated?: boolean;
   readonly queryId?: string;
   readonly stats?: QueryStats;
 }

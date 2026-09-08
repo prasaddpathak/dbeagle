@@ -102,3 +102,18 @@ Need help, want to report a bug, or want to suggest an improvement? See [SUPPORT
 ## License
 
 [MIT](./LICENSE)
+
+## Standalone CLI, MCP, and VS Code
+
+This MIT-licensed repository contains the free CLI, opt-in read-only MCP server, VS Code extension, database drivers, and shared Node/Rust runtime. All five existing databases are preserved, and results default to 100 rows per page.
+
+```sh
+npm ci
+npm run build:release
+npm run cli -- --help
+npm run package:cli
+```
+
+Read [CLI and MCP setup](docs/CLI.md), [implementation and verification status](docs/IMPLEMENTATION.md), and the [architecture research](docs/research/architecture-proposal.md). Standalone archives bundle Node and native assets.
+
+The commercial desktop product now lives in [prasaddpathak/dbeagle-app](https://github.com/prasaddpathak/dbeagle-app). It consumes a versioned runtime artifact from this repository; neither the CLI/MCP tools nor the VS Code extension require the desktop app.

@@ -46,6 +46,40 @@ fn builds_pages_from_columnar_storage() {
 }
 
 #[test]
+fn cached_view_updates_after_append_and_rejects_invalid_pages_atomically() {
+    let mut store = build_store();
+    let options = ViewOptions::default();
+    assert_eq!(store.count_rows(&options).unwrap(), 3);
+    store.append_page(IngestPage {
+        columns: vec![],
+        rows: vec![vec![json!(4), json!("Dana"), json!(1.0)]],
+    }).unwrap();
+    assert_eq!(store.count_rows(&options).unwrap(), 4);
+    assert_eq!(store.get_page(3, 100, &options).unwrap().rows[0][1], json!("Dana"));
+    assert!(store.append_page(IngestPage {
+        columns: vec![], rows: vec![vec![json!(5), json!("Eve"), json!(0)], vec![json!(6)]],
+    }).is_err());
+    assert_eq!(store.row_count(), 4);
+    assert_eq!(store.count_rows(&options).unwrap(), 4);
+}
+
+#[test]
+fn changing_views_and_export_preserve_values() {
+    let store = build_store();
+    let filtered = ViewOptions {
+        search: Some(SearchQuery { query: "Alice".to_owned(), columns: vec![], case_sensitive: false }),
+        ..ViewOptions::default()
+    };
+    assert_eq!(store.count_rows(&filtered).unwrap(), 1);
+    assert_eq!(store.count_rows(&ViewOptions::default()).unwrap(), 3);
+    let dir = tempfile::tempdir().unwrap();
+    let output = dir.path().join("result.json");
+    assert_eq!(store.export_json(output.to_str().unwrap(), &filtered).unwrap(), 1);
+    let value: Value = serde_json::from_str(&std::fs::read_to_string(output).unwrap()).unwrap();
+    assert_eq!(value[0]["name"], json!("Alice"));
+}
+
+#[test]
 fn filters_and_sorts_rows() {
     let store = build_store();
     let options = ViewOptions {
@@ -87,7 +121,7 @@ fn filters_rows_with_search_terms() {
     };
 
     let indices = store.build_view_indices(&options).expect("search indices");
-    assert_eq!(indices, vec![0]);
+    assert_eq!(indices.as_ref(), &vec![0]);
 }
 
 #[test]

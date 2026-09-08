@@ -1,0 +1,150 @@
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { DBeagleRuntime } from '../src/runtime/runtime';
+import { DriverRegistry } from '../src/drivers/registry';
+import type { DatabaseDriver } from '../src/drivers/interfaces';
+import type { NativeBinding } from '../src/native/types';
+const profile = { id: 'test', name: 'Test', driver: 'postgres', mcpEnabled: true, settings: { host: 'localhost', port: 5432, ssl: false } };
+const cleanups: (() => Promise<unknown>)[] = [];
+afterEach(async () => { for (const cleanup of cleanups.splice(0).reverse()) await cleanup(); });
+async function setup(extra: ConstructorParameters<typeof DBeagleRuntime>[0] = {}) {
+  const dataDir = await mkdtemp(path.join(tmpdir(), 'dbeagle-runtime-'));
+  cleanups.push(() => rm(dataDir, { recursive: true, force: true }));
+  const stream = vi.fn(async function* () { yield { columns: [{ name: 'n' }], rows: [[1], [2], [3]], pageNumber: 0, isLast: true }; });
+  const driver = { id: 'postgres', connect: vi.fn(async config => ({ id: config.id, driver: 'postgres', config })), disconnect: vi.fn(), stream, cancel: vi.fn(), testConnection: vi.fn(async () => ({ ok: true })) } as unknown as DatabaseDriver;
+  const native: NativeBinding = { createResultStore: () => {
+    const rows: unknown[][] = []; let finalized = false;
+    return { appendPage: page => { rows.push(...page.rows.map(r => [...r])); return rows.length; }, rowCount: () => rows.length,
+      finalize: () => { finalized = true; }, isFinalized: () => finalized, countRows: () => rows.length,
+      getPage: (offset, limit) => ({ rows: rows.slice(offset, offset + limit), columns: [{ name: 'n' }], offset, limit, totalRows: rows.length, visibleRows: rows.length, finalized }),
+      chart: vi.fn(), exportCsv: vi.fn(), exportJson: vi.fn() };
+  } };
+  const runtime = new DBeagleRuntime({ dataDir, registry: new DriverRegistry([driver]), native,
+    parser: { check_read_only: sql => JSON.stringify({ readOnly: /^select/i.test(sql), statements: [{}] }), format_sql: () => '{}', split_statements: sql => JSON.stringify([{ index: 0, text: sql.replace(/;$/, ''), startOffset: 0, endOffset: sql.replace(/;$/, '').length, terminated: sql.endsWith(';') }]), complete_with_metadata: () => '{}' }, ...extra });
+  cleanups.push(() => runtime.dispose());
+  if (extra.mode !== 'agent') await runtime.invoke('connections.save', { profile });
+  return { runtime, dataDir, driver, stream };
+}
+async function finish(runtime: DBeagleRuntime, queryId: string) {
+  for (let i = 0; i < 100; i++) {
+    const status = await runtime.invoke('query.status', { queryId }) as { status: string };
+    if (status.status !== 'running') return status;
+    await new Promise(resolve => setTimeout(resolve, 1));
+  }
+  throw new Error('Query failed to finish');
+}
+describe('headless runtime', () => {
+  it('runs and pages bounded results without VS Code', async () => {
+    const { runtime } = await setup();
+    expect(await runtime.invoke('sql.statements', { sql: 'select 1;' })).toMatchObject([{ text: 'select 1', terminated: true }]);
+    const start = await runtime.invoke('query.start', { connectionId: 'test', sql: 'select 1', maxRows: 2 }) as { queryId: string };
+    expect(await finish(runtime, start.queryId)).toMatchObject({ status: 'completed', rowCount: 2, truncated: true });
+    expect(await runtime.invoke('result.page', { queryId: start.queryId })).toMatchObject({ rows: [[1], [2]], limit: 100 });
+    expect(await runtime.invoke('result.stats', { queryId: start.queryId })).toMatchObject({ rowCount: 2, columnCount: 1, diskBytes: 0, storage: 'memory', finalized: true });
+    await runtime.invoke('result.release', { queryId: start.queryId });
+    await expect(runtime.invoke('query.status', { queryId: start.queryId })).rejects.toThrow('released');
+  });
+  it('tests draft connection settings without persisting the profile', async () => {
+    const { runtime, dataDir, driver } = await setup();
+    const draft = { ...profile, id: 'draft', name: 'Draft', settings: { ...profile.settings, host: 'draft.example.test' } };
+    expect(await runtime.invoke('connections.test', { profile: draft, password: 'temporary' })).toMatchObject({ ok: true });
+    expect(driver.testConnection).toHaveBeenCalledWith(expect.objectContaining({ id: 'draft', password: 'temporary', settings: expect.objectContaining({ host: 'draft.example.test' }) }));
+    expect(await readFile(path.join(dataDir, 'connections.json'), 'utf8')).not.toContain('draft.example.test');
+  });
+  it('persists a connection-level write policy and defaults older profiles to read-only', async () => {
+    const { runtime } = await setup();
+    expect(await runtime.invoke('connections.list')).toEqual([
+      expect.objectContaining({ id: 'test', allowWrites: false }),
+    ]);
+    await runtime.invoke('connections.save', { profile: { ...profile, allowWrites: true } });
+    expect(await runtime.invoke('connections.list')).toEqual([
+      expect.objectContaining({ id: 'test', allowWrites: true }),
+    ]);
+    await expect(runtime.invoke('connections.save', {
+      profile: { ...profile, allowWrites: 'yes' },
+    })).rejects.toThrow('allowWrites must be a boolean');
+  });
+  it('requires explicit human writes and rejects invalid limits', async () => {
+    const { runtime, stream } = await setup();
+    await expect(runtime.invoke('query.start', { connectionId: 'test', sql: 'delete from t' })).rejects.toThrow('Read-only');
+    expect(stream).not.toHaveBeenCalled();
+    await expect(runtime.invoke('query.start', { connectionId: 'test', sql: 'select 1', pageSize: -1 })).rejects.toThrow('integer');
+    const start = await runtime.invoke('query.start', { connectionId: 'test', sql: 'delete from t', allowWrites: true }) as { queryId: string };
+    await finish(runtime, start.queryId); expect(stream).toHaveBeenCalledOnce();
+  });
+  it('agent access requires opt-in and cannot enable writes or mutate profiles', async () => {
+    const { runtime: human, dataDir } = await setup();
+    await human.invoke('connections.save', { profile: { ...profile, mcpEnabled: false } });
+    const { runtime: agent } = await setup({ mode: 'agent', dataDir });
+    expect(await agent.invoke('connections.list')).toEqual([]);
+    await expect(agent.invoke('query.start', { connectionId: 'test', sql: 'select 1' })).rejects.toThrow('opted in');
+    await expect(agent.invoke('connections.save', { profile })).rejects.toThrow('human');
+    await human.invoke('connections.save', { profile });
+    await expect(agent.invoke('query.start', { connectionId: 'test', sql: 'delete from t', allowWrites: true })).rejects.toThrow('Read-only');
+    await expect(agent.invoke('connections.test', { profile })).rejects.toThrow('human session');
+  });
+  it('persists only secret references and rejects plaintext settings', async () => {
+    const set = vi.fn(async () => undefined);
+    const { runtime, dataDir } = await setup({ secrets: { set, get: vi.fn(), delete: vi.fn() } });
+    await runtime.invoke('connections.save', { profile, password: 'DO-NOT-PERSIST' });
+    expect(await readFile(path.join(dataDir, 'connections.json'), 'utf8')).not.toContain('DO-NOT-PERSIST');
+    expect(set).toHaveBeenCalledWith({ kind: 'keychain', name: 'test:password' }, 'DO-NOT-PERSIST');
+    await expect(runtime.invoke('connections.save', { profile: { ...profile, settings: { ...profile.settings, password: 'secret' } } })).rejects.toThrow('secret references');
+  });
+  it('enforces retained result and aggregate byte quotas', async () => {
+    const { runtime } = await setup({ maxRetainedResults: 1, maxResultBytes: 1 });
+    const start = await runtime.invoke('query.start', { connectionId: 'test', sql: 'select 1' }) as { queryId: string };
+    expect(await finish(runtime, start.queryId)).toMatchObject({ status: 'failed', rowCount: 0 });
+    await expect(runtime.invoke('query.start', { connectionId: 'test', sql: 'select 1' })).rejects.toThrow('Result quota');
+  });
+  it('bounds agent requests centrally and denies results after opt-in is revoked', async () => {
+    const { runtime: human, dataDir } = await setup();
+    const { runtime: agent } = await setup({ mode: 'agent', dataDir });
+    await expect(agent.invoke('query.start', { connectionId: 'test', sql: 'select 1', maxRows: 1001 })).rejects.toThrow('integer');
+    await expect(agent.invoke('query.start', { connectionId: 'test', sql: 'select 1', timeoutSeconds: 61 })).rejects.toThrow('integer');
+    const start = await agent.invoke('query.start', { connectionId: 'test', sql: 'select 1' }) as { queryId: string };
+    await finish(agent, start.queryId);
+    await human.invoke('connections.save', { profile: { ...profile, mcpEnabled: false } });
+    await expect(agent.invoke('result.page', { queryId: start.queryId })).rejects.toThrow('opted in');
+  });
+  it('keeps cancellation pending until the driver actually settles', async () => {
+    const { runtime, stream } = await setup();
+    let release!: () => void;
+    const gate = new Promise<void>(resolve => { release = resolve; });
+    stream.mockImplementation(async function* () { await gate; yield { columns: [{ name: 'n' }], rows: [], pageNumber: 0, isLast: true }; });
+    const start = await runtime.invoke('query.start', { connectionId: 'test', sql: 'select 1' }) as { queryId: string };
+    await new Promise(resolve => setTimeout(resolve, 1));
+    expect(await runtime.invoke('query.cancel', { queryId: start.queryId })).toMatchObject({ status: 'running', cancellationRequested: true });
+    release();
+    expect(await finish(runtime, start.queryId)).toMatchObject({ status: 'cancelled', cancelReason: 'user' });
+  });
+  it('expires idle results and accepts human zero-column command completion', async () => {
+    const { runtime, stream } = await setup({ resultTtlMs: 5 });
+    stream.mockImplementation(async function* () { yield { columns: [], rows: [], pageNumber: 0, isLast: true }; });
+    const start = await runtime.invoke('query.start', { connectionId: 'test', sql: 'create table t (n int)', allowWrites: true }) as { queryId: string };
+    expect(await finish(runtime, start.queryId)).toMatchObject({ status: 'completed', rowCount: 0 });
+    await new Promise(resolve => setTimeout(resolve, 10));
+    await expect(runtime.invoke('result.page', { queryId: start.queryId })).rejects.toThrow('released');
+  });
+
+  it('retains SQL diagnostics while redacting resolved secrets', async () => {
+    const { runtime, stream } = await setup();
+    await runtime.invoke('connections.session', { profile, password: 'super-secret' });
+    stream.mockImplementation(async function* () { throw new Error('Syntax near FROM; password=super-secret and super-secret'); yield { columns: [], rows: [], pageNumber: 0, isLast: true }; });
+    const start = await runtime.invoke('query.start', { connectionId: 'test', sql: 'select broken' }) as { queryId: string };
+    const status = await finish(runtime, start.queryId);
+    expect(status).toMatchObject({ status: 'failed', error: expect.stringContaining('Syntax near FROM') });
+    expect(JSON.stringify(status)).not.toContain('super-secret');
+  });
+
+  it('preserves disabled human timeouts while retaining agent timeout limits', async () => {
+    const { runtime, stream } = await setup();
+    await runtime.invoke('connections.save', { profile: { ...profile, settings: { ...profile.settings, timeoutSeconds: 0 } } });
+    const started = await runtime.invoke('query.start', { connectionId: 'test', sql: 'select 1', timeoutSeconds: 0 }) as { queryId: string };
+    expect(await finish(runtime, started.queryId)).toMatchObject({ status: 'completed' });
+    expect(stream).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ timeoutSeconds: 0 }));
+  });
+
+});

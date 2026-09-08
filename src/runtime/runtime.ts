@@ -1,0 +1,386 @@
+import { randomUUID } from 'node:crypto';
+import { mkdir, open, readFile, rename, unlink, writeFile } from 'node:fs/promises';
+import { homedir } from 'node:os';
+import path from 'node:path';
+import { DriverRegistry } from '../drivers/registry';
+import { PostgresDriver } from '../drivers/postgresDriver';
+import { MySqlDriver } from '../drivers/mysqlDriver';
+import { MssqlDriver } from '../drivers/mssqlDriver';
+import { VerticaDriver } from '../drivers/verticaDriver';
+import { TrinoDriver } from '../drivers/trinoDriver';
+import type { ConnectionConfig, DatabaseConnection, DatabaseDriver } from '../drivers/interfaces';
+import { isConnectionDriverId } from '../types/connections';
+import type { NativeBinding, NativeResultStoreApi, NativeViewOptions } from '../native/types';
+import type { SqlDialect } from '../sql/types';
+import { checkReadOnly, completeSql, formatSql, loadRuntimeNative, loadRuntimeParser, splitSql, type RuntimeParser } from './bindings';
+import { DEFAULT_MAX_ROWS, DEFAULT_PAGE_SIZE, RUNTIME_PROTOCOL_VERSION, type ConnectionProfile, type QueryStatus, type SecretProvider, type SecretReference } from './contracts';
+import { SystemSecretProvider } from './secrets';
+
+export interface RuntimeOptions {
+  root?: string; rootPath?: string; dataDir?: string; mode?: 'human' | 'agent'; registry?: DriverRegistry;
+  native?: NativeBinding; parser?: RuntimeParser; secrets?: SecretProvider;
+  resultTtlMs?: number; shutdownTimeoutMs?: number; maxConcurrentQueries?: number; maxRetainedResults?: number; maxResultBytes?: number;
+}
+interface QueryState {
+  status: QueryStatus; store: NativeResultStoreApi; abort: AbortController;
+  bytes: number; active: boolean; task?: Promise<void>; driverQueryId?: string; connection?: DatabaseConnection;
+}
+function object(value: unknown): Record<string, unknown> {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('Expected an object.');
+  return value as Record<string, unknown>;
+}
+function string(value: unknown, label: string): string {
+  if (typeof value !== 'string' || !value.trim()) throw new Error(`${label} is required.`);
+  return value;
+}
+function integer(value: unknown, fallback: number, min: number, max: number): number {
+  if (value === undefined) return fallback;
+  if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < min || value > max) throw new Error(`Expected an integer between ${min} and ${max}.`);
+  return value;
+}
+function secretRef(value: unknown): SecretReference | undefined {
+  if (value === undefined) return undefined;
+  const ref = object(value);
+  if (ref.kind !== 'env' && ref.kind !== 'keychain') throw new Error('Invalid secret reference kind.');
+  return { kind: ref.kind, name: string(ref.name, 'Secret reference name') };
+}
+/** A process-local session. Persisted profiles are shared; live connections and results are not. */
+export class DBeagleRuntime {
+  private readonly registry: DriverRegistry;
+  private readonly secrets: SecretProvider;
+  private readonly root: string;
+  private readonly dataDir: string;
+  private readonly queries = new Map<string, QueryState>();
+  private readonly connectionSignatures = new Map<string, string>();
+  private readonly sessions = new Map<string, { profile: ConnectionProfile; password?: string; headers?: Record<string, string> }>();
+  private readonly connections = new Map<string, Promise<DatabaseConnection>>();
+  private profiles: ConnectionProfile[] | undefined;
+  private mutation: Promise<unknown> = Promise.resolve();
+  private native?: NativeBinding;
+  private parser?: RuntimeParser;
+  private disposed = false;
+  constructor(private readonly options: RuntimeOptions = {}) {
+    this.root = options.root ?? options.rootPath ?? path.resolve(__dirname, '../..');
+    this.dataDir = options.dataDir ?? process.env.DBEAGLE_DATA_DIR ?? process.env.DBEAGLE_HOME ?? path.join(homedir(), '.dbeagle');
+    this.registry = options.registry ?? new DriverRegistry([new PostgresDriver(), new MySqlDriver(), new MssqlDriver(), new VerticaDriver(), new TrinoDriver()]);
+    this.secrets = options.secrets ?? new SystemSecretProvider();
+    this.native = options.native; this.parser = options.parser;
+  }
+  private getParser(): RuntimeParser { return this.parser ??= loadRuntimeParser(this.root); }
+  private getNative(): NativeBinding { return this.native ??= loadRuntimeNative(this.root); }
+  private async loadProfiles(): Promise<ConnectionProfile[]> {
+    try {
+      const raw: unknown = JSON.parse(await readFile(path.join(this.dataDir, 'connections.json'), 'utf8'));
+      if (!Array.isArray(raw)) throw new Error('Invalid connections file.');
+      this.profiles = raw.map(value => this.validateProfile(value));
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+      this.profiles = [];
+    }
+    return this.profiles;
+  }
+  private async withProfileLock<T>(work: () => Promise<T>): Promise<T> {
+    await mkdir(this.dataDir, { recursive: true, mode: 0o700 });
+    const lockPath = path.join(this.dataDir, 'connections.lock');
+    const deadline = Date.now() + 10000;
+    let lock: Awaited<ReturnType<typeof open>>;
+    while (true) {
+      try { lock = await open(lockPath, 'wx', 0o600); break; }
+      catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
+        if (Date.now() >= deadline) throw new Error('Another process is updating connections. Retry shortly. If no DBeagle process remains, remove connections.lock.');
+        await new Promise(resolve => setTimeout(resolve, 25));
+      }
+    }
+    try { return await work(); }
+    finally { await lock.close(); await unlink(lockPath); }
+  }
+  private validateProfile(value: unknown): ConnectionProfile {
+    const p = object(value); const settings = object(p.settings);
+    if (!isConnectionDriverId(p.driver)) throw new Error('Unsupported database driver.');
+    const allowed = ['host', 'port', 'user', 'ssl', 'timeoutSeconds', 'database', 'catalog', 'schema', 'properties', 'verifyServerCertificate', 'maxPoolSize', 'trustServerCertificate'];
+    if (Object.keys(settings).some(key => !allowed.includes(key))) throw new Error('Unsupported setting; store credentials using secret references.');
+    string(settings.host, 'Host'); integer(settings.port, 0, 1, 65535);
+    if (settings.port === undefined || typeof settings.ssl !== 'boolean') throw new Error('Port and ssl are required.');
+    for (const key of ['user', 'database', 'catalog', 'schema']) if (settings[key] !== undefined && typeof settings[key] !== 'string') throw new Error(`Invalid ${key}.`);
+    for (const key of ['verifyServerCertificate', 'trustServerCertificate']) if (settings[key] !== undefined && typeof settings[key] !== 'boolean') throw new Error(`Invalid ${key}.`);
+    if (settings.timeoutSeconds !== undefined) integer(settings.timeoutSeconds, 30, 0, 3600);
+    if (settings.maxPoolSize !== undefined) integer(settings.maxPoolSize, 6, 1, 64);
+    if (settings.properties !== undefined) {
+      const props = object(settings.properties);
+      if (Object.entries(props).some(([key, val]) => /password|secret|token|credential|authorization/i.test(key) || typeof val !== 'string')) throw new Error('Properties must be strings and cannot contain credentials.');
+    }
+    let activeSchemas: { catalog: string; schema: string }[] | undefined;
+    if (p.activeSchemas !== undefined) {
+      if (!Array.isArray(p.activeSchemas)) throw new Error('activeSchemas must be an array.');
+      activeSchemas = p.activeSchemas.map(value => { const item = object(value); return { catalog: string(item.catalog, 'catalog'), schema: string(item.schema, 'schema') }; });
+    }
+    if (p.mcpEnabled !== undefined && typeof p.mcpEnabled !== 'boolean') throw new Error('mcpEnabled must be a boolean.');
+    if (p.allowWrites !== undefined && typeof p.allowWrites !== 'boolean') throw new Error('allowWrites must be a boolean.');
+    return { activeSchemas, id: string(p.id, 'Connection ID'), name: string(p.name, 'Connection name'), driver: p.driver, settings,
+      mcpEnabled: p.mcpEnabled === true, allowWrites: p.allowWrites === true, secretRef: secretRef(p.secretRef), headersSecretRef: secretRef(p.headersSecretRef) } as unknown as ConnectionProfile;
+  }
+  private async profile(id: unknown): Promise<ConnectionProfile> {
+    const profile = this.sessions.get(string(id, 'connectionId'))?.profile ?? (await this.loadProfiles()).find(p => p.id === id);
+    if (!profile) throw new Error('Connection not found.');
+    if (this.options.mode === 'agent' && !profile.mcpEnabled) throw new Error('This connection has not opted in to MCP access.');
+    return profile;
+  }
+  private driver(profile: ConnectionProfile): DatabaseDriver {
+    const driver = this.registry.get(profile.driver);
+    if (!driver) throw new Error(`Driver ${profile.driver} unavailable.`);
+    return driver;
+  }
+  private async config(profile: ConnectionProfile, passwordOverride?: string): Promise<ConnectionConfig> {
+    const session = this.sessions.get(profile.id);
+    const password = passwordOverride !== undefined ? passwordOverride : session?.password !== undefined ? session.password : profile.secretRef ? await this.secrets.get(profile.secretRef) : undefined;
+    if (profile.secretRef && password === undefined) throw new Error('Connection credential is unavailable.');
+    let settings = profile.settings;
+    if (session?.headers) settings = { ...settings, headers: session.headers };
+    if (!session?.headers && profile.headersSecretRef) {
+      const raw = await this.secrets.get(profile.headersSecretRef);
+      if (raw === undefined) throw new Error('Connection headers credential is unavailable.');
+      const headers = object(JSON.parse(raw));
+      if (Object.values(headers).some(v => typeof v !== 'string')) throw new Error('Headers must be strings.');
+      settings = { ...settings, headers: headers as Record<string, string> };
+    }
+    return { ...profile, settings, password } as ConnectionConfig;
+  }
+  private async connect(profile: ConnectionProfile): Promise<DatabaseConnection> {
+    const config = await this.config(profile);
+    const signature = JSON.stringify(config);
+    let pending = this.connections.get(profile.id);
+    if (pending && this.connectionSignatures.get(profile.id) !== signature) {
+      const active = [...this.queries.values()].filter(q => q.status.connectionId === profile.id && q.active && q.connection);
+      if (active.length) throw new Error('Connection settings changed. Finish active queries before reconnecting.');
+      const previous = await pending;
+      if (this.connections.get(profile.id) === pending) {
+        this.connections.delete(profile.id);
+        await this.registry.get(previous.driver)?.disconnect(previous);
+      }
+      pending = this.connections.get(profile.id);
+    }
+    if (!pending) {
+      pending = this.driver(profile).connect(config);
+      this.connections.set(profile.id, pending);
+      this.connectionSignatures.set(profile.id, signature);
+      pending.catch(() => { if (this.connections.get(profile.id) === pending) this.connections.delete(profile.id); });
+    }
+    return pending;
+  }
+  private query(id: unknown): QueryState {
+    const state = this.queries.get(string(id, 'queryId'));
+    if (!state) throw new Error('Query not found or released.');
+    return state;
+  }
+  private async cancel(state: QueryState, reason: 'user' | 'timeout' = 'user'): Promise<void> {
+    if (state.status.status !== 'running') return;
+    state.status = { ...state.status, cancellationRequested: true, cancelReason: state.status.cancelReason ?? reason };
+    state.abort.abort();
+    if (state.driverQueryId && state.connection) await this.registry.get(state.connection.driver)?.cancel(state.connection, state.driverQueryId);
+  }
+  async invoke(method: string, params: unknown = {}): Promise<unknown> {
+    if (this.disposed) throw new Error('Runtime disposed.');
+    for (const [id, query] of this.queries) {
+      if (!query.active && query.status.completedAt && Date.now() - Date.parse(query.status.completedAt) > (this.options.resultTtlMs ?? 30 * 60 * 1000)) this.queries.delete(id);
+    }
+    const p = object(params);
+    if (this.options.mode === 'agent' && (method.startsWith('result.') || method.startsWith('query.') && method !== 'query.start')) {
+      const query = this.query(p.queryId);
+      try { await this.profile(query.status.connectionId); }
+      catch (error) { void this.cancel(query).catch(() => undefined); throw error; }
+    }
+    if (this.options.mode === 'agent' && ['connections.save', 'connections.remove', 'connections.session', 'connections.disconnect', 'result.export'].includes(method)) throw new Error('This operation requires a human session.');
+    switch (method) {
+      case 'system.info': return { protocolVersion: RUNTIME_PROTOCOL_VERSION, mode: this.options.mode ?? 'human', drivers: this.registry.list().map(d => d.id), defaultPageSize: DEFAULT_PAGE_SIZE, maxRows: DEFAULT_MAX_ROWS };
+      case 'connections.session': {
+        const profile = this.validateProfile(p.profile);
+        if (p.password !== undefined && typeof p.password !== 'string') throw new Error('Password must be a string.');
+        const headers = p.headers === undefined ? undefined : object(p.headers);
+        if (headers && Object.values(headers).some(v => typeof v !== 'string')) throw new Error('Headers must be strings.');
+        const pending = this.connections.get(profile.id);
+        if (pending) { const connection = await pending; await this.registry.get(connection.driver)?.disconnect(connection); this.connections.delete(profile.id); }
+        this.sessions.set(profile.id, { profile, password: p.password as string | undefined, headers: headers as Record<string, string> | undefined });
+        return { ready: true };
+      }
+      case 'connections.disconnect': {
+        const id = string(p.connectionId, 'connectionId');
+        await Promise.allSettled([...this.queries.values()].filter(q => q.status.connectionId === id).map(q => this.cancel(q)));
+        const pending = this.connections.get(id);
+        if (pending) { const connection = await pending; await this.registry.get(connection.driver)?.disconnect(connection); this.connections.delete(id); }
+        this.sessions.delete(id); return { disconnected: true };
+      }
+      case 'connections.list': return (await this.loadProfiles()).filter(profile => this.options.mode !== 'agent' || profile.mcpEnabled);
+      case 'connections.save':
+      case 'connections.remove': {
+        const task = this.mutation.then(() => this.withProfileLock(async () => {
+          const profiles = await this.loadProfiles();
+          const saved = method === 'connections.save' ? this.validateProfile(p.profile) : undefined;
+          const id = saved?.id ?? string(p.connectionId, 'connectionId');
+          if ([...this.queries.values()].some(q => q.status.connectionId === id && q.status.status === 'running')) throw new Error('Cancel running queries before changing a connection.');
+          const existing = this.connections.get(id);
+          if (existing) { const c = await existing; await this.registry.get(c.driver)?.disconnect(c); this.connections.delete(id); }
+          if (saved && p.password !== undefined) {
+            if (typeof p.password !== 'string') throw new Error('Password must be a string.');
+            const ref = saved.secretRef ?? { kind: 'keychain' as const, name: `${id}:password` };
+            await this.secrets.set(ref, p.password); Object.assign(saved, { secretRef: ref });
+          }
+          if (saved && p.headers !== undefined) {
+            const headers = object(p.headers);
+            if (saved.driver !== 'trino' || Object.values(headers).some(v => typeof v !== 'string')) throw new Error('Headers are supported only for Trino and must be strings.');
+            const ref = saved.headersSecretRef ?? { kind: 'keychain' as const, name: `${id}:headers` };
+            await this.secrets.set(ref, JSON.stringify(headers)); Object.assign(saved, { headersSecretRef: ref });
+          }
+          const next = profiles.filter(profile => profile.id !== id); if (saved) next.push(saved);
+          await mkdir(this.dataDir, { recursive: true, mode: 0o700 });
+          const temporary = path.join(this.dataDir, `connections.${randomUUID()}.tmp`);
+          await writeFile(temporary, JSON.stringify(next, null, 2), { mode: 0o600 });
+          await rename(temporary, path.join(this.dataDir, 'connections.json'));
+          this.profiles = next;
+          return saved ?? { removed: true };
+        }));
+        this.mutation = task.catch(() => undefined); return task;
+      }
+      case 'connections.test': {
+        if (p.profile !== undefined && this.options.mode === 'agent') throw new Error('Testing draft connection settings requires a human session.');
+        const profile = p.profile === undefined ? await this.profile(p.connectionId) : this.validateProfile(p.profile);
+        if (p.password !== undefined && typeof p.password !== 'string') throw new Error('Password must be a string.');
+        const config = await this.config(profile, p.password as string | undefined);
+        try { const result = await this.driver(profile).testConnection(config); return { ok: result.ok, message: result.ok ? 'Connection succeeded.' : 'Connection failed. Check settings and credentials.' }; }
+        catch { return { ok: false, message: 'Connection failed. Check settings and credentials.' }; }
+      }
+      case 'query.start': {
+        const profile = await this.profile(p.connectionId); const sql = string(p.sql, 'SQL');
+        if (sql.length > 1_000_000) throw new Error('SQL exceeds the 1 MB limit.');
+        if (this.options.mode === 'agent' || p.allowWrites !== true) {
+          const check = checkReadOnly(this.getParser(), sql, profile.driver);
+          if (!check.readOnly || check.statements.length === 0 || (this.options.mode === 'agent' && check.statements.length !== 1)) throw new Error('Read-only policy rejected this SQL. Human writes require allowWrites: true.');
+        }
+        if ([...this.queries.values()].filter(q => q.active).length >= (this.options.maxConcurrentQueries ?? 4)) throw new Error('Concurrent query quota reached.');
+        if (this.queries.size >= (this.options.maxRetainedResults ?? 16)) throw new Error('Result quota reached. Release a previous result.');
+        const pageSize = integer(p.pageSize, DEFAULT_PAGE_SIZE, 1, this.options.mode === 'agent' ? 1000 : 10000);
+        const maxRows = integer(p.maxRows, this.options.mode === 'agent' ? 100 : DEFAULT_MAX_ROWS, 1, this.options.mode === 'agent' ? 1000 : 1_000_000);
+        const timeoutSeconds = integer(p.timeoutSeconds, this.options.mode === 'agent' ? 30 : (profile.settings.timeoutSeconds ?? 300), this.options.mode === 'agent' ? 1 : 0, this.options.mode === 'agent' ? 60 : 3600);
+        const state: QueryState = { status: { queryId: randomUUID(), connectionId: profile.id, status: 'running', rowCount: 0, truncated: false, startedAt: new Date().toISOString() }, store: this.getNative().createResultStore(), abort: new AbortController(), bytes: 0, active: true };
+        this.queries.set(state.status.queryId, state);
+        state.task = this.runQuery(state, profile, sql, pageSize, maxRows, timeoutSeconds);
+        return { ...state.status };
+      }
+      case 'query.status': return { ...this.query(p.queryId).status };
+      case 'query.cancel': { const q = this.query(p.queryId); await this.cancel(q); return { ...q.status }; }
+      case 'result.page': {
+        const q = this.query(p.queryId);
+        const page = q.store.getPage(integer(p.offset, 0, 0, 1_000_000), integer(p.limit, DEFAULT_PAGE_SIZE, 1, this.options.mode === 'agent' ? 1000 : 10000), p.options as NativeViewOptions | undefined);
+        if (this.options.mode === 'agent' && Buffer.byteLength(JSON.stringify(page)) > 2 * 1024 * 1024) throw new Error('Page exceeds agent response limit. Request fewer rows.');
+        return page;
+      }
+      case 'result.stats': {
+        const q = this.query(p.queryId);
+        const page = q.store.getPage(0, 1);
+        const completedAt = q.status.completedAt ? Date.parse(q.status.completedAt) : Date.now();
+        return {
+          queryId: q.status.queryId,
+          elapsedMs: Math.max(0, completedAt - Date.parse(q.status.startedAt)),
+          rowCount: q.status.rowCount,
+          columnCount: page.columns.length,
+          retainedBytes: q.bytes,
+          diskBytes: 0,
+          storage: 'memory',
+          finalized: q.store.isFinalized(),
+        };
+      }
+      case 'result.chart': return this.query(p.queryId).store.chart(p.request as import('../native/types').NativeChartRequest);
+      case 'result.release': { const q = this.query(p.queryId); await this.cancel(q); await q.task; this.queries.delete(q.status.queryId); return { released: true }; }
+      case 'result.export': {
+        const q = this.query(p.queryId); if (q.status.status === 'running') throw new Error('Wait for query completion before exporting.');
+        const output = path.resolve(string(p.path, 'Export path'));
+        if (p.format !== 'csv' && p.format !== 'json') throw new Error('Export format must be csv or json.');
+        const rows = p.format === 'csv' ? q.store.exportCsv(output, p.options as NativeViewOptions) : q.store.exportJson(output, p.options as NativeViewOptions);
+        return { path: output, rowCount: rows };
+      }
+      case 'sql.format': return formatSql(this.getParser(), string(p.sql, 'SQL'), (p.dialect ?? 'ansi') as SqlDialect);
+      case 'sql.statements': return splitSql(this.getParser(), string(p.sql, 'SQL'));
+      case 'sql.complete': {
+        const profile = await this.profile(p.connectionId);
+        if (typeof p.catalog === 'string' && typeof p.schema === 'string') {
+          const driver = this.driver(profile); const connection = await this.connect(profile);
+          const [tables, columns] = await Promise.all([driver.getTables(connection, p.catalog, p.schema), driver.getSchemaColumns(connection, p.catalog, p.schema)]);
+          this.getParser().replace_completion_metadata?.(profile.id, JSON.stringify({ catalogs: [{ name: p.catalog }], schemas: [{ catalog: p.catalog, name: p.schema }], tables, columns }));
+        }
+        return completeSql(this.getParser(), profile.id, typeof p.sql === 'string' ? p.sql : '', integer(p.offset, typeof p.sql === 'string' ? p.sql.length : 0, 0, 1_000_000), profile.driver); }
+      default: {
+        if (!['metadata.catalogs', 'metadata.schemas', 'metadata.tables', 'metadata.columns', 'metadata.schemaColumns', 'metadata.search'].includes(method)) throw new Error(`Unknown runtime method: ${method}`);
+        const profile = await this.profile(p.connectionId); const driver = this.driver(profile); const connection = await this.connect(profile);
+        if (method === 'metadata.catalogs') return driver.getCatalogs(connection);
+        const catalog = string(p.catalog, 'catalog');
+        if (method === 'metadata.schemas') return driver.getSchemas(connection, catalog);
+        if (method === 'metadata.search' && p.schema === undefined) {
+          const search = string(p.search ?? p.query, 'search').toLocaleLowerCase();
+          const limit = integer(p.limit, 100, 1, 1000);
+          const matches: import('../drivers/interfaces').TableInfo[] = [];
+          for (const schema of (await driver.getSchemas(connection, catalog)).slice(0, 100)) {
+            matches.push(...(await driver.getTables(connection, catalog, schema.name)).filter(t => t.name.toLocaleLowerCase().includes(search)).slice(0, limit - matches.length));
+            if (matches.length >= limit) break;
+          }
+          return matches;
+        }
+        const schema = typeof p.schema === 'string' ? p.schema : string(p.schema, 'schema');
+        if (method === 'metadata.tables') return driver.getTables(connection, catalog, schema);
+        if (method === 'metadata.schemaColumns') return driver.getSchemaColumns(connection, catalog, schema);
+        if (method === 'metadata.columns') return driver.getColumns(connection, catalog, schema, string(p.table, 'table'));
+        const search = string(p.search ?? p.query, 'search').toLocaleLowerCase();
+        return (await driver.getTables(connection, catalog, schema)).filter(t => t.name.toLocaleLowerCase().includes(search)).slice(0, integer(p.limit, 100, 1, 1000));
+      }
+    }
+  }
+  private async runQuery(state: QueryState, profile: ConnectionProfile, sql: string, pageSize: number, maxRows: number, timeoutSeconds: number): Promise<void> {
+    const timer = timeoutSeconds > 0 ? setTimeout(() => { void this.cancel(state, 'timeout').catch(() => undefined); }, timeoutSeconds * 1000) : undefined;
+    try {
+      state.connection = await this.connect(profile);
+      if (state.abort.signal.aborted) return;
+      for await (const page of this.driver(profile).stream(state.connection, { kind: 'stream', sql, pageSize, timeoutSeconds, abortSignal: state.abort.signal })) {
+        state.driverQueryId = page.queryId ?? state.driverQueryId;
+        if (state.abort.signal.aborted) break;
+        const rows = page.rows.slice(0, maxRows - state.store.rowCount());
+        const bytes = Buffer.byteLength(JSON.stringify(rows, (_, value: unknown) => typeof value === 'bigint' ? value.toString() : value));
+        const totalBytes = [...this.queries.values()].reduce((sum, q) => sum + q.bytes, 0);
+        if (totalBytes + bytes > (this.options.maxResultBytes ?? 256 * 1024 * 1024)) throw new Error('Result memory quota reached. Release results or reduce maxRows.');
+        if (page.columns.length > 0 || rows.length > 0) state.store.appendPage({ columns: page.columns, rows }); state.bytes += bytes;
+        state.status = { ...state.status, rowCount: state.store.rowCount() };
+        if (rows.length < page.rows.length || (state.store.rowCount() >= maxRows && !page.isLast)) {
+          state.status = { ...state.status, truncated: true };
+          state.abort.abort();
+          if (state.driverQueryId) await this.driver(profile).cancel(state.connection, state.driverQueryId);
+          break;
+        }
+      }
+      if (state.status.status === 'running') state.status = { ...state.status, status: state.status.cancellationRequested ? 'cancelled' : 'completed', completedAt: new Date().toISOString() };
+    } catch (error) {
+      let message = state.connection && error instanceof Error ? error.message : 'Could not connect to the database. Check connection settings and credentials.';
+      const config = state.connection?.config;
+      const headers = config?.driver === 'trino' ? config.settings.headers : undefined;
+      const secretValues = [config?.password, ...Object.values(headers ?? {})].filter((value): value is string => typeof value === 'string' && value.length > 0);
+      for (const value of secretValues) {
+        message = message.split(value).join('[redacted]').split(encodeURIComponent(value)).join('[redacted]');
+      }
+      // Also redact common credential assignments in driver diagnostics/URLs.
+      message = message.replace(/(password|passwd|pwd|token|authorization)\s*[=:]\s*[^\s;,&]+/gi, '$1=[redacted]').replace(/(\w+:\/\/[^:/\s]+:)[^@\s]+@/g, '$1[redacted]@').slice(0, 4096);
+      if (state.status.status === 'running') state.status = { ...state.status, status: state.status.cancellationRequested ? 'cancelled' : 'failed', error: message, completedAt: new Date().toISOString() };
+    } finally {
+      if (state.status.cancellationRequested) state.status = { ...state.status, status: 'cancelled', completedAt: new Date().toISOString(), error: state.status.cancelReason === 'timeout' ? 'Query timed out. Cancellation was requested; transaction rollback is not guaranteed.' : 'Query cancelled. Transaction rollback is not guaranteed.' };
+      state.active = false; clearTimeout(timer); state.store.finalize();
+    }
+  }
+  async dispose(): Promise<void> {
+    this.disposed = true;
+    const cleanup = (async () => {
+      await Promise.allSettled([...this.queries.values()].map(q => this.cancel(q)));
+      await Promise.allSettled([...this.queries.values()].map(q => q.task));
+      await Promise.allSettled([...this.connections.values()].map(async pending => { const c = await pending; await this.registry.get(c.driver)?.disconnect(c); }));
+    })();
+    let timer: NodeJS.Timeout | undefined;
+    await Promise.race([cleanup, new Promise<void>(resolve => { timer = setTimeout(resolve, this.options.shutdownTimeoutMs ?? 5000); })]);
+    if (timer) clearTimeout(timer);
+    this.connections.clear(); this.connectionSignatures.clear(); this.queries.clear(); this.sessions.clear();
+  }
+}

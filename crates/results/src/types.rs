@@ -1,5 +1,3 @@
-#![cfg_attr(not(feature = "node-api"), allow(dead_code))]
-
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 

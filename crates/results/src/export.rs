@@ -1,8 +1,7 @@
 use std::fs::File;
 use std::io::BufWriter;
 
-use napi::bindgen_prelude::Result;
-use napi::Error;
+use crate::{Error, Result};
 use serde_json::{Map, Value};
 
 use crate::types::ViewOptions;
@@ -11,7 +10,7 @@ use super::view::value_to_string;
 use super::ResultStoreCore;
 
 impl ResultStoreCore {
-    pub(super) fn export_csv(&self, path: &str, options: &ViewOptions) -> Result<usize> {
+    pub fn export_csv(&self, path: &str, options: &ViewOptions) -> Result<usize> {
         let indices = self.build_view_indices(options)?;
         let file = File::create(path).map_err(|error| {
             Error::from_reason(format!("Failed to create CSV file '{path}': {error}"))
@@ -23,7 +22,7 @@ impl ResultStoreCore {
             .write_record(self.columns.iter().map(|column| column.name.as_str()))
             .map_err(|error| Error::from_reason(format!("Failed to write CSV header: {error}")))?;
 
-        for row_index in &indices {
+        for row_index in indices.iter() {
             let record = self
                 .materialize_row(*row_index)
                 .into_iter()
@@ -40,7 +39,7 @@ impl ResultStoreCore {
         Ok(indices.len())
     }
 
-    pub(super) fn export_json(&self, path: &str, options: &ViewOptions) -> Result<usize> {
+    pub fn export_json(&self, path: &str, options: &ViewOptions) -> Result<usize> {
         let indices = self.build_view_indices(options)?;
         let file = File::create(path).map_err(|error| {
             Error::from_reason(format!("Failed to create JSON file '{path}': {error}"))

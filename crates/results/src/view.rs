@@ -1,7 +1,6 @@
 use std::cmp::Ordering;
 
-use napi::bindgen_prelude::Result;
-use napi::Error;
+use crate::{Error, Result};
 use rayon::prelude::*;
 use serde_json::Value;
 
@@ -13,7 +12,31 @@ use crate::types::{
 use super::{PreparedFilter, PreparedSearch, PreparedSort, ResultStoreCore};
 
 impl ResultStoreCore {
-    pub(super) fn build_view_indices(&self, options: &ViewOptions) -> Result<Vec<usize>> {
+    pub(super) fn build_view_indices(
+        &self,
+        options: &ViewOptions,
+    ) -> Result<std::sync::Arc<Vec<usize>>> {
+        let key = serde_json::to_string(options)
+            .map_err(|error| Error::from_reason(error.to_string()))?;
+        if let Some((cached_key, indices)) = &*self
+            .view_cache
+            .lock()
+            .map_err(|_| Error::from_reason("ResultStore view cache lock poisoned"))?
+        {
+            if cached_key == &key {
+                return Ok(indices.clone());
+            }
+        }
+        let indices = std::sync::Arc::new(self.compute_view_indices(options)?);
+        *self
+            .view_cache
+            .lock()
+            .map_err(|_| Error::from_reason("ResultStore view cache lock poisoned"))? =
+            Some((key, indices.clone()));
+        Ok(indices)
+    }
+
+    fn compute_view_indices(&self, options: &ViewOptions) -> Result<Vec<usize>> {
         let prepared_filters = self.prepare_filters(&options.filters)?;
         let prepared_search = options
             .search
@@ -212,6 +235,9 @@ impl ResultStoreCore {
             let right_value = self.get_cell_value(criterion.column_index, right);
             let ordering = compare_values(left_value, right_value, criterion.nulls);
             if ordering != Ordering::Equal {
+                if left_value.is_null() || right_value.is_null() {
+                    return ordering;
+                }
                 return match criterion.direction {
                     SortDirection::Asc => ordering,
                     SortDirection::Desc => ordering.reverse(),
@@ -246,9 +272,125 @@ fn ends_with_text(value: &Value, needle: &str, case_sensitive: bool) -> bool {
         .ends_with(&normalize_text(needle, case_sensitive))
 }
 
+// Decimal comparison without a binary float conversion. Drivers represent exact
+// bigint/decimal values as strings; JSON integer values also retain their digits.
+struct ExactDecimal {
+    negative: bool,
+    digits: Vec<u8>,
+    magnitude: i64,
+}
+
+fn exact_decimal(value: &Value) -> Option<ExactDecimal> {
+    let text = match value {
+        Value::Number(number) => number.to_string(),
+        Value::String(text) => text.clone(),
+        _ => return None,
+    };
+    let bytes = text.as_bytes();
+    let mut index = 0;
+    let negative = bytes.first() == Some(&b'-');
+    if matches!(bytes.first(), Some(b'-' | b'+')) {
+        index += 1;
+    }
+    let mut digits = Vec::new();
+    let mut fractional = 0i64;
+    let mut dot = false;
+    while let Some(&byte) = bytes.get(index) {
+        if byte.is_ascii_digit() {
+            digits.push(byte - b'0');
+            if dot {
+                fractional = fractional.checked_add(1)?;
+            }
+        } else if byte == b'.' && !dot {
+            dot = true;
+        } else {
+            break;
+        }
+        index += 1;
+    }
+    if digits.is_empty() {
+        return None;
+    }
+    let exponent = if matches!(bytes.get(index), Some(b'e' | b'E')) {
+        index += 1;
+        text.get(index..)?.parse::<i64>().ok()?
+    } else {
+        if index != bytes.len() {
+            return None;
+        }
+        0
+    };
+    let first = digits.iter().position(|digit| *digit != 0);
+    let Some(first) = first else {
+        return Some(ExactDecimal {
+            negative: false,
+            digits: vec![0],
+            magnitude: 0,
+        });
+    };
+    digits.drain(..first);
+    let magnitude = exponent
+        .checked_sub(fractional)?
+        .checked_add(i64::try_from(digits.len()).ok()?)?;
+    while digits.len() > 1 && digits.last() == Some(&0) {
+        digits.pop();
+    }
+    Some(ExactDecimal {
+        negative,
+        digits,
+        magnitude,
+    })
+}
+
+fn compare_decimal(left: &ExactDecimal, right: &ExactDecimal) -> Ordering {
+    let left_zero = left.digits == [0];
+    let right_zero = right.digits == [0];
+    if left_zero && right_zero {
+        return Ordering::Equal;
+    }
+    if left.negative != right.negative {
+        return right.negative.cmp(&left.negative);
+    }
+    let ordering = if left_zero {
+        Ordering::Less
+    } else if right_zero {
+        Ordering::Greater
+    } else {
+        left.magnitude.cmp(&right.magnitude).then_with(|| {
+            (0..left.digits.len().max(right.digits.len()))
+                .map(|index| {
+                    left.digits
+                        .get(index)
+                        .unwrap_or(&0)
+                        .cmp(right.digits.get(index).unwrap_or(&0))
+                })
+                .find(|ordering| *ordering != Ordering::Equal)
+                .unwrap_or(Ordering::Equal)
+        })
+    };
+    if left.negative {
+        ordering.reverse()
+    } else {
+        ordering
+    }
+}
+
+fn integer_value(value: &Value) -> Option<i128> {
+    let Value::Number(number) = value else {
+        return None;
+    };
+    number
+        .as_i64()
+        .map(i128::from)
+        .or_else(|| number.as_u64().map(i128::from))
+}
+
 fn values_equal(left: &Value, right: &Value, case_sensitive: bool) -> bool {
-    if let (Some(left_number), Some(right_number)) = (value_to_f64(left), value_to_f64(right)) {
-        return left_number == right_number;
+    if let (Some(left), Some(right)) = (integer_value(left), integer_value(right)) {
+        return left == right;
+    }
+    if let (Some(left_number), Some(right_number)) = (exact_decimal(left), exact_decimal(right)) {
+        return compare_decimal(&left_number, &right_number) == Ordering::Equal;
     }
 
     if let (Some(left_text), Some(right_text)) = (left.as_str(), right.as_str()) {
@@ -277,10 +419,28 @@ fn compare_values(left: &Value, right: &Value, nulls: NullsPosition) -> Ordering
         (false, false) => {}
     }
 
-    if let (Some(left_number), Some(right_number)) = (value_to_f64(left), value_to_f64(right)) {
-        return left_number
-            .partial_cmp(&right_number)
-            .unwrap_or(Ordering::Equal);
+    if let (Some(left), Some(right)) = (integer_value(left), integer_value(right)) {
+        return left.cmp(&right);
+    }
+    let left_decimal = exact_decimal(left);
+    let right_decimal = exact_decimal(right);
+    if let (Some(left_number), Some(right_number)) = (&left_decimal, &right_decimal) {
+        return compare_decimal(left_number, right_number);
+    }
+    // Numeric strings belong to the numeric class even alongside nonnumeric
+    // strings, keeping mixed-column ordering transitive.
+    let left_rank = if left_decimal.is_some() {
+        2
+    } else {
+        value_kind_rank(left)
+    };
+    let right_rank = if right_decimal.is_some() {
+        2
+    } else {
+        value_kind_rank(right)
+    };
+    if left_rank != right_rank {
+        return left_rank.cmp(&right_rank);
     }
 
     if let (Some(left_text), Some(right_text)) = (left.as_str(), right.as_str()) {
@@ -321,5 +481,63 @@ pub(super) fn value_to_string(value: &Value) -> String {
         Value::Number(number) => number.to_string(),
         Value::String(string) => string.clone(),
         Value::Array(_) | Value::Object(_) => value.to_string(),
+    }
+}
+
+#[cfg(test)]
+mod exact_comparison_tests {
+    use super::*;
+    use serde_json::json;
+    #[test]
+    fn distinguishes_large_integers_and_precise_decimals() {
+        for (left, right) in [
+            (json!(9007199254740992u64), json!(9007199254740993u64)),
+            (json!("9007199254740992"), json!("9007199254740993")),
+            (
+                json!("1.00000000000000000001"),
+                json!("1.00000000000000000002"),
+            ),
+            (
+                json!("-1.00000000000000000002"),
+                json!("-1.00000000000000000001"),
+            ),
+        ] {
+            assert_eq!(
+                compare_values(&left, &right, NullsPosition::Last),
+                Ordering::Less
+            );
+            assert!(!values_equal(&left, &right, false));
+        }
+        assert!(values_equal(&json!("123.4500"), &json!("1.2345e2"), false));
+        assert!(values_equal(&json!("-0.000"), &json!(0), false));
+        assert_eq!(
+            compare_values(&json!("1e-1000"), &json!(0), NullsPosition::Last),
+            Ordering::Greater
+        );
+    }
+    #[test]
+    fn descending_keeps_explicit_null_position() {
+        let mut store = ResultStoreCore::new();
+        store
+            .append_page(crate::types::IngestPage {
+                columns: vec![crate::types::ColumnDefinition {
+                    name: "n".into(),
+                    column_type: None,
+                }],
+                rows: vec![vec![Value::Null], vec![json!(1)], vec![json!(2)]],
+            })
+            .unwrap();
+        for (nulls, expected) in [
+            (NullsPosition::First, Ordering::Less),
+            (NullsPosition::Last, Ordering::Greater),
+        ] {
+            let sort = vec![PreparedSort {
+                column_index: 0,
+                direction: SortDirection::Desc,
+                nulls,
+            }];
+            assert_eq!(store.compare_rows(0, 1, &sort), expected);
+            assert_eq!(store.compare_rows(1, 2, &sort), Ordering::Greater);
+        }
     }
 }

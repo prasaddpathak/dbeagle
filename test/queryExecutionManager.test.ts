@@ -649,6 +649,85 @@ describe('QueryExecutionManager', () => {
     expect(cancel).toHaveBeenCalledWith(connection, 'query-1');
   });
 
+  it('preserves backend truncation on a final page below the frontend cap', async () => {
+    sqlParserMocks.splitStatements.mockReturnValue([
+      {
+        index: 0,
+        text: 'SELECT value FROM numbers',
+        startOffset: 0,
+        endOffset: 25,
+        terminated: false,
+      },
+    ]);
+    sqlParserMocks.parseSql.mockReturnValue({
+      statements: [{ statementType: 'query' }],
+    });
+    sqlParserMocks.checkReadOnly.mockReturnValue({
+      readOnly: true,
+      statements: [{ index: 0, readOnly: true }],
+    });
+
+    const { cancel, createdSessions, manager } = createManager({
+      stream: () =>
+        (async function* () {
+          yield {
+            columns: [{ name: 'value' }],
+            rows: [[1], [2]],
+            pageNumber: 0,
+            isLast: false,
+            queryId: 'query-1',
+          };
+          yield {
+            columns: [{ name: 'value' }],
+            rows: [[3]],
+            pageNumber: 1,
+            isLast: true,
+            truncated: true,
+            queryId: 'query-1',
+            stats: {
+              executionTimeMs: 40,
+            },
+          };
+        })(),
+    });
+    const editor = createEditor('SELECT value FROM numbers');
+
+    const result = await manager.executeEditorQuery(editor as never, connection, {
+      executeOnSelection: true,
+      resultGridPageSize: 1000,
+      resultGridMaxRows: 100,
+      queryTimeoutSeconds: 300,
+      blockMutations: true,
+      resultGridDefaultView: 'grid',
+      resultGridDetachPosition: 'beside',
+      chartDefaultType: 'bar',
+      chartRespectTheme: true,
+      nativeThreads: 0,
+    });
+
+    expect(result.outcome).toBe('success');
+    expect(result.message).toBe('Query complete. Streamed 3 rows in 40ms.');
+    expect(createdSessions[0]?.appendPage).toHaveBeenNthCalledWith(
+      1,
+      expect.objectContaining({
+        rows: [[1], [2]],
+      }),
+    );
+    expect(createdSessions[0]?.appendPage).toHaveBeenNthCalledWith(
+      2,
+      expect.objectContaining({
+        rows: [[3]],
+      }),
+    );
+    expect(createdSessions[0]?.complete).toHaveBeenCalledWith(
+      expect.objectContaining({
+        truncated: true,
+        statusMessage: 'Result truncated at 3 rows to respect the configured DBeagle limit.',
+      }),
+    );
+    expect(cancel).toHaveBeenCalledWith(connection, 'query-1');
+  });
+
   it('treats row-limit stream teardown cancellation as a truncated success', async () => {
     sqlParserMocks.splitStatements.mockReturnValue([
       {

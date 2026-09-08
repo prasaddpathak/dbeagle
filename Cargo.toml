@@ -1,5 +1,5 @@
 [workspace]
-members = ["native", "crates/sql-parser"]
+members = ["native", "crates/sql-parser", "crates/results"]
 resolver = "2"
 
 [profile.release]
