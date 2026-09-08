@@ -4,6 +4,18 @@ All notable changes to DBeagle will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## Unreleased
+
+### Added
+
+- added the standalone CLI, read-only MCP server, supervised runtime protocol, and portable runtime archives
+- extracted reusable Rust result storage and SQL parsing crates
+
+### Changed
+
+- kept this repository focused on the free MIT-licensed CLI, MCP server, VS Code extension, and shared runtime
+- moved the commercial Tauri desktop product and its release workflow to `prasaddpathak/dbeagle-app`
+
 ## [0.1.3] - 2026-04-12
 
 ### Fixed

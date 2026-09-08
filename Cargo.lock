@@ -242,13 +242,24 @@ name = "dbeagle_native"
 version = "0.1.0"
 dependencies = [
  "criterion",
- "csv",
+ "dbeagle_results",
  "napi",
  "napi-build",
  "napi-derive",
  "rayon",
- "regex",
  "rmp-serde",
+ "serde",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
+name = "dbeagle_results"
+version = "0.1.0"
+dependencies = [
+ "csv",
+ "rayon",
+ "regex",
  "serde",
  "serde_json",
  "tempfile",

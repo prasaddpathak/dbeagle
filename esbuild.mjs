@@ -17,6 +17,11 @@ const shared = {
 const builds = [
   {
     ...shared,
+    entryPoints: ['src/cli.ts'],
+    outfile: 'dist/cli.js',
+  },
+  {
+    ...shared,
     entryPoints: ['src/extension.ts'],
     external: ['vscode'],
     outfile: 'dist/extension.js',

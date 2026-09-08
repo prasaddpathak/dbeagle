@@ -1,8 +1,7 @@
 use std::cmp::Ordering;
 use std::collections::HashMap;
 
-use napi::bindgen_prelude::Result;
-use napi::Error;
+use crate::{Error, Result};
 use serde_json::Value;
 
 use crate::types::{
@@ -59,7 +58,7 @@ impl ResultStoreCore {
                 let mut group_order: Vec<ChartCategoryDatum> = Vec::new();
                 let mut group_index_by_label: HashMap<String, usize> = HashMap::new();
 
-                for row_index in &indices {
+                for row_index in indices.iter() {
                     let Some(y_value) =
                         value_to_f64(self.get_cell_value(y_column_index, *row_index))
                     else {
