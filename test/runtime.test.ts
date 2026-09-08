@@ -123,10 +123,15 @@ describe('headless runtime', () => {
   it('expires idle results and accepts human zero-column command completion', async () => {
     const { runtime, stream } = await setup({ resultTtlMs: 5 });
     stream.mockImplementation(async function* () { yield { columns: [], rows: [], pageNumber: 0, isLast: true }; });
-    const start = await runtime.invoke('query.start', { connectionId: 'test', sql: 'create table t (n int)', allowWrites: true }) as { queryId: string };
-    expect(await finish(runtime, start.queryId)).toMatchObject({ status: 'completed', rowCount: 0 });
-    await new Promise(resolve => setTimeout(resolve, 10));
-    await expect(runtime.invoke('result.page', { queryId: start.queryId })).rejects.toThrow('released');
+    // Freeze only the clock: real timers and filesystem I/O can still settle.
+    // A 5 ms wall-clock TTL can otherwise expire before Windows polls completion.
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      const start = await runtime.invoke('query.start', { connectionId: 'test', sql: 'create table t (n int)', allowWrites: true }) as { queryId: string };
+      expect(await finish(runtime, start.queryId)).toMatchObject({ status: 'completed', rowCount: 0 });
+      vi.setSystemTime(Date.now() + 10);
+      await expect(runtime.invoke('result.page', { queryId: start.queryId })).rejects.toThrow('released');
+    } finally { vi.useRealTimers(); }
   });
 
   it('retains SQL diagnostics while redacting resolved secrets', async () => {
