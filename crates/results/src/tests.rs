@@ -50,15 +50,23 @@ fn cached_view_updates_after_append_and_rejects_invalid_pages_atomically() {
     let mut store = build_store();
     let options = ViewOptions::default();
     assert_eq!(store.count_rows(&options).unwrap(), 3);
-    store.append_page(IngestPage {
-        columns: vec![],
-        rows: vec![vec![json!(4), json!("Dana"), json!(1.0)]],
-    }).unwrap();
+    store
+        .append_page(IngestPage {
+            columns: vec![],
+            rows: vec![vec![json!(4), json!("Dana"), json!(1.0)]],
+        })
+        .unwrap();
     assert_eq!(store.count_rows(&options).unwrap(), 4);
-    assert_eq!(store.get_page(3, 100, &options).unwrap().rows[0][1], json!("Dana"));
-    assert!(store.append_page(IngestPage {
-        columns: vec![], rows: vec![vec![json!(5), json!("Eve"), json!(0)], vec![json!(6)]],
-    }).is_err());
+    assert_eq!(
+        store.get_page(3, 100, &options).unwrap().rows[0][1],
+        json!("Dana")
+    );
+    assert!(store
+        .append_page(IngestPage {
+            columns: vec![],
+            rows: vec![vec![json!(5), json!("Eve"), json!(0)], vec![json!(6)]],
+        })
+        .is_err());
     assert_eq!(store.row_count(), 4);
     assert_eq!(store.count_rows(&options).unwrap(), 4);
 }
@@ -67,14 +75,23 @@ fn cached_view_updates_after_append_and_rejects_invalid_pages_atomically() {
 fn changing_views_and_export_preserve_values() {
     let store = build_store();
     let filtered = ViewOptions {
-        search: Some(SearchQuery { query: "Alice".to_owned(), columns: vec![], case_sensitive: false }),
+        search: Some(SearchQuery {
+            query: "Alice".to_owned(),
+            columns: vec![],
+            case_sensitive: false,
+        }),
         ..ViewOptions::default()
     };
     assert_eq!(store.count_rows(&filtered).unwrap(), 1);
     assert_eq!(store.count_rows(&ViewOptions::default()).unwrap(), 3);
     let dir = tempfile::tempdir().unwrap();
     let output = dir.path().join("result.json");
-    assert_eq!(store.export_json(output.to_str().unwrap(), &filtered).unwrap(), 1);
+    assert_eq!(
+        store
+            .export_json(output.to_str().unwrap(), &filtered)
+            .unwrap(),
+        1
+    );
     let value: Value = serde_json::from_str(&std::fs::read_to_string(output).unwrap()).unwrap();
     assert_eq!(value[0]["name"], json!("Alice"));
 }
@@ -177,4 +194,59 @@ fn samples_scatter_chart_points() {
     assert!(response.truncated);
     assert_eq!(response.points[0].x, 0.0);
     assert_eq!(response.points[3].y, 14.0);
+}
+
+#[test]
+fn text_codes_remain_distinct_while_numeric_strings_compare_exactly() {
+    for (kind, expected_count) in [("varchar", 1), ("numeric(20, 2)", 3)] {
+        let mut store = ResultStoreCore::new();
+        store
+            .append_page(IngestPage {
+                columns: vec![ColumnDefinition {
+                    name: "code".into(),
+                    column_type: Some(kind.into()),
+                }],
+                rows: vec![vec![json!("001")], vec![json!("1")], vec![json!("1e0")]],
+            })
+            .unwrap();
+        let options = ViewOptions {
+            filters: vec![FilterCriterion {
+                column: ColumnSelector::Index(0),
+                operator: FilterOperator::Eq,
+                value: Some(json!("001")),
+                case_sensitive: false,
+            }],
+            ..ViewOptions::default()
+        };
+        assert_eq!(store.count_rows(&options).unwrap(), expected_count);
+        let dir = tempfile::tempdir().unwrap();
+        assert_eq!(
+            store
+                .export_json(dir.path().join("filtered.json").to_str().unwrap(), &options)
+                .unwrap(),
+            expected_count
+        );
+    }
+    let mut store = ResultStoreCore::new();
+    store
+        .append_page(IngestPage {
+            columns: vec![ColumnDefinition {
+                name: "code".into(),
+                column_type: Some("text".into()),
+            }],
+            rows: vec![vec![json!("2")], vec![json!("10")]],
+        })
+        .unwrap();
+    let options = ViewOptions {
+        sort: vec![SortCriterion {
+            column: ColumnSelector::Index(0),
+            direction: SortDirection::Asc,
+            nulls: NullsPosition::Last,
+        }],
+        ..ViewOptions::default()
+    };
+    assert_eq!(
+        store.get_page(0, 10, &options).unwrap().rows,
+        vec![vec![json!("10")], vec![json!("2")]]
+    );
 }

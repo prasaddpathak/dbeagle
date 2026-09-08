@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
+import { RuntimeRpcError } from '../src/runtime/client';
 import { RuntimeDatabaseDriver } from '../src/runtime/vscodeDriver';
 import type { DatabaseConnection } from '../src/drivers/interfaces';
 const config = { id: 'c', driver: 'postgres' as const, name: 'Connection', settings: { host: 'localhost', port: 5432, ssl: false }, password: 'private' };
@@ -46,6 +47,47 @@ describe('VS Code runtime driver adapter', () => {
     });
     const stream = new RuntimeDatabaseDriver('postgres', { invoke }).stream(connection, { kind: 'stream', sql: 'select 1', pageSize: 100 });
     await expect(stream[Symbol.asyncIterator]().next()).rejects.toThrow('Query timed out.');
+    expect(invoke).toHaveBeenCalledWith('result.release', { queryId: 'q' });
+  });
+
+  it('waits for a real connection and propagates failures', async () => {
+    const invoke = vi.fn(async (method: string) => {
+      if (method === 'connections.list') return [];
+      if (method === 'connections.connect') throw new Error('Database unavailable');
+      return {};
+    });
+    await expect(new RuntimeDatabaseDriver('postgres', { invoke }).connect(config)).rejects.toThrow('Database unavailable');
+    expect(invoke).toHaveBeenCalledWith('connections.connect', { connectionId: 'c' });
+  });
+  it('retries only oversized pages without losing or duplicating rows', async () => {
+    const data = [[1], [2], [3], [4], [5]];
+    const stats = { executionTimeMs: 1234, bytesRead: 9000000 };
+    const invoke = vi.fn(async (method: string, params?: unknown) => {
+      if (method === 'query.start') return { queryId: 'q' };
+      if (method === 'query.status') return { status: 'completed', rowCount: data.length, stats };
+      if (method === 'result.page') {
+        const { offset, limit } = params as { offset: number; limit: number };
+        if (limit > 2) throw new RuntimeRpcError('Response exceeds transport limit.', -32001);
+        return { columns: [{ name: 'n' }], rows: data.slice(offset, offset + limit) };
+      }
+      return {};
+    });
+    const pages = [];
+    for await (const page of new RuntimeDatabaseDriver('postgres', { invoke }).stream(connection, { kind: 'stream', sql: 'select n', pageSize: 5 })) pages.push(page);
+    expect(pages.flatMap(p => p.rows)).toEqual(data);
+    expect(pages.at(-1)).toMatchObject({ isLast: true, stats });
+    expect(invoke.mock.calls.filter(c => c[0] === 'query.start')).toHaveLength(1);
+    expect(invoke).toHaveBeenCalledWith('result.release', { queryId: 'q' });
+  });
+  it('fails explicitly when one row cannot fit and still releases it', async () => {
+    const invoke = vi.fn(async (method: string) => {
+      if (method === 'query.start') return { queryId: 'q' };
+      if (method === 'query.status') return { status: 'completed', rowCount: 1 };
+      if (method === 'result.page') throw new RuntimeRpcError('Response exceeds transport limit.', -32001);
+      return {};
+    });
+    const stream = new RuntimeDatabaseDriver('postgres', { invoke }).stream(connection, { kind: 'stream', sql: 'select n', pageSize: 1 });
+    await expect(stream[Symbol.asyncIterator]().next()).rejects.toThrow('transport limit');
     expect(invoke).toHaveBeenCalledWith('result.release', { queryId: 'q' });
   });
 

@@ -147,4 +147,25 @@ describe('headless runtime', () => {
     expect(stream).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ timeoutSeconds: 0 }));
   });
 
+  it('establishes and reuses real connections without exposing credentials on failure', async () => {
+    const { runtime, driver } = await setup();
+    expect(await runtime.invoke('connections.connect', { connectionId: 'test' })).toEqual({ connected: true });
+    await runtime.invoke('connections.connect', { connectionId: 'test' });
+    expect(driver.connect).toHaveBeenCalledTimes(1);
+    await runtime.invoke('connections.disconnect', { connectionId: 'test' });
+    vi.mocked(driver.connect).mockRejectedValue(new Error('password=fixture-secret'));
+    await expect(runtime.invoke('connections.connect', { connectionId: 'test' })).rejects.toThrow('Check connection settings and credentials');
+  });
+  it('accepts existing long timeouts and large pools and preserves driver timing', async () => {
+    const { runtime, stream, driver } = await setup();
+    await runtime.invoke('connections.save', { profile: { ...profile, settings: { ...profile.settings, timeoutSeconds: 7200, maxPoolSize: 100 } } });
+    stream.mockImplementation(async function* () {
+      yield { columns: [{ name: 'n' }], rows: [[1]], pageNumber: 0, isLast: true, stats: { executionTimeMs: 1234 } };
+    });
+    const query = await runtime.invoke('query.start', { connectionId: 'test', sql: 'select 1', timeoutSeconds: 7200 }) as { queryId: string };
+    expect(await finish(runtime, query.queryId)).toMatchObject({ status: 'completed', stats: { executionTimeMs: 1234 } });
+    expect(driver.connect).toHaveBeenCalledWith(expect.objectContaining({ settings: expect.objectContaining({ maxPoolSize: 100 }) }));
+    expect(stream).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ timeoutSeconds: 7200 }));
+  });
+
 });

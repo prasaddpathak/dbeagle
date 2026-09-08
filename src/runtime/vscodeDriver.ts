@@ -4,7 +4,7 @@ import type { BoundedQueryRequest, CatalogInfo, ColumnInfo, ConnectionConfig, Da
 import { buildLimitedSql, buildTablePreviewSql } from '../drivers/sqlHelpers';
 import type { NativePageResponse } from '../native/types';
 import type { ConnectionProfile, QueryStatus } from './contracts';
-import type { RuntimeClient } from './client';
+import { RuntimeRpcError, type RuntimeClient } from './client';
 
 /** VS Code adapter. Database sockets and pools live exclusively in the child runtime. */
 export class RuntimeDatabaseDriver implements DatabaseDriver {
@@ -27,6 +27,7 @@ export class RuntimeDatabaseDriver implements DatabaseDriver {
   }
   async connect(config: ConnectionConfig): Promise<DatabaseConnection> {
     await this.session(config, true);
+    await this.client.invoke('connections.connect', { connectionId: config.id });
     return { id: config.id, driver: this.id, config, connectedAt: new Date().toISOString() };
   }
   async disconnect(connection: DatabaseConnection): Promise<void> { await this.client.invoke('connections.disconnect', { connectionId: connection.id }); }
@@ -37,12 +38,12 @@ export class RuntimeDatabaseDriver implements DatabaseDriver {
     finally { await this.client.invoke('connections.disconnect', { connectionId: temporary.id }); }
   }
   async execute(connection: DatabaseConnection, request: BoundedQueryRequest): Promise<QueryResult> {
-    const rows: (readonly unknown[])[] = []; let columns: QueryResult['columns'] = []; let queryId: string | undefined;
+    const rows: (readonly unknown[])[] = []; let columns: QueryResult['columns'] = []; let queryId: string | undefined; let stats: QueryResult['stats'];
     for await (const page of this.stream(connection, { kind: 'stream', sql: this.buildLimitedSql(request.sql, request.rowLimit), pageSize: Math.min(100, request.rowLimit), timeoutSeconds: request.timeoutSeconds })) {
-      columns = page.columns; rows.push(...page.rows.slice(0, request.rowLimit - rows.length)); queryId = page.queryId;
+      stats = page.stats ?? stats; columns = page.columns; rows.push(...page.rows.slice(0, request.rowLimit - rows.length)); queryId = page.queryId;
       if (rows.length >= request.rowLimit) break;
     }
-    return { columns, rows, rowCount: rows.length, queryId, truncated: rows.length >= request.rowLimit };
+    return { columns, rows, rowCount: rows.length, queryId, stats, executionTimeMs: stats?.executionTimeMs, truncated: rows.length >= request.rowLimit };
   }
   async *stream(connection: DatabaseConnection, request: StreamQueryRequest): AsyncIterable<QueryResultPage> {
     if (request.abortSignal?.aborted) return;
@@ -51,16 +52,23 @@ export class RuntimeDatabaseDriver implements DatabaseDriver {
     const cancel = () => { void this.client.invoke('query.cancel', { queryId }).catch(() => undefined); };
     request.abortSignal?.addEventListener('abort', cancel, { once: true });
     if (request.abortSignal?.aborted) cancel();
-    let offset = 0; let pageNumber = 0;
+    let offset = 0; let pageNumber = 0; let limit = request.pageSize;
     try {
       while (true) {
         const status = await this.client.invoke('query.status', { queryId }) as QueryStatus;
-        const page = await this.client.invoke('result.page', { queryId, offset, limit: request.pageSize }) as NativePageResponse;
+        let page: NativePageResponse;
+        while (true) {
+          try { page = await this.client.invoke('result.page', { queryId, offset, limit }) as NativePageResponse; break; }
+          catch (error) {
+            if (!(error instanceof RuntimeRpcError) || error.code !== -32001 || limit <= 1) throw error;
+            limit = Math.max(1, Math.floor(limit / 2));
+          }
+        }
         const finished = status.status !== 'running' && offset + page.rows.length >= status.rowCount;
         if (finished && (status.status === 'failed' || status.status === 'cancelled')) throw new Error(status.error ?? (status.status === 'cancelled' ? 'Query cancelled.' : 'Query failed.'));
         if (page.rows.length || finished) {
           offset += page.rows.length;
-          yield { columns: page.columns, rows: page.rows, queryId, pageNumber: pageNumber++, isLast: finished, truncated: finished && status.truncated };
+          yield { columns: page.columns, rows: page.rows, queryId, pageNumber: pageNumber++, isLast: finished, truncated: finished && status.truncated, stats: status.stats };
         }
         if (finished) {
           break;

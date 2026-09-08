@@ -24,6 +24,7 @@ pub struct ResultStoreCore {
 
 #[derive(Clone)]
 struct PreparedFilter {
+    numeric_strings: bool,
     column_index: usize,
     operator: FilterOperator,
     value: Option<Value>,
@@ -40,6 +41,7 @@ struct PreparedSearch {
 
 #[derive(Clone)]
 struct PreparedSort {
+    numeric_strings: bool,
     column_index: usize,
     direction: SortDirection,
     nulls: NullsPosition,

@@ -8,6 +8,10 @@ export interface RuntimeClientOptions {
   readonly onDiagnostic?: (message: string) => void;
 }
 
+export class RuntimeRpcError extends Error {
+  constructor(message: string, readonly code: number) { super(message); }
+}
+
 /** Private process per host. A dead process never causes an automatic replay of SQL. */
 export class RuntimeClient {
   private child?: ChildProcessWithoutNullStreams;
@@ -16,6 +20,7 @@ export class RuntimeClient {
   private buffer = '';
   private starting?: Promise<void>;
   private disposed = false;
+  private readonly sessions = new Map<string, unknown>();
   constructor(private readonly options: RuntimeClientOptions) {}
 
   private async start(): Promise<void> {
@@ -39,11 +44,13 @@ export class RuntimeClient {
       this.pending.clear();
     };
     child.on('error', failed);
+    child.stdin.on('error', failed);
     child.on('exit', (code, signal) => failed(new Error(`DBeagle backend exited (${signal ?? code}). Active query outcomes may be unknown; they were not retried.`)));
     child.stderr.setEncoding('utf8');
     child.stderr.on('data', (value: string) => this.options.onDiagnostic?.(value));
     child.stdout.setEncoding('utf8');
     child.stdout.on('data', (value: string) => {
+      if (this.child !== child) return;
       this.buffer += value;
       let newline: number;
       while ((newline = this.buffer.indexOf('\n')) >= 0) {
@@ -55,16 +62,20 @@ export class RuntimeClient {
           const entry = this.pending.get(response.id);
           if (!entry) continue;
           clearTimeout(entry.timer); this.pending.delete(response.id);
-          if (response.error) entry.reject(new Error(response.error.message)); else entry.resolve(response.result);
+          if (response.error) entry.reject(new RuntimeRpcError(response.error.message, response.error.code)); else entry.resolve(response.result);
         } catch { child.kill(); failed(new Error('DBeagle backend sent an invalid protocol message.')); return; }
       }
       if (Buffer.byteLength(this.buffer) > MAX_RPC_BYTES) { child.kill(); failed(new Error('Backend response exceeds limit.')); }
     });
-    let info: { protocolVersion?: number };
-    try { info = await this.send('system.info', {}, 10_000) as { protocolVersion?: number }; }
-    catch (error) { child.kill(); failed(error instanceof Error ? error : new Error('Backend handshake failed.')); throw error; }
-    if (info.protocolVersion !== 1) {
-      child.kill(); throw new Error('DBeagle application protocol mismatch. Install a matching runtime.');
+    try {
+      const info = await this.send('system.info', {}, 10_000) as { protocolVersion?: number };
+      if (info.protocolVersion !== 1) throw new Error('DBeagle application protocol mismatch. Install a matching runtime.');
+      // Only restore credentials/configuration. Never replay database operations.
+      for (const session of this.sessions.values()) await this.send('connections.session', session);
+    } catch (error) {
+      child.kill();
+      failed(error instanceof Error ? error : new Error('Backend initialization failed.'));
+      throw error;
     }
   }
 
@@ -85,11 +96,19 @@ export class RuntimeClient {
 
   async invoke(method: string, params: unknown = {}): Promise<unknown> {
     await this.start();
-    return this.send(method, params);
+    const result = await this.send(method, params);
+    if (method === 'connections.session') {
+      const session = params as { profile: { id: string } };
+      this.sessions.set(session.profile.id, structuredClone(params));
+    } else if (method === 'connections.disconnect' || method === 'connections.remove') {
+      this.sessions.delete((params as { connectionId: string }).connectionId);
+    }
+    return result;
   }
 
   async dispose(): Promise<void> {
     this.disposed = true;
+    this.sessions.clear();
     const child = this.child;
     if (!child) return;
     child.stdin.end();

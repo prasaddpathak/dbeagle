@@ -4,6 +4,7 @@ import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { DBeagleRuntime } from '../src/runtime/runtime';
 import { RuntimeClient } from '../src/runtime/client';
+import { RuntimeDatabaseDriver } from '../src/runtime/vscodeDriver';
 import type { QueryStatus } from '../src/runtime/contracts';
 
 const scenarios = [
@@ -71,4 +72,32 @@ describe.sequential('shared runtime with all five local databases', () => {
       expect(await finished(client, next.queryId)).toMatchObject({ status: 'completed', rowCount: 1 });
     } finally { await client.dispose(); await rm(clientDir, { recursive: true, force: true }); }
   }, 60_000);
+  it('VS Code adapter verifies credentials and transfers wide pages with timing', async () => {
+    const clientDir = await mkdtemp(path.join(tmpdir(), 'dbeagle-wide-pages-'));
+    const client = new RuntimeClient({ executable: process.execPath, args: [path.resolve('dist/cli.js'), 'serve', '--stdio', '--data-dir', clientDir] });
+    const adapter = new RuntimeDatabaseDriver('postgres', client);
+    const config = {
+      id: 'wide', name: 'Wide result fixture', driver: 'postgres' as const, password: 'dbeagle',
+      settings: { host: '127.0.0.1', port: 5432, user: 'dbeagle', database: 'dbeagle', ssl: false, timeoutSeconds: 7200, maxPoolSize: 100 },
+    };
+    try {
+      await expect(adapter.connect({ ...config, id: 'bad-password', password: 'invalid-fixture-password' })).rejects.toThrow('Could not connect');
+      const connection = await adapter.connect(config);
+      let rows = 0;
+      let elapsed: number | undefined;
+      for await (const page of adapter.stream(connection, {
+        kind: 'stream', sql: "SELECT n, repeat('x', 90000) AS payload FROM generate_series(1,100) AS n", pageSize: 100, timeoutSeconds: 7200,
+      })) {
+        for (const row of page.rows) {
+          expect(row[0]).toBe(++rows);
+          expect(row[1]).toBe('x'.repeat(90000));
+        }
+        elapsed = page.stats?.executionTimeMs ?? elapsed;
+      }
+      expect(rows).toBe(100);
+      expect(elapsed).toBeTypeOf('number');
+      await adapter.disconnect(connection);
+    } finally { await client.dispose(); await rm(clientDir, { recursive: true, force: true }); }
+  }, 30_000);
+
 });

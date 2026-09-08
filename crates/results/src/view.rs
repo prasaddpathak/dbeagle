@@ -126,8 +126,10 @@ impl ResultStoreCore {
                     _ => None,
                 };
 
+                let column_index = self.resolve_column(&filter.column)?;
                 Ok(PreparedFilter {
-                    column_index: self.resolve_column(&filter.column)?,
+                    column_index,
+                    numeric_strings: self.numeric_column(column_index),
                     operator: filter.operator,
                     value: filter.value.clone(),
                     regex,
@@ -158,8 +160,10 @@ impl ResultStoreCore {
     fn prepare_sort(&self, sort: &[SortCriterion]) -> Result<Vec<PreparedSort>> {
         sort.iter()
             .map(|criterion| {
+                let column_index = self.resolve_column(&criterion.column)?;
                 Ok(PreparedSort {
-                    column_index: self.resolve_column(&criterion.column)?,
+                    column_index,
+                    numeric_strings: self.numeric_column(column_index),
                     direction: criterion.direction,
                     nulls: criterion.nulls,
                 })
@@ -167,33 +171,82 @@ impl ResultStoreCore {
             .collect()
     }
 
+    fn numeric_column(&self, index: usize) -> bool {
+        let Some(kind) = self.columns[index].column_type.as_deref() else {
+            return false;
+        };
+        let kind = kind
+            .split('(')
+            .next()
+            .unwrap_or(kind)
+            .trim()
+            .to_ascii_lowercase();
+        matches!(
+            kind.as_str(),
+            "tinyint"
+                | "smallint"
+                | "int"
+                | "integer"
+                | "bigint"
+                | "int2"
+                | "int4"
+                | "int8"
+                | "decimal"
+                | "numeric"
+                | "newdecimal"
+                | "float"
+                | "float4"
+                | "float8"
+                | "double"
+                | "double precision"
+                | "real"
+                | "money"
+                | "smallmoney"
+                | "number"
+                | "long"
+                | "short"
+                | "longlong"
+                | "int24"
+        )
+    }
+
     fn matches_filter(&self, row_index: usize, filter: &PreparedFilter) -> bool {
         let value = self.get_cell_value(filter.column_index, row_index);
 
         match filter.operator {
-            FilterOperator::Eq => filter
-                .value
-                .as_ref()
-                .is_some_and(|expected| values_equal(value, expected, filter.case_sensitive)),
-            FilterOperator::Neq => filter
-                .value
-                .as_ref()
-                .is_some_and(|expected| !values_equal(value, expected, filter.case_sensitive)),
+            FilterOperator::Eq => filter.value.as_ref().is_some_and(|expected| {
+                values_equal(
+                    value,
+                    expected,
+                    filter.case_sensitive,
+                    filter.numeric_strings,
+                )
+            }),
+            FilterOperator::Neq => filter.value.as_ref().is_some_and(|expected| {
+                !values_equal(
+                    value,
+                    expected,
+                    filter.case_sensitive,
+                    filter.numeric_strings,
+                )
+            }),
             FilterOperator::Gt => filter.value.as_ref().is_some_and(|expected| {
-                compare_values(value, expected, NullsPosition::Last) == Ordering::Greater
+                compare_values(value, expected, NullsPosition::Last, filter.numeric_strings)
+                    == Ordering::Greater
             }),
             FilterOperator::Gte => filter.value.as_ref().is_some_and(|expected| {
                 matches!(
-                    compare_values(value, expected, NullsPosition::Last),
+                    compare_values(value, expected, NullsPosition::Last, filter.numeric_strings),
                     Ordering::Greater | Ordering::Equal
                 )
             }),
             FilterOperator::Lt => filter.value.as_ref().is_some_and(|expected| {
-                compare_values(value, expected, NullsPosition::Last) == Ordering::Less
+                compare_values(value, expected, NullsPosition::Last, filter.numeric_strings)
+                    == Ordering::Less
             }),
             FilterOperator::Lte => filter.value.as_ref().is_some_and(|expected| {
                 matches!(
-                    compare_values(value, expected, NullsPosition::Last),
+                    compare_values(value, expected, NullsPosition::Last, filter.numeric_strings),
                     Ordering::Less | Ordering::Equal
                 )
             }),
@@ -233,7 +286,12 @@ impl ResultStoreCore {
         for criterion in sort {
             let left_value = self.get_cell_value(criterion.column_index, left);
             let right_value = self.get_cell_value(criterion.column_index, right);
-            let ordering = compare_values(left_value, right_value, criterion.nulls);
+            let ordering = compare_values(
+                left_value,
+                right_value,
+                criterion.nulls,
+                criterion.numeric_strings,
+            );
             if ordering != Ordering::Equal {
                 if left_value.is_null() || right_value.is_null() {
                     return ordering;
@@ -385,11 +443,21 @@ fn integer_value(value: &Value) -> Option<i128> {
         .or_else(|| number.as_u64().map(i128::from))
 }
 
-fn values_equal(left: &Value, right: &Value, case_sensitive: bool) -> bool {
+fn comparison_decimal(value: &Value, numeric_strings: bool) -> Option<ExactDecimal> {
+    if value.is_string() && !numeric_strings {
+        return None;
+    }
+    exact_decimal(value)
+}
+
+fn values_equal(left: &Value, right: &Value, case_sensitive: bool, numeric_strings: bool) -> bool {
     if let (Some(left), Some(right)) = (integer_value(left), integer_value(right)) {
         return left == right;
     }
-    if let (Some(left_number), Some(right_number)) = (exact_decimal(left), exact_decimal(right)) {
+    if let (Some(left_number), Some(right_number)) = (
+        comparison_decimal(left, numeric_strings),
+        comparison_decimal(right, numeric_strings),
+    ) {
         return compare_decimal(&left_number, &right_number) == Ordering::Equal;
     }
 
@@ -401,7 +469,12 @@ fn values_equal(left: &Value, right: &Value, case_sensitive: bool) -> bool {
     left == right
 }
 
-fn compare_values(left: &Value, right: &Value, nulls: NullsPosition) -> Ordering {
+fn compare_values(
+    left: &Value,
+    right: &Value,
+    nulls: NullsPosition,
+    numeric_strings: bool,
+) -> Ordering {
     match (left.is_null(), right.is_null()) {
         (true, true) => return Ordering::Equal,
         (true, false) => {
@@ -422,8 +495,8 @@ fn compare_values(left: &Value, right: &Value, nulls: NullsPosition) -> Ordering
     if let (Some(left), Some(right)) = (integer_value(left), integer_value(right)) {
         return left.cmp(&right);
     }
-    let left_decimal = exact_decimal(left);
-    let right_decimal = exact_decimal(right);
+    let left_decimal = comparison_decimal(left, numeric_strings);
+    let right_decimal = comparison_decimal(right, numeric_strings);
     if let (Some(left_number), Some(right_number)) = (&left_decimal, &right_decimal) {
         return compare_decimal(left_number, right_number);
     }
@@ -503,15 +576,20 @@ mod exact_comparison_tests {
             ),
         ] {
             assert_eq!(
-                compare_values(&left, &right, NullsPosition::Last),
+                compare_values(&left, &right, NullsPosition::Last, true),
                 Ordering::Less
             );
-            assert!(!values_equal(&left, &right, false));
+            assert!(!values_equal(&left, &right, false, true));
         }
-        assert!(values_equal(&json!("123.4500"), &json!("1.2345e2"), false));
-        assert!(values_equal(&json!("-0.000"), &json!(0), false));
+        assert!(values_equal(
+            &json!("123.4500"),
+            &json!("1.2345e2"),
+            false,
+            true
+        ));
+        assert!(values_equal(&json!("-0.000"), &json!(0), false, true));
         assert_eq!(
-            compare_values(&json!("1e-1000"), &json!(0), NullsPosition::Last),
+            compare_values(&json!("1e-1000"), &json!(0), NullsPosition::Last, true),
             Ordering::Greater
         );
     }
@@ -533,6 +611,7 @@ mod exact_comparison_tests {
         ] {
             let sort = vec![PreparedSort {
                 column_index: 0,
+                numeric_strings: false,
                 direction: SortDirection::Desc,
                 nulls,
             }];

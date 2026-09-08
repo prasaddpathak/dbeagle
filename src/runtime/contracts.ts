@@ -32,6 +32,7 @@ export interface QueryStatus {
   readonly truncated: boolean;
   readonly startedAt: string;
   readonly completedAt?: string;
+  readonly stats?: import('../drivers/interfaces').QueryStats;
   readonly cancellationRequested?: boolean;
   readonly cancelReason?: 'user' | 'timeout';
   readonly error?: string;
@@ -52,6 +53,6 @@ export interface ResultPageParams {
   readonly limit?: number;
   readonly options?: NativeViewOptions;
 }
-export type RuntimeMethod = 'system.info' | 'connections.list' | 'connections.save' | 'connections.remove' | 'connections.test' |
+export type RuntimeMethod = 'system.info' | 'connections.list' | 'connections.save' | 'connections.remove' | 'connections.test' | 'connections.connect' |
   'metadata.catalogs' | 'metadata.schemas' | 'metadata.tables' | 'metadata.columns' | 'metadata.schemaColumns' | 'metadata.search' |
   'query.start' | 'query.status' | 'query.cancel' | 'result.page' | 'result.stats' | 'result.chart' | 'result.export' | 'result.release' | 'sql.complete' | 'sql.format' | 'sql.statements';

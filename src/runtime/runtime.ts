@@ -104,8 +104,8 @@ export class DBeagleRuntime {
     if (settings.port === undefined || typeof settings.ssl !== 'boolean') throw new Error('Port and ssl are required.');
     for (const key of ['user', 'database', 'catalog', 'schema']) if (settings[key] !== undefined && typeof settings[key] !== 'string') throw new Error(`Invalid ${key}.`);
     for (const key of ['verifyServerCertificate', 'trustServerCertificate']) if (settings[key] !== undefined && typeof settings[key] !== 'boolean') throw new Error(`Invalid ${key}.`);
-    if (settings.timeoutSeconds !== undefined) integer(settings.timeoutSeconds, 30, 0, 3600);
-    if (settings.maxPoolSize !== undefined) integer(settings.maxPoolSize, 6, 1, 64);
+    if (settings.timeoutSeconds !== undefined) integer(settings.timeoutSeconds, 30, 0, Number.MAX_SAFE_INTEGER);
+    if (settings.maxPoolSize !== undefined) integer(settings.maxPoolSize, 6, 1, Number.MAX_SAFE_INTEGER);
     if (settings.properties !== undefined) {
       const props = object(settings.properties);
       if (Object.entries(props).some(([key, val]) => /password|secret|token|credential|authorization/i.test(key) || typeof val !== 'string')) throw new Error('Properties must be strings and cannot contain credentials.');
@@ -203,6 +203,12 @@ export class DBeagleRuntime {
         this.sessions.set(profile.id, { profile, password: p.password as string | undefined, headers: headers as Record<string, string> | undefined });
         return { ready: true };
       }
+      case 'connections.connect': {
+        const profile = await this.profile(p.connectionId);
+        try { await this.connect(profile); }
+        catch { throw new Error('Could not connect to the database. Check connection settings and credentials.'); }
+        return { connected: true };
+      }
       case 'connections.disconnect': {
         const id = string(p.connectionId, 'connectionId');
         await Promise.allSettled([...this.queries.values()].filter(q => q.status.connectionId === id).map(q => this.cancel(q)));
@@ -260,7 +266,7 @@ export class DBeagleRuntime {
         if (this.queries.size >= (this.options.maxRetainedResults ?? 16)) throw new Error('Result quota reached. Release a previous result.');
         const pageSize = integer(p.pageSize, DEFAULT_PAGE_SIZE, 1, this.options.mode === 'agent' ? 1000 : 10000);
         const maxRows = integer(p.maxRows, this.options.mode === 'agent' ? 100 : DEFAULT_MAX_ROWS, 1, this.options.mode === 'agent' ? 1000 : 1_000_000);
-        const timeoutSeconds = integer(p.timeoutSeconds, this.options.mode === 'agent' ? 30 : (profile.settings.timeoutSeconds ?? 300), this.options.mode === 'agent' ? 1 : 0, this.options.mode === 'agent' ? 60 : 3600);
+        const timeoutSeconds = integer(p.timeoutSeconds, this.options.mode === 'agent' ? 30 : (profile.settings.timeoutSeconds ?? 300), this.options.mode === 'agent' ? 1 : 0, this.options.mode === 'agent' ? 60 : Number.MAX_SAFE_INTEGER);
         const state: QueryState = { status: { queryId: randomUUID(), connectionId: profile.id, status: 'running', rowCount: 0, truncated: false, startedAt: new Date().toISOString() }, store: this.getNative().createResultStore(), abort: new AbortController(), bytes: 0, active: true };
         this.queries.set(state.status.queryId, state);
         state.task = this.runQuery(state, profile, sql, pageSize, maxRows, timeoutSeconds);
@@ -346,7 +352,7 @@ export class DBeagleRuntime {
         const totalBytes = [...this.queries.values()].reduce((sum, q) => sum + q.bytes, 0);
         if (totalBytes + bytes > (this.options.maxResultBytes ?? 256 * 1024 * 1024)) throw new Error('Result memory quota reached. Release results or reduce maxRows.');
         if (page.columns.length > 0 || rows.length > 0) state.store.appendPage({ columns: page.columns, rows }); state.bytes += bytes;
-        state.status = { ...state.status, rowCount: state.store.rowCount() };
+        state.status = { ...state.status, rowCount: state.store.rowCount(), stats: page.stats ?? state.status.stats };
         if (rows.length < page.rows.length || (state.store.rowCount() >= maxRows && !page.isLast)) {
           state.status = { ...state.status, truncated: true };
           state.abort.abort();
