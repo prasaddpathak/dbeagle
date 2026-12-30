@@ -248,6 +248,7 @@ vi.mock('pg', () => ({
       INT4: 23,
       TEXT: 25,
       BOOL: 16,
+      BYTEA: 17,
     },
   },
 }));

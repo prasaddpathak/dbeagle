@@ -16,6 +16,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - kept this repository focused on the free MIT-licensed CLI, MCP server, VS Code extension, and shared runtime
 - moved the commercial Tauri desktop product and its release workflow to `prasaddpathak/dbeagle-app`
 
+### Fixed
+
+- PostgreSQL boolean columns now arrive as `true`/`false` instead of the text `t`/`f` (the Vertica driver was overwriting the type parsers both shared); result pages, filters, CSV/JSON exports and CLI output change accordingly, while `bytea` stays hex text and Vertica results are unchanged
+
 ## [0.1.3] - 2026-04-12
 
 ### Fixed
