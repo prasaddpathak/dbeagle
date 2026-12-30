@@ -289,3 +289,216 @@ fn text_codes_remain_distinct_while_numeric_strings_compare_exactly() {
         vec![vec![json!("10")], vec![json!("2")]]
     );
 }
+
+#[test]
+fn recent_views_are_reused_until_rows_are_appended() {
+    let mut store = build_store();
+    let by = |column: usize, direction| ViewOptions {
+        sort: vec![SortCriterion {
+            column: ColumnSelector::Index(column),
+            direction,
+            nulls: NullsPosition::Last,
+        }],
+        ..ViewOptions::default()
+    };
+    let first = store
+        .build_view_indices(&by(0, SortDirection::Asc))
+        .unwrap();
+    store
+        .build_view_indices(&by(0, SortDirection::Desc))
+        .unwrap();
+    store.build_view_indices(&ViewOptions::default()).unwrap();
+    let again = store
+        .build_view_indices(&by(0, SortDirection::Asc))
+        .unwrap();
+    assert!(Arc::ptr_eq(&first, &again), "a recent view was recomputed");
+
+    for column in [1, 2] {
+        store
+            .build_view_indices(&by(column, SortDirection::Asc))
+            .unwrap();
+        store
+            .build_view_indices(&by(column, SortDirection::Desc))
+            .unwrap();
+    }
+    let evicted = store
+        .build_view_indices(&by(0, SortDirection::Asc))
+        .unwrap();
+    assert!(!Arc::ptr_eq(&first, &evicted), "the cache is not bounded");
+
+    let before = store.count_rows(&ViewOptions::default()).unwrap();
+    let row = store.materialize_row(0);
+    store
+        .append_page(IngestPage {
+            columns: Vec::new(),
+            rows: vec![row],
+        })
+        .unwrap();
+    assert_eq!(
+        store.count_rows(&ViewOptions::default()).unwrap(),
+        before + 1
+    );
+}
+
+/// The keyed sort must give the order `compare_values` gives, for every column
+/// type, direction and null position, with and without secondary criteria.
+#[test]
+fn sorting_matches_a_compare_values_sort_for_every_criterion() {
+    let cells = [
+        Value::Null,
+        json!(true),
+        json!(false),
+        json!(-2),
+        json!(0),
+        json!(3.5),
+        json!("-2.0"),
+        json!("0"),
+        json!("3.50"),
+        json!("10"),
+        json!("9"),
+        json!("9007199254740993"),
+        json!("abc"),
+        json!("ABC"),
+        json!(""),
+        json!([1]),
+        json!({"a": 1}),
+    ];
+    let rows: Vec<Vec<Value>> = (0..3000usize)
+        .map(|row| {
+            vec![
+                cells[(row * 7 + row / 17) % cells.len()].clone(),
+                cells[(row * 5 + row / 3) % cells.len()].clone(),
+                json!(row),
+            ]
+        })
+        .collect();
+    for kind in ["numeric", "text"] {
+        let mut store = ResultStoreCore::new();
+        store
+            .append_page(IngestPage {
+                columns: ["a", "b", "id"]
+                    .map(|name| ColumnDefinition {
+                        name: name.into(),
+                        column_type: Some(kind.into()),
+                    })
+                    .to_vec(),
+                rows: rows.clone(),
+            })
+            .unwrap();
+        let mut criteria = Vec::new();
+        for column in 0..2 {
+            for direction in [SortDirection::Asc, SortDirection::Desc] {
+                for nulls in [NullsPosition::First, NullsPosition::Last] {
+                    criteria.push(SortCriterion {
+                        column: ColumnSelector::Index(column),
+                        direction,
+                        nulls,
+                    });
+                }
+            }
+        }
+        let mut sorts: Vec<Vec<SortCriterion>> = criteria.iter().map(|c| vec![c.clone()]).collect();
+        for first in &criteria {
+            sorts.extend(
+                criteria
+                    .iter()
+                    .map(|then| vec![first.clone(), then.clone()]),
+            );
+        }
+        for sort in sorts {
+            let numeric_strings = kind == "numeric";
+            let mut expected: Vec<usize> = (0..rows.len()).collect();
+            expected.sort_by(|&left, &right| {
+                for criterion in &sort {
+                    let ColumnSelector::Index(column) = criterion.column else {
+                        unreachable!()
+                    };
+                    let (a, b) = (&rows[left][column], &rows[right][column]);
+                    let ordering =
+                        crate::view::compare_values(a, b, criterion.nulls, numeric_strings);
+                    if ordering.is_ne() {
+                        return match criterion.direction {
+                            SortDirection::Desc if !a.is_null() && !b.is_null() => {
+                                ordering.reverse()
+                            }
+                            _ => ordering,
+                        };
+                    }
+                }
+                left.cmp(&right)
+            });
+            let options = ViewOptions {
+                sort,
+                ..ViewOptions::default()
+            };
+            assert_eq!(
+                *store.build_view_indices(&options).unwrap(),
+                expected,
+                "{kind} {:?}",
+                options.sort
+            );
+        }
+    }
+}
+
+#[test]
+fn min_and_max_keep_the_first_of_equal_values() {
+    let mut store = ResultStoreCore::new();
+    let mut rows: Vec<Vec<Value>> = (0..20_000).map(|_| vec![json!("5")]).collect();
+    rows[0] = vec![Value::Null];
+    rows[7_000] = vec![json!("1.0")];
+    rows[15_000] = vec![json!("1")];
+    rows[9_000] = vec![json!("9")];
+    rows[18_000] = vec![json!("9.00")];
+    store
+        .append_page(IngestPage {
+            columns: vec![ColumnDefinition {
+                name: "n".into(),
+                column_type: Some("numeric".into()),
+            }],
+            rows,
+        })
+        .unwrap();
+    let profile = store
+        .column_profile(ColumnProfileRequest {
+            column: ColumnSelector::Index(0),
+            options: ViewOptions::default(),
+            limit: 10,
+        })
+        .unwrap();
+    assert_eq!(profile.minimum, Some(json!("1.0")));
+    assert_eq!(profile.maximum, Some(json!("9")));
+}
+
+#[test]
+fn concurrent_readers_get_the_same_views() {
+    let store = build_store();
+    let views: Vec<ViewOptions> = [SortDirection::Asc, SortDirection::Desc]
+        .into_iter()
+        .flat_map(|direction| {
+            (0..3).map(move |column| ViewOptions {
+                sort: vec![SortCriterion {
+                    column: ColumnSelector::Index(column),
+                    direction,
+                    nulls: NullsPosition::Last,
+                }],
+                ..ViewOptions::default()
+            })
+        })
+        .collect();
+    let expected: Vec<_> = views
+        .iter()
+        .map(|view| store.build_view_indices(view).unwrap())
+        .collect();
+    std::thread::scope(|scope| {
+        for start in 0..4 {
+            let (store, views, expected) = (&store, &views, &expected);
+            scope.spawn(move || {
+                for step in 0..200 {
+                    let at = (start + step) % views.len();
+                    assert_eq!(store.build_view_indices(&views[at]).unwrap(), expected[at]);
+                }
+            });
+        }
+    });
+}

@@ -13,6 +13,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
+- made sorting large results faster by parsing each sort key once, and made numeric column min/max parallel
+- kept the four most recently used sorted or filtered views of each result (at most 24 MiB of row indices, always at least one), so switching sorts or paging after a column profile no longer re-sorts
 - kept this repository focused on the free MIT-licensed CLI, MCP server, VS Code extension, and shared runtime
 - moved the commercial Tauri desktop product and its release workflow to `prasaddpathak/dbeagle-app`
 
