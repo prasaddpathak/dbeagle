@@ -156,6 +156,11 @@ export class MySqlDriver implements DatabaseDriver {
     }
   }
 
+  getSessionDefaults(connectionId: string) {
+    const state = this.runtimeStates.get(connectionId);
+    return state && { catalog: state.resolvedDatabase };
+  }
+
   async getCatalogs(connection: DatabaseConnection): Promise<readonly CatalogInfo[]> {
     return getMySqlCatalogs(this.requireRuntimeState(connection), (state, request) =>
       runBoundedMySqlQuery({

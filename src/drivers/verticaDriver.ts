@@ -137,6 +137,11 @@ export class VerticaDriver implements DatabaseDriver {
     await activeQuery.state.pool.destroy(activeQuery.managedClient);
   }
 
+  getSessionDefaults(connectionId: string) {
+    const state = this.runtimeStates.get(connectionId);
+    return state && { catalog: state.resolvedDatabase, schema: state.resolvedSchema };
+  }
+
   async getCatalogs(connection: DatabaseConnection): Promise<readonly CatalogInfo[]> {
     return getVerticaCatalogs(this.requireRuntimeState(connection));
   }

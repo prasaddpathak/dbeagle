@@ -55,4 +55,4 @@ export interface ResultPageParams {
 }
 export type RuntimeMethod = 'system.info' | 'connections.list' | 'connections.save' | 'connections.remove' | 'connections.test' | 'connections.connect' |
   'metadata.catalogs' | 'metadata.schemas' | 'metadata.tables' | 'metadata.columns' | 'metadata.schemaColumns' | 'metadata.search' |
-  'query.start' | 'query.status' | 'query.cancel' | 'result.page' | 'result.stats' | 'result.chart' | 'result.columnProfile' | 'result.export' | 'result.release' | 'sql.complete' | 'sql.format' | 'sql.statements';
+  'query.start' | 'query.status' | 'query.cancel' | 'result.page' | 'result.stats' | 'result.chart' | 'result.columnProfile' | 'result.export' | 'result.release' | 'sql.complete' | 'sql.format' | 'sql.statements' | 'sql.suggest' | 'metadata.invalidate';

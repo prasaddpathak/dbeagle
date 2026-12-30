@@ -149,6 +149,11 @@ export class PostgresDriver implements DatabaseDriver {
     }
   }
 
+  getSessionDefaults(connectionId: string) {
+    const state = this.runtimeStates.get(connectionId);
+    return state && { catalog: state.resolvedDatabase, schema: state.resolvedSchema };
+  }
+
   async getCatalogs(connection: DatabaseConnection): Promise<readonly CatalogInfo[]> {
     return getPostgresCatalogs(this.requireRuntimeState(connection));
   }

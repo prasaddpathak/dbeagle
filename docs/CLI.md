@@ -221,6 +221,28 @@ concurrency, and supervised shutdown. VS Code and compatible clients use this se
 private child process. A 10-second protocol handshake is enforced by the
 runtime client. Streamable HTTP is deferred.
 
+#### SQL suggestions (private service only)
+
+`system.info` lists the `sql.suggest` capability when the SQL parser bundle has
+the suggestion engine; MCP (agent mode) has neither method.
+
+- `sql.suggest` {connectionId, sql, offset, explicit?, limit? (1-200, default
+  50), waitMs? (0-2000, default 0)} returns {replaceStart, replaceEnd, context,
+  items, truncated, pending}. Offsets are UTF-16 code units. It answers from the
+  cache and starts background loads for what is missing; `pending` means asking
+  again can give more. With `waitMs` it first waits for one of those loads, at
+  most that long; only the newest 8 waiting requests are held. Database
+  problems never make it fail.
+- `metadata.invalidate` {connectionId} returns {invalidated: true} and drops the
+  cached names and failure back-off. Call it when the user refreshes.
+
+Loads: one per scope, at most two per connection, fewer when user queries need
+the pool. Names are fresh for 5 minutes, then served while one reload runs.
+Failures back off from 5 seconds to 5 minutes. A load that has not answered
+after 30 seconds (or the connection timeout, if shorter) counts as failed.
+Disconnecting, saving, removing or changing a connection drops its cache. A
+list of 10,000 tables may have been cut and sets `truncated`.
+
 ## Packaging and integration
 
     npm run package:cli
