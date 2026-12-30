@@ -7,13 +7,16 @@ use std::sync::Arc;
 mod error;
 pub mod types;
 pub use error::{Error, Result};
+pub use handle::DisposableStore;
 use types::{
     ChartRequest, ColumnDefinition, ColumnProfileRequest, ColumnProfileResponse, FilterOperator,
     IngestPage, NullsPosition, PageResponse, SortDirection, ViewOptions,
 };
 mod chart;
 mod export;
+mod handle;
 mod profile;
+mod sort;
 mod view;
 #[derive(Default)]
 pub struct ResultStoreCore {
@@ -21,7 +24,8 @@ pub struct ResultStoreCore {
     data: Vec<Vec<Value>>,
     row_count: usize,
     finalized: bool,
-    view_cache: std::sync::Mutex<Option<(String, Arc<Vec<usize>>)>>,
+    /// Most recently used first; see `VIEW_CACHE_ENTRIES`.
+    view_cache: std::sync::Mutex<Vec<(String, Arc<Vec<usize>>)>>,
 }
 
 #[derive(Clone)]
@@ -118,7 +122,7 @@ impl ResultStoreCore {
         *self
             .view_cache
             .get_mut()
-            .map_err(|_| Error::from_reason("ResultStore view cache lock poisoned"))? = None;
+            .map_err(|_| Error::from_reason("ResultStore view cache lock poisoned"))? = Vec::new();
 
         for row in page.rows {
             if row.len() != self.columns.len() {

@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi, type Mock } from 'vitest';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -14,20 +14,23 @@ async function setup(extra: ConstructorParameters<typeof DBeagleRuntime>[0] = {}
   cleanups.push(() => rm(dataDir, { recursive: true, force: true }));
   const stream = vi.fn(async function* () { yield { columns: [{ name: 'n' }], rows: [[1], [2], [3]], pageNumber: 0, isLast: true }; });
   const driver = { id: 'postgres', connect: vi.fn(async config => ({ id: config.id, driver: 'postgres', config })), disconnect: vi.fn(), stream, cancel: vi.fn(), testConnection: vi.fn(async () => ({ ok: true })) } as unknown as DatabaseDriver;
+  const stores: { finalize: Mock; dispose: Mock }[] = [];
   const native: NativeBinding = { createResultStore: () => {
     const rows: unknown[][] = []; let finalized = false;
-    return { appendPage: page => { rows.push(...page.rows.map(r => [...r])); return rows.length; }, rowCount: () => rows.length,
-      finalize: () => { finalized = true; }, isFinalized: () => finalized, countRows: () => rows.length,
+    const store = { appendPage: page => { rows.push(...page.rows.map(r => [...r])); return rows.length; }, rowCount: () => rows.length,
+      finalize: vi.fn(() => { finalized = true; }), isFinalized: () => finalized, countRows: () => rows.length,
       getPage: (offset, limit) => ({ rows: rows.slice(offset, offset + limit), columns: [{ name: 'n' }], offset, limit, totalRows: rows.length, visibleRows: rows.length, finalized }),
       chart: vi.fn(),
       columnProfile: vi.fn(() => ({ totalRows: rows.length, visibleRows: rows.length, columnIndex: 0, distinctValues: rows.length, truncated: false, values: rows.map(row => ({ value: row[0], label: String(row[0]), count: 1 })) })),
-      exportCsv: vi.fn(), exportJson: vi.fn() };
+      exportCsv: vi.fn(), exportJson: vi.fn(), dispose: vi.fn() };
+    stores.push(store);
+    return store;
   } };
   const runtime = new DBeagleRuntime({ dataDir, registry: new DriverRegistry([driver]), native,
     parser: { check_read_only: sql => JSON.stringify({ readOnly: /^select/i.test(sql), statements: [{}] }), format_sql: () => '{}', split_statements: sql => JSON.stringify([{ index: 0, text: sql.replace(/;$/, ''), startOffset: 0, endOffset: sql.replace(/;$/, '').length, terminated: sql.endsWith(';') }]), complete_with_metadata: () => '{}' }, ...extra });
   cleanups.push(() => runtime.dispose());
   if (extra.mode !== 'agent') await runtime.invoke('connections.save', { profile });
-  return { runtime, dataDir, driver, stream };
+  return { runtime, dataDir, driver, stream, stores };
 }
 async function finish(runtime: DBeagleRuntime, queryId: string) {
   for (let i = 0; i < 100; i++) {
@@ -177,4 +180,113 @@ describe('headless runtime', () => {
     expect(stream).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ timeoutSeconds: 7200 }));
   });
 
+  async function completed(runtime: DBeagleRuntime) {
+    const { queryId } = await runtime.invoke('query.start', { connectionId: 'test', sql: 'select 1' }) as { queryId: string };
+    await finish(runtime, queryId);
+    return { queryId };
+  }
+  /** Fakes the clock and the expiry timer; real I/O and query polling still run. */
+  async function withFakeClock(work: () => Promise<void>) {
+    vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] });
+    try { await work(); } finally { vi.useRealTimers(); }
+  }
+
+  it('frees a store as soon as its result is released', async () => {
+    const { runtime, stores } = await setup();
+    const released = await completed(runtime);
+    await completed(runtime);
+    await runtime.invoke('result.release', released);
+    expect(stores.map(store => store.dispose.mock.calls.length)).toEqual([1, 0]);
+  });
+
+  it('frees every store when the runtime is disposed', async () => {
+    const { runtime, stores } = await setup();
+    await completed(runtime);
+    await completed(runtime);
+    await runtime.dispose();
+    expect(stores.map(store => store.dispose.mock.calls.length)).toEqual([1, 1]);
+  });
+
+  it('frees a query that outlives shutdown only after it stops using its store', async () => {
+    const { runtime, stream, stores } = await setup({ shutdownTimeoutMs: 1 });
+    let release!: () => void;
+    const gate = new Promise<void>(resolve => { release = resolve; });
+    stream.mockImplementation(async function* () { await gate; yield { columns: [{ name: 'n' }], rows: [[1]], pageNumber: 0, isLast: true }; });
+    await runtime.invoke('query.start', { connectionId: 'test', sql: 'select 1' });
+    await vi.waitFor(() => expect(stream).toHaveBeenCalled());
+    await runtime.dispose();
+    expect(stores[0]!.dispose).not.toHaveBeenCalled();
+    release();
+    await vi.waitFor(() => expect(stores[0]!.dispose).toHaveBeenCalledOnce());
+    expect(stores[0]!.finalize.mock.invocationCallOrder[0]).toBeLessThan(stores[0]!.dispose.mock.invocationCallOrder[0]!);
+  });
+
+  it('frees expired results without waiting for another request', async () => {
+    const { runtime, stores } = await setup({ resultTtlMs: 1000 });
+    await withFakeClock(async () => {
+      await completed(runtime);
+      vi.advanceTimersByTime(1000);
+      expect(stores[0]!.dispose).not.toHaveBeenCalled();
+      vi.advanceTimersByTime(1000);
+      expect(stores[0]!.dispose).toHaveBeenCalledOnce();
+      expect(vi.getTimerCount()).toBe(0);
+    });
+  });
+
+  it('expires results after the last read, not after completion', async () => {
+    const { runtime, dataDir, stores } = await setup({ resultTtlMs: 1000 });
+    await withFakeClock(async () => {
+      const query = await completed(runtime);
+      const reads: [string, object][] = [
+        ['result.page', {}], ['result.stats', {}],
+        ['result.chart', { request: { chartType: 'bar', xColumn: 0, yColumn: 0 } }],
+        ['result.columnProfile', { request: { column: 0 } }],
+        ['result.export', { format: 'csv', path: path.join(dataDir, 'out.csv') }],
+      ];
+      for (const [method, params] of reads) {
+        vi.advanceTimersByTime(900);
+        await runtime.invoke(method, { ...query, ...params });
+      }
+      expect(stores[0]!.dispose).not.toHaveBeenCalled();
+      vi.advanceTimersByTime(900);
+      await runtime.invoke('query.status', query);
+      vi.advanceTimersByTime(101);
+      await expect(runtime.invoke('query.status', query)).rejects.toThrow('released');
+      expect(stores[0]!.dispose).toHaveBeenCalledOnce();
+    });
+  });
+
+  it('extends agent results only while the connection stays opted in', async () => {
+    const { runtime: human, dataDir } = await setup();
+    const { runtime: agent, stores } = await setup({ mode: 'agent', dataDir, resultTtlMs: 1000 });
+    await withFakeClock(async () => {
+      const query = await completed(agent);
+      vi.advanceTimersByTime(900);
+      await agent.invoke('result.page', query);
+      vi.advanceTimersByTime(900);
+      await agent.invoke('result.page', query);
+      await human.invoke('connections.save', { profile: { ...profile, mcpEnabled: false } });
+      vi.advanceTimersByTime(900);
+      await expect(agent.invoke('result.page', query)).rejects.toThrow('opted in');
+      vi.advanceTimersByTime(1100);
+      expect(stores[0]!.dispose).toHaveBeenCalledOnce();
+    });
+  });
+
+  it('releases and expires results held by a native module without dispose', async () => {
+    const base = await setup();
+    const native: NativeBinding = { createResultStore: () => ({
+      appendPage: () => 0, rowCount: () => 0, finalize: () => undefined, isFinalized: () => true, countRows: () => 0,
+      getPage: vi.fn(), chart: vi.fn(), columnProfile: vi.fn(), exportCsv: vi.fn(), exportJson: vi.fn(),
+    }) };
+    const { runtime } = await setup({ native, dataDir: base.dataDir, resultTtlMs: 1000 });
+    await withFakeClock(async () => {
+      const first = await completed(runtime);
+      await expect(runtime.invoke('result.release', first)).resolves.toEqual({ released: true });
+      const second = await completed(runtime);
+      vi.advanceTimersByTime(2000);
+      await expect(runtime.invoke('query.status', second)).rejects.toThrow('released');
+    });
+    await expect(runtime.dispose()).resolves.toBeUndefined();
+  });
 });

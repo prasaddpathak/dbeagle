@@ -13,6 +13,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
+- made sorting large results faster by parsing each sort key once, and made numeric column min/max parallel
+- kept the four most recently used sorted or filtered views of each result (at most 24 MiB of row indices, always at least one), so switching sorts or paging after a column profile no longer re-sorts
+- freed a result's native memory as soon as it is released, expires or the runtime shuts down, instead of waiting for JavaScript garbage collection
+- changed result expiry to 30 minutes after the last page, stats, chart, profile or export request rather than 30 minutes after completion; status checks do not count, and expired results are freed without waiting for another request
 - kept this repository focused on the free MIT-licensed CLI, MCP server, VS Code extension, and shared runtime
 - moved the commercial Tauri desktop product and its release workflow to `prasaddpathak/dbeagle-app`
 - PostgreSQL results now arrive far faster over slow networks: the first read is one page, later reads grow to about 4 MiB (at most 10,000 rows) instead of one page per round trip; page order, row limits, truncation and the result memory quota are unchanged

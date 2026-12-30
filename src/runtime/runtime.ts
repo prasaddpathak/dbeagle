@@ -31,6 +31,7 @@ export interface RuntimeOptions {
 interface QueryState {
   status: QueryStatus; store: NativeResultStoreApi; abort: AbortController;
   bytes: number; active: boolean; task?: Promise<void>; driverQueryId?: string; connection?: DatabaseConnection;
+  accessedAt?: number;
 }
 /**
  * `wait` settles like `work`, or rejects `ms` after `signal` aborts, so a driver that cannot notice cannot
@@ -92,6 +93,7 @@ export class DBeagleRuntime {
   private native?: NativeBinding;
   private parser?: RuntimeParser;
   private disposed = false;
+  private expiryTimer?: NodeJS.Timeout;
   constructor(private readonly options: RuntimeOptions = {}) {
     this.root = options.root ?? options.rootPath ?? path.resolve(__dirname, '../..');
     this.dataDir = options.dataDir ?? process.env.DBEAGLE_DATA_DIR ?? process.env.DBEAGLE_HOME ?? path.join(homedir(), '.dbeagle');
@@ -206,6 +208,35 @@ export class DBeagleRuntime {
     if (!state) throw new Error('Query not found or released.');
     return state;
   }
+  /** A query whose rows the client is reading; this restarts its expiry period. */
+  private read(id: unknown): QueryState {
+    const state = this.query(id);
+    state.accessedAt = Date.now();
+    return state;
+  }
+  /** Forgets a query and frees its rows, once it has stopped writing them. */
+  private discard(state: QueryState): void {
+    this.queries.delete(state.status.queryId);
+    const free = () => state.store.dispose?.();
+    if (state.active) void state.task?.then(free, free); else free();
+  }
+  private get resultTtlMs(): number { return this.options.resultTtlMs ?? 30 * 60 * 1000; }
+  private expireResults(): void {
+    for (const state of this.queries.values()) {
+      if (state.active || !state.status.completedAt) continue;
+      if (Date.now() - Math.max(Date.parse(state.status.completedAt), state.accessedAt ?? 0) > this.resultTtlMs) this.discard(state);
+    }
+    if (!this.queries.size) this.stopExpiryTimer();
+  }
+  /** Frees expired rows even when no further request arrives. */
+  private startExpiryTimer(): void {
+    this.expiryTimer ??= setInterval(() => this.expireResults(), Math.min(Math.max(this.resultTtlMs, 1000), 60_000));
+    this.expiryTimer.unref();
+  }
+  private stopExpiryTimer(): void {
+    clearInterval(this.expiryTimer);
+    this.expiryTimer = undefined;
+  }
   private async cancel(state: QueryState, reason: 'user' | 'timeout' = 'user'): Promise<void> {
     if (state.status.status !== 'running') return;
     state.status = { ...state.status, cancellationRequested: true, cancelReason: state.status.cancelReason ?? reason };
@@ -214,9 +245,7 @@ export class DBeagleRuntime {
   }
   async invoke(method: string, params: unknown = {}): Promise<unknown> {
     if (this.disposed) throw new Error('Runtime disposed.');
-    for (const [id, query] of this.queries) {
-      if (!query.active && query.status.completedAt && Date.now() - Date.parse(query.status.completedAt) > (this.options.resultTtlMs ?? 30 * 60 * 1000)) this.queries.delete(id);
-    }
+    this.expireResults();
     const p = object(params);
     if (this.options.mode === 'agent' && (method.startsWith('result.') || method.startsWith('query.') && method !== 'query.start')) {
       const query = this.query(p.queryId);
@@ -302,19 +331,20 @@ export class DBeagleRuntime {
         const timeoutSeconds = integer(p.timeoutSeconds, this.options.mode === 'agent' ? 30 : (profile.settings.timeoutSeconds ?? 300), this.options.mode === 'agent' ? 1 : 0, this.options.mode === 'agent' ? 60 : Number.MAX_SAFE_INTEGER);
         const state: QueryState = { status: { queryId: randomUUID(), connectionId: profile.id, status: 'running', rowCount: 0, truncated: false, startedAt: new Date().toISOString() }, store: this.getNative().createResultStore(), abort: new AbortController(), bytes: 0, active: true };
         this.queries.set(state.status.queryId, state);
+        this.startExpiryTimer();
         state.task = this.runQuery(state, profile, sql, pageSize, maxRows, timeoutSeconds);
         return { ...state.status };
       }
       case 'query.status': return { ...this.query(p.queryId).status };
       case 'query.cancel': { const q = this.query(p.queryId); await this.cancel(q); return { ...q.status }; }
       case 'result.page': {
-        const q = this.query(p.queryId);
+        const q = this.read(p.queryId);
         const page = q.store.getPage(integer(p.offset, 0, 0, 1_000_000), integer(p.limit, DEFAULT_PAGE_SIZE, 1, this.options.mode === 'agent' ? 1000 : 10000), p.options as NativeViewOptions | undefined);
         if (this.options.mode === 'agent' && Buffer.byteLength(JSON.stringify(page)) > 2 * 1024 * 1024) throw new Error('Page exceeds agent response limit. Request fewer rows.');
         return page;
       }
       case 'result.stats': {
-        const q = this.query(p.queryId);
+        const q = this.read(p.queryId);
         const page = q.store.getPage(0, 1);
         const completedAt = q.status.completedAt ? Date.parse(q.status.completedAt) : Date.now();
         return {
@@ -328,11 +358,11 @@ export class DBeagleRuntime {
           finalized: q.store.isFinalized(),
         };
       }
-      case 'result.chart': return this.query(p.queryId).store.chart(p.request as import('../native/types').NativeChartRequest);
-      case 'result.columnProfile': return this.query(p.queryId).store.columnProfile(p.request as import('../native/types').NativeColumnProfileRequest);
-      case 'result.release': { const q = this.query(p.queryId); await this.cancel(q); await q.task; this.queries.delete(q.status.queryId); return { released: true }; }
+      case 'result.chart': return this.read(p.queryId).store.chart(p.request as import('../native/types').NativeChartRequest);
+      case 'result.columnProfile': return this.read(p.queryId).store.columnProfile(p.request as import('../native/types').NativeColumnProfileRequest);
+      case 'result.release': { const q = this.query(p.queryId); await this.cancel(q); await q.task; this.discard(q); return { released: true }; }
       case 'result.export': {
-        const q = this.query(p.queryId); if (q.status.status === 'running') throw new Error('Wait for query completion before exporting.');
+        const q = this.read(p.queryId); if (q.status.status === 'running') throw new Error('Wait for query completion before exporting.');
         const output = path.resolve(string(p.path, 'Export path'));
         if (p.format !== 'csv' && p.format !== 'json') throw new Error('Export format must be csv or json.');
         const rows = p.format === 'csv' ? q.store.exportCsv(output, p.options as NativeViewOptions) : q.store.exportJson(output, p.options as NativeViewOptions);
@@ -439,6 +469,8 @@ export class DBeagleRuntime {
     let timer: NodeJS.Timeout | undefined;
     await Promise.race([cleanup, new Promise<void>(resolve => { timer = setTimeout(resolve, this.options.shutdownTimeoutMs ?? 5000); })]);
     if (timer) clearTimeout(timer);
-    this.connections.clear(); this.connectionSignatures.clear(); this.queries.clear(); this.sessions.clear();
+    this.stopExpiryTimer();
+    for (const state of this.queries.values()) this.discard(state);
+    this.connections.clear(); this.connectionSignatures.clear(); this.sessions.clear();
   }
 }

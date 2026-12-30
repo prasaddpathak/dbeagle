@@ -49,3 +49,34 @@ describe('native module loader', () => {
     expect(showErrorMessage).toHaveBeenCalledWith(expect.stringContaining('Build the native addon'));
   });
 });
+
+describe('native result store disposal', () => {
+  beforeEach(() => {
+    requireMock.mockReset();
+    vi.resetModules();
+  });
+
+  function fakeModule(dispose?: () => void) {
+    return {
+      configureNativeThreads: vi.fn(),
+      ResultStore: class { dispose = dispose; },
+    };
+  }
+
+  async function stores(module: ReturnType<typeof fakeModule>) {
+    requireMock.mockReturnValue(module);
+    const { loadRuntimeNative } = await import('../src/runtime/bindings');
+    const { NativeResultStore } = await import('../src/native/nativeBinding');
+    return [loadRuntimeNative('/runtime').createResultStore(), new NativeResultStore(module as never)];
+  }
+
+  it('forwards dispose to the native store', async () => {
+    const dispose = vi.fn();
+    for (const store of await stores(fakeModule(dispose))) store.dispose?.();
+    expect(dispose).toHaveBeenCalledTimes(2);
+  });
+
+  it('ignores dispose on an older native module', async () => {
+    for (const store of await stores(fakeModule())) expect(() => store.dispose?.()).not.toThrow();
+  });
+});

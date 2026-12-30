@@ -11,6 +11,30 @@ use crate::types::{
 
 use super::{PreparedFilter, PreparedSearch, PreparedSort, ResultStoreCore};
 
+// Enough for two sorts, the unsorted view a column profile needs, and one more.
+const VIEW_CACHE_ENTRIES: usize = 4;
+// Cached row indices per store: three views of a million rows, or four up to
+// 786k rows. The newest view is kept whatever its size, so paging never recomputes.
+const VIEW_CACHE_BYTES: usize = 24 << 20;
+
+type CachedView = (String, std::sync::Arc<Vec<usize>>);
+
+/// Puts a view first, then drops the oldest ones beyond either bound.
+fn remember_view(cache: &mut Vec<CachedView>, view: CachedView, max_bytes: usize) {
+    // Two readers can miss on the same view at once; keep one copy.
+    cache.retain(|(key, _)| *key != view.0);
+    cache.insert(0, view);
+    let mut bytes = 0usize;
+    let within_budget = cache
+        .iter()
+        .take_while(|(_, indices)| {
+            bytes = bytes.saturating_add(indices.capacity() * std::mem::size_of::<usize>());
+            bytes <= max_bytes
+        })
+        .count();
+    cache.truncate(within_budget.clamp(1, VIEW_CACHE_ENTRIES));
+}
+
 impl ResultStoreCore {
     pub(super) fn build_view_indices(
         &self,
@@ -18,21 +42,19 @@ impl ResultStoreCore {
     ) -> Result<std::sync::Arc<Vec<usize>>> {
         let key = serde_json::to_string(options)
             .map_err(|error| Error::from_reason(error.to_string()))?;
-        if let Some((cached_key, indices)) = &*self
-            .view_cache
-            .lock()
-            .map_err(|_| Error::from_reason("ResultStore view cache lock poisoned"))?
+        let poisoned = || Error::from_reason("ResultStore view cache lock poisoned");
         {
-            if cached_key == &key {
-                return Ok(indices.clone());
+            let mut cache = self.view_cache.lock().map_err(|_| poisoned())?;
+            if let Some(position) = cache.iter().position(|(cached_key, _)| cached_key == &key) {
+                let entry = cache.remove(position);
+                let indices = entry.1.clone();
+                cache.insert(0, entry);
+                return Ok(indices);
             }
         }
         let indices = std::sync::Arc::new(self.compute_view_indices(options)?);
-        *self
-            .view_cache
-            .lock()
-            .map_err(|_| Error::from_reason("ResultStore view cache lock poisoned"))? =
-            Some((key, indices.clone()));
+        let mut cache = self.view_cache.lock().map_err(|_| poisoned())?;
+        remember_view(&mut cache, (key, indices.clone()), VIEW_CACHE_BYTES);
         Ok(indices)
     }
 
@@ -66,7 +88,7 @@ impl ResultStoreCore {
         }
 
         if !prepared_sort.is_empty() {
-            indices.par_sort_by(|left, right| self.compare_rows(*left, *right, &prepared_sort));
+            self.sort_indices(&mut indices, &prepared_sort);
         }
 
         Ok(indices)
@@ -315,7 +337,12 @@ impl ResultStoreCore {
         })
     }
 
-    fn compare_rows(&self, left: usize, right: usize, sort: &[PreparedSort]) -> Ordering {
+    pub(super) fn compare_rows(
+        &self,
+        left: usize,
+        right: usize,
+        sort: &[PreparedSort],
+    ) -> Ordering {
         for criterion in sort {
             let left_value = self.get_cell_value(criterion.column_index, left);
             let right_value = self.get_cell_value(criterion.column_index, right);
@@ -365,10 +392,10 @@ fn ends_with_text(value: &Value, needle: &str, case_sensitive: bool) -> bool {
 
 // Decimal comparison without a binary float conversion. Drivers represent exact
 // bigint/decimal values as strings; JSON integer values also retain their digits.
-struct ExactDecimal {
-    negative: bool,
-    digits: Vec<u8>,
-    magnitude: i64,
+pub(super) struct ExactDecimal {
+    pub(super) negative: bool,
+    pub(super) digits: Vec<u8>,
+    pub(super) magnitude: i64,
 }
 
 fn exact_decimal(value: &Value) -> Option<ExactDecimal> {
@@ -476,7 +503,7 @@ fn integer_value(value: &Value) -> Option<i128> {
         .or_else(|| number.as_u64().map(i128::from))
 }
 
-fn comparison_decimal(value: &Value, numeric_strings: bool) -> Option<ExactDecimal> {
+pub(super) fn comparison_decimal(value: &Value, numeric_strings: bool) -> Option<ExactDecimal> {
     if value.is_string() && !numeric_strings {
         return None;
     }
@@ -562,7 +589,7 @@ pub(super) fn compare_values(
         .then_with(|| value_to_string(left).cmp(&value_to_string(right)))
 }
 
-fn value_kind_rank(value: &Value) -> u8 {
+pub(super) fn value_kind_rank(value: &Value) -> u8 {
     match value {
         Value::Null => 0,
         Value::Bool(_) => 1,
@@ -587,6 +614,48 @@ pub(super) fn value_to_string(value: &Value) -> String {
         Value::Number(number) => number.to_string(),
         Value::String(string) => string.clone(),
         Value::Array(_) | Value::Object(_) => value.to_string(),
+    }
+}
+
+#[cfg(test)]
+mod view_cache_tests {
+    use super::*;
+    use std::sync::Arc;
+
+    fn view(key: &str, rows: usize) -> CachedView {
+        (key.to_owned(), Arc::new(vec![0; rows]))
+    }
+
+    fn keys(cache: &[CachedView]) -> Vec<&str> {
+        cache.iter().map(|(key, _)| key.as_str()).collect()
+    }
+
+    #[test]
+    fn bounds_cached_views_by_count_and_bytes() {
+        let size = std::mem::size_of::<usize>();
+        let mut cache = Vec::new();
+        for key in ["a", "b", "c", "d", "e"] {
+            remember_view(&mut cache, view(key, 10), usize::MAX);
+        }
+        assert_eq!(keys(&cache), ["e", "d", "c", "b"]);
+
+        remember_view(&mut cache, view("f", 10), 25 * size);
+        assert_eq!(keys(&cache), ["f", "e"], "older views exceed the budget");
+
+        remember_view(&mut cache, view("g", 100), 25 * size);
+        assert_eq!(keys(&cache), ["g"], "the newest view is always kept");
+
+        remember_view(&mut cache, view("h", 0), 100 * size);
+        assert_eq!(keys(&cache), ["h", "g"]);
+    }
+
+    #[test]
+    fn a_view_is_cached_once() {
+        let mut cache = Vec::new();
+        remember_view(&mut cache, view("a", 1), usize::MAX);
+        remember_view(&mut cache, view("b", 1), usize::MAX);
+        remember_view(&mut cache, view("a", 1), usize::MAX);
+        assert_eq!(keys(&cache), ["a", "b"]);
     }
 }
 

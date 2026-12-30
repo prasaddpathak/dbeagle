@@ -1,9 +1,8 @@
-use std::cmp::Ordering;
 use std::collections::HashMap;
 
 use serde_json::Value;
 
-use crate::types::{ColumnProfileRequest, ColumnProfileResponse, ColumnValueCount, NullsPosition};
+use crate::types::{ColumnProfileRequest, ColumnProfileResponse, ColumnValueCount};
 use crate::Result;
 
 use super::ResultStoreCore;
@@ -20,26 +19,7 @@ impl ResultStoreCore {
         let indices = self.build_view_indices(&request.options)?;
 
         if self.numeric_column(column_index) {
-            let mut minimum: Option<Value> = None;
-            let mut maximum: Option<Value> = None;
-            for row_index in indices.iter() {
-                let value = self.get_cell_value(column_index, *row_index);
-                if value.is_null() {
-                    continue;
-                }
-                if minimum.as_ref().is_none_or(|current| {
-                    super::view::compare_values(value, current, NullsPosition::Last, true)
-                        == Ordering::Less
-                }) {
-                    minimum = Some(value.clone());
-                }
-                if maximum.as_ref().is_none_or(|current| {
-                    super::view::compare_values(value, current, NullsPosition::Last, true)
-                        == Ordering::Greater
-                }) {
-                    maximum = Some(value.clone());
-                }
-            }
+            let (minimum, maximum) = self.numeric_range(column_index, &indices);
             return Ok(ColumnProfileResponse {
                 total_rows: self.row_count,
                 visible_rows: indices.len(),

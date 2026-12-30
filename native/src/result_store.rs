@@ -1,7 +1,5 @@
 #![cfg_attr(not(feature = "node-api"), allow(dead_code))]
 
-use std::sync::{Arc, RwLock, RwLockReadGuard, RwLockWriteGuard};
-
 use napi::bindgen_prelude::{Buffer, Result};
 use napi::Error;
 #[cfg(feature = "node-api")]
@@ -9,7 +7,7 @@ use napi_derive::napi;
 use serde::Serialize;
 
 use dbeagle_results::types::{ChartRequest, ColumnProfileRequest, IngestPage, ViewOptions};
-use dbeagle_results::ResultStoreCore;
+use dbeagle_results::{DisposableStore, ResultStoreCore};
 
 fn native_error(error: dbeagle_results::Error) -> Error {
     Error::from_reason(error.to_string())
@@ -17,7 +15,7 @@ fn native_error(error: dbeagle_results::Error) -> Error {
 
 #[cfg_attr(feature = "node-api", napi)]
 pub struct ResultStore {
-    inner: Arc<RwLock<ResultStoreCore>>,
+    inner: DisposableStore,
 }
 
 pub struct BenchmarkStore {
@@ -27,76 +25,98 @@ pub struct BenchmarkStore {
 impl ResultStore {
     fn create() -> Self {
         Self {
-            inner: Arc::new(RwLock::new(ResultStoreCore::default())),
+            inner: DisposableStore::default(),
         }
     }
 
     fn append_page_impl(&self, payload: Buffer) -> Result<u32> {
         let page: IngestPage = decode_payload(payload, "appendPage payload")?;
-        let mut store = self.write_store()?;
-        store.append_page(page).map_err(native_error)?;
-        Ok(store.row_count() as u32)
+        self.inner
+            .write(|store| {
+                store.append_page(page)?;
+                Ok(store.row_count() as u32)
+            })
+            .map_err(native_error)
     }
 
     fn finalize_store_impl(&self) -> Result<()> {
-        let mut store = self.write_store()?;
-        store.finalize();
-        Ok(())
+        self.inner
+            .write(|store| {
+                store.finalize();
+                Ok(())
+            })
+            .map_err(native_error)
     }
 
     fn is_finalized_impl(&self) -> Result<bool> {
-        Ok(self.read_store()?.is_finalized())
+        self.inner
+            .read(|store| Ok(store.is_finalized()))
+            .map_err(native_error)
     }
 
     fn row_count_impl(&self) -> Result<u32> {
-        Ok(self.read_store()?.row_count() as u32)
+        self.inner
+            .read(|store| Ok(store.row_count() as u32))
+            .map_err(native_error)
     }
 
     fn count_rows_impl(&self, options: Option<Buffer>) -> Result<u32> {
         let view_options = self.decode_view_options(options)?;
-        let store = self.read_store()?;
-        Ok(store.count_rows(&view_options).map_err(native_error)? as u32)
+        self.inner
+            .read(|store| Ok(store.count_rows(&view_options)? as u32))
+            .map_err(native_error)
     }
 
     fn get_page_impl(&self, offset: u32, limit: u32, options: Option<Buffer>) -> Result<Buffer> {
         let view_options = self.decode_view_options(options)?;
-        let store = self.read_store()?;
-        let response = store
-            .get_page(offset as usize, limit as usize, &view_options)
+        let response = self
+            .inner
+            .read(|store| store.get_page(offset as usize, limit as usize, &view_options))
             .map_err(native_error)?;
         encode_payload(&response)
     }
 
     fn chart_impl(&self, payload: Buffer) -> Result<Buffer> {
         let request: ChartRequest = decode_payload(payload, "chart payload")?;
-        let store = self.read_store()?;
-        let response = store.chart(request).map_err(native_error)?;
+        let response = self
+            .inner
+            .read(|store| store.chart(request))
+            .map_err(native_error)?;
         encode_payload(&response)
     }
 
     fn column_profile_impl(&self, payload: Buffer) -> Result<Buffer> {
         let request: ColumnProfileRequest = decode_payload(payload, "column profile payload")?;
-        let store = self.read_store()?;
-        let response = store.column_profile(request).map_err(native_error)?;
+        let response = self
+            .inner
+            .read(|store| store.column_profile(request))
+            .map_err(native_error)?;
         encode_payload(&response)
     }
 
     fn export_csv_impl(&self, path: String, options: Option<Buffer>) -> Result<u32> {
         let view_options = self.decode_view_options(options)?;
-        let store = self.read_store()?;
-        let rows_exported = store
-            .export_csv(&path, &view_options)
-            .map_err(native_error)?;
-        Ok(rows_exported as u32)
+        self.inner
+            .read(|store| Ok(store.export_csv(&path, &view_options)? as u32))
+            .map_err(native_error)
     }
 
     fn export_json_impl(&self, path: String, options: Option<Buffer>) -> Result<u32> {
         let view_options = self.decode_view_options(options)?;
-        let store = self.read_store()?;
-        let rows_exported = store
-            .export_json(&path, &view_options)
-            .map_err(native_error)?;
-        Ok(rows_exported as u32)
+        self.inner
+            .read(|store| Ok(store.export_json(&path, &view_options)? as u32))
+            .map_err(native_error)
+    }
+
+    /// Frees the rows now instead of when V8 collects the handle. Safe to repeat.
+    fn dispose_impl(&self) {
+        if let Some(store) = self.inner.take() {
+            // Freeing millions of cells would stall the event loop, so it happens
+            // on its own thread. If none can start, the closure is dropped here.
+            let _ = std::thread::Builder::new()
+                .name("dbeagle-free".into())
+                .spawn(move || drop(store));
+        }
     }
 }
 
@@ -157,6 +177,11 @@ impl ResultStore {
     pub fn export_json(&self, path: String, options: Option<Buffer>) -> Result<u32> {
         self.export_json_impl(path, options)
     }
+
+    #[napi]
+    pub fn dispose(&self) {
+        self.dispose_impl()
+    }
 }
 
 impl BenchmarkStore {
@@ -206,18 +231,6 @@ impl BenchmarkStore {
 }
 
 impl ResultStore {
-    fn read_store(&self) -> Result<RwLockReadGuard<'_, ResultStoreCore>> {
-        self.inner
-            .read()
-            .map_err(|error| Error::from_reason(format!("ResultStore lock poisoned: {error}")))
-    }
-
-    fn write_store(&self) -> Result<RwLockWriteGuard<'_, ResultStoreCore>> {
-        self.inner
-            .write()
-            .map_err(|error| Error::from_reason(format!("ResultStore lock poisoned: {error}")))
-    }
-
     fn decode_view_options(&self, payload: Option<Buffer>) -> Result<ViewOptions> {
         payload
             .map(|buffer| decode_payload(buffer, "view options"))
@@ -258,4 +271,25 @@ where
     T: Serialize,
 {
     Ok(encode_payload_bytes(value)?.into())
+}
+
+// Only methods without a Buffer argument can be linked into a test binary.
+#[cfg(all(test, feature = "node-api"))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn disposed_stores_report_it_instead_of_answering() {
+        let store = ResultStore::create();
+        assert_eq!(store.row_count_impl().unwrap(), 0);
+        store.dispose_impl();
+        store.dispose_impl();
+        for error in [
+            store.row_count_impl().map(drop).unwrap_err(),
+            store.is_finalized_impl().map(drop).unwrap_err(),
+            store.finalize_store_impl().unwrap_err(),
+        ] {
+            assert!(error.reason.contains("disposed"), "{error}");
+        }
+    }
 }
