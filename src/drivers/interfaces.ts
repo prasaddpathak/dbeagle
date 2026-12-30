@@ -35,6 +35,10 @@ export interface StreamQueryRequest extends ReadOnlyQueryRequestBase {
   readonly kind: 'stream';
   readonly pageSize: number;
   readonly abortSignal?: AbortSignal;
+  /** Rows the caller will keep. A driver need not fetch more than one row beyond it. */
+  readonly maxRows?: number;
+  /** Bytes the caller can ever retain. A driver may stop a read whose rows alone exceed it. */
+  readonly maxBytes?: number;
 }
 
 export interface QueryResult {

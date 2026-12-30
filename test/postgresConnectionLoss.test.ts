@@ -8,9 +8,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
  */
 type Silent = 'settings' | 'health' | 'read' | 'close';
 
-class FakeCursor {
+class FakeCursor extends EventEmitter {
   client!: FakeClient;
-  constructor(readonly text: string) {}
+  constructor(readonly text: string) { super(); }
 
   read(_rows: number, callback: (error: Error | undefined, rows: unknown[][], result: unknown) => void): void {
     this.client.reads += 1;

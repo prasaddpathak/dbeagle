@@ -55,7 +55,7 @@ class MockDatabaseError extends Error {
   }
 }
 
-class MockCursor<Row = unknown> {
+class MockCursor<Row = unknown> extends EventEmitter {
   private readonly queryText: string;
   private readonly queryValues: readonly unknown[] | undefined;
   private fields: readonly { readonly name: string; readonly dataTypeID: number }[] = [];
@@ -67,6 +67,7 @@ class MockCursor<Row = unknown> {
     | undefined;
 
   constructor(query: string, values?: readonly unknown[]) {
+    super();
     this.queryText = query;
     this.queryValues = values ? [...values] : undefined;
   }

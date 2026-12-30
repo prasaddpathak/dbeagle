@@ -21,6 +21,7 @@ import { settlesWithin } from '../drivers/deadlines';
 const CANCEL_WAIT_MS = 1_000;
 /** How long an aborted query waits for its driver before the runtime stops waiting. Longer than the drivers' own grace. */
 const ABANDON_MS = 4_000;
+const MAX_RESULT_BYTES = 256 * 1024 * 1024;
 
 export interface RuntimeOptions {
   root?: string; rootPath?: string; dataDir?: string; mode?: 'human' | 'agent'; registry?: DriverRegistry;
@@ -381,7 +382,8 @@ export class DBeagleRuntime {
       state.connection = await connecting.wait(this.connect(profile));
       connecting.dispose();
       if (state.abort.signal.aborted) return;
-      const pages = this.driver(profile).stream(state.connection, { kind: 'stream', sql, pageSize, timeoutSeconds, abortSignal: state.abort.signal })[Symbol.asyncIterator]();
+      const maxBytes = this.options.maxResultBytes ?? MAX_RESULT_BYTES;
+      const pages = this.driver(profile).stream(state.connection, { kind: 'stream', sql, pageSize, timeoutSeconds, abortSignal: state.abort.signal, maxRows, maxBytes })[Symbol.asyncIterator]();
       let pending = false;
       try {
         while (true) {
@@ -395,7 +397,7 @@ export class DBeagleRuntime {
           const rows = page.rows.slice(0, maxRows - state.store.rowCount());
           const bytes = Buffer.byteLength(JSON.stringify(rows, (_, value: unknown) => typeof value === 'bigint' ? value.toString() : value));
           const totalBytes = [...this.queries.values()].reduce((sum, q) => sum + q.bytes, 0);
-          if (totalBytes + bytes > (this.options.maxResultBytes ?? 256 * 1024 * 1024)) throw new Error('Result memory quota reached. Release results or reduce maxRows.');
+          if (totalBytes + bytes > maxBytes) throw new Error('Result memory quota reached. Release results or reduce maxRows.');
           if (page.columns.length > 0 || rows.length > 0) state.store.appendPage({ columns: page.columns, rows }); state.bytes += bytes;
           state.status = { ...state.status, rowCount: state.store.rowCount(), stats: page.stats ?? state.status.stats };
           if (rows.length < page.rows.length || (state.store.rowCount() >= maxRows && !page.isLast)) {
