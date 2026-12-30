@@ -28,6 +28,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - `query.cancel`, `result.release`, disconnect and shutdown no longer wait for ever on an unresponsive server, and no runtime process is left behind
 - fixed MySQL queries that ran for ever after a dropped connection, and SQL Server metadata calls and Vertica health checks that ignored the timeout on a silent server
 
+### Fixed
+
+- PostgreSQL boolean columns now arrive as `true`/`false` instead of the text `t`/`f` (the Vertica driver was overwriting the type parsers both shared); result pages, filters, CSV/JSON exports and CLI output change accordingly, while `bytea` stays hex text and Vertica results are unchanged
+
 ## [0.1.3] - 2026-04-12
 
 ### Fixed
