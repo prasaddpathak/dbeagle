@@ -10,6 +10,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 - added the standalone CLI, read-only MCP server, supervised runtime protocol, and portable runtime archives
 - extracted reusable Rust result storage and SQL parsing crates
+- added a token-based SQL suggestion engine to the parser crate (`suggest` and `suggest_apply_metadata` WASM exports): context-aware tables, columns, CTEs, aliases, functions and keywords for PostgreSQL, MySQL, SQL Server, Trino and Vertica, working on unfinished SQL and reporting which metadata to load; the existing completion API is unchanged
 
 ### Changed
 
