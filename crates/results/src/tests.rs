@@ -502,3 +502,79 @@ fn concurrent_readers_get_the_same_views() {
         }
     });
 }
+
+fn filled_store(rows: usize) -> DisposableStore {
+    let store = DisposableStore::default();
+    store
+        .write(|core| {
+            core.append_page(IngestPage {
+                columns: vec![ColumnDefinition {
+                    name: "n".into(),
+                    column_type: Some("bigint".into()),
+                }],
+                rows: (0..rows).map(|row| vec![json!(row)]).collect(),
+            })
+        })
+        .unwrap();
+    store
+}
+
+#[test]
+fn a_disposed_store_frees_its_rows_and_rejects_every_later_call() {
+    let store = filled_store(10);
+    let view = store
+        .read(|core| core.build_view_indices(&ViewOptions::default()))
+        .unwrap();
+    let taken = store.take().expect("the first dispose returns the rows");
+    assert_eq!(taken.row_count(), 10);
+    drop(taken);
+    assert_eq!(Arc::strong_count(&view), 1, "cached views were not freed");
+    assert!(store.take().is_none(), "disposing twice is harmless");
+
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("out.csv");
+    let errors = [
+        store
+            .read(|core| core.export_csv(path.to_str().unwrap(), &ViewOptions::default()))
+            .unwrap_err(),
+        store
+            .read(|core| core.get_page(0, 1, &ViewOptions::default()).map(|_| 0))
+            .unwrap_err(),
+        store
+            .write(|core| {
+                core.finalize();
+                Ok(0)
+            })
+            .unwrap_err(),
+    ];
+    for error in errors {
+        assert!(error.reason.contains("disposed"), "{error}");
+    }
+    assert!(!path.exists(), "a rejected export must not leave a file");
+}
+
+#[test]
+fn disposing_waits_for_a_call_in_progress() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    let store = filled_store(5_000);
+    let finished = AtomicBool::new(false);
+    let (started, is_started) = std::sync::mpsc::channel();
+    std::thread::scope(|scope| {
+        let (store, finished) = (&store, &finished);
+        scope.spawn(move || {
+            store
+                .read(|core| {
+                    started.send(()).unwrap();
+                    let page = core.get_page(0, 5_000, &ViewOptions::default())?;
+                    assert_eq!(page.rows.len(), 5_000);
+                    finished.store(true, Ordering::SeqCst);
+                    Ok(())
+                })
+                .unwrap();
+        });
+        is_started.recv().unwrap();
+        assert!(store.take().is_some());
+        assert!(finished.load(Ordering::SeqCst), "rows freed while in use");
+    });
+}

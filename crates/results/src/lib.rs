@@ -7,12 +7,14 @@ use std::sync::Arc;
 mod error;
 pub mod types;
 pub use error::{Error, Result};
+pub use handle::DisposableStore;
 use types::{
     ChartRequest, ColumnDefinition, ColumnProfileRequest, ColumnProfileResponse, FilterOperator,
     IngestPage, NullsPosition, PageResponse, SortDirection, ViewOptions,
 };
 mod chart;
 mod export;
+mod handle;
 mod profile;
 mod sort;
 mod view;

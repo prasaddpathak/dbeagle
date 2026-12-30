@@ -177,7 +177,7 @@ also contain rowCount, truncated, timestamps, cancellationRequested,
 cancelReason, and a redacted error. Cancellation is best effort and does not
 prove transaction rollback. Distinct result IDs, view revisions, typed
 values, outcome-unknown cancellation, and progress events remain future API
-work. Inactive results currently expire after 30 minutes by default.
+work. Results expire 30 minutes after the later of query completion and the last page, stats, chart, profile or export request; status checks do not extend them. Released and expired results are freed at once.
 
 The CLI is one-shot: live result handles belong to its process and are released
 when the command finishes. Use MCP or the private service for status, cancel

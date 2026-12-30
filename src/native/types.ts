@@ -127,6 +127,8 @@ export interface NativeResultStoreBinding {
   columnProfile(payload: Buffer): Buffer;
   exportCsv(path: string, options?: Buffer): number;
   exportJson(path: string, options?: Buffer): number;
+  /** Frees the rows at once; later calls throw. Older native modules lack it. */
+  dispose?(): void;
 }
 
 export interface NativeModule {
@@ -145,4 +147,6 @@ export interface NativeResultStoreApi {
   columnProfile(request: NativeColumnProfileRequest): NativeColumnProfileResponse;
   exportCsv(filePath: string, options?: NativeViewOptions): number;
   exportJson(filePath: string, options?: NativeViewOptions): number;
+  /** Frees the rows at once where the native module supports it. */
+  dispose?(): void;
 }

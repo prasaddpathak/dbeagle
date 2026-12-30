@@ -89,6 +89,10 @@ export class NativeResultStore implements NativeResultStoreContract {
   public exportJson(filePath: string, options?: NativeViewOptions): number {
     return this.binding.exportJson(filePath, options ? encodeMessagePack(options) : undefined);
   }
+
+  public dispose(): void {
+    this.binding.dispose?.();
+  }
 }
 
 export function initializeNativeBinding(threadCount: number): NativeBinding {

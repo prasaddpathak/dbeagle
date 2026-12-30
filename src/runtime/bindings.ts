@@ -49,6 +49,7 @@ export function loadRuntimeNative(root: string): NativeBinding {
       columnProfile: request => decode(store.columnProfile(pack(request))) as ReturnType<import('../native/types').NativeResultStoreApi['columnProfile']>,
       exportCsv: (filePath, options) => store.exportCsv(filePath, options ? pack(options) : undefined),
       exportJson: (filePath, options) => store.exportJson(filePath, options ? pack(options) : undefined),
+      dispose: () => store.dispose?.(),
     };
   } };
 }
