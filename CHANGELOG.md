@@ -4,6 +4,12 @@ All notable changes to DBeagle will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.1.4] - 2026-12-31
+
+### Fixed
+
+- PostgreSQL returns true and false as booleans even when Vertica is loaded. PostgreSQL bytea remains hex text and Vertica parsing is unchanged.
+
 ## [0.1.3] - 2026-04-12
 
 ### Fixed
