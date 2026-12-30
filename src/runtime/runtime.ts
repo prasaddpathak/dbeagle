@@ -12,6 +12,7 @@ import type { ConnectionConfig, DatabaseConnection, DatabaseDriver } from '../dr
 import { isConnectionDriverId } from '../types/connections';
 import type { NativeBinding, NativeResultStoreApi, NativeViewOptions } from '../native/types';
 import type { SqlDialect } from '../sql/types';
+import { SuggestionService } from './suggestions';
 import { checkReadOnly, completeSql, formatSql, loadRuntimeNative, loadRuntimeParser, splitSql, type RuntimeParser } from './bindings';
 import { DEFAULT_MAX_ROWS, DEFAULT_PAGE_SIZE, RUNTIME_PROTOCOL_VERSION, type ConnectionProfile, type QueryStatus, type SecretProvider, type SecretReference } from './contracts';
 import { SystemSecretProvider } from './secrets';
@@ -88,6 +89,10 @@ export class DBeagleRuntime {
   private readonly connectionSignatures = new Map<string, string>();
   private readonly sessions = new Map<string, { profile: ConnectionProfile; password?: string; headers?: Record<string, string> }>();
   private readonly connections = new Map<string, Promise<DatabaseConnection>>();
+  private readonly suggestions = new SuggestionService({
+    parser: () => this.getParser(), driver: profile => this.driver(profile), connect: (profile, wanted) => this.connect(profile, wanted),
+    runningQueries: id => [...this.queries.values()].filter(q => q.active && q.status.connectionId === id).map(q => q.task!),
+  });
   private profiles: ConnectionProfile[] | undefined;
   private mutation: Promise<unknown> = Promise.resolve();
   private native?: NativeBinding;
@@ -181,8 +186,9 @@ export class DBeagleRuntime {
     }
     return { ...profile, settings, password } as ConnectionConfig;
   }
-  private async connect(profile: ConnectionProfile): Promise<DatabaseConnection> {
+  private async connect(profile: ConnectionProfile, wanted?: () => boolean): Promise<DatabaseConnection> {
     const config = await this.config(profile);
+    if (wanted && !wanted()) throw new Error('The connection is no longer needed.');
     const signature = JSON.stringify(config);
     let pending = this.connections.get(profile.id);
     if (pending && this.connectionSignatures.get(profile.id) !== signature) {
@@ -191,7 +197,7 @@ export class DBeagleRuntime {
       const previous = await pending;
       if (this.connections.get(profile.id) === pending) {
         this.connections.delete(profile.id);
-        await this.registry.get(previous.driver)?.disconnect(previous);
+        await this.suggestions.closeConnection(profile.id, Promise.resolve(this.registry.get(previous.driver)?.disconnect(previous)));
       }
       pending = this.connections.get(profile.id);
     }
@@ -202,6 +208,18 @@ export class DBeagleRuntime {
       pending.catch(() => { if (this.connections.get(profile.id) === pending) this.connections.delete(profile.id); });
     }
     return pending;
+  }
+  /** Closes and forgets the open connection, if any. Suggestion loads are dropped and never hold this up for long. */
+  private async close(id: string): Promise<void> {
+    const pending = this.connections.get(id);
+    await this.suggestions.release(id, async () => {
+      if (!pending) return;
+      const connection = await pending;
+      // A newer connect for this id owns the driver's pool now; closing by id would take that one down.
+      const current = this.connections.get(id);
+      if (!current || current === pending) await this.registry.get(connection.driver)?.disconnect(connection);
+    });
+    if (this.connections.get(id) === pending) this.connections.delete(id);
   }
   private query(id: unknown): QueryState {
     const state = this.queries.get(string(id, 'queryId'));
@@ -253,15 +271,15 @@ export class DBeagleRuntime {
       catch (error) { void this.cancel(query).catch(() => undefined); throw error; }
     }
     if (this.options.mode === 'agent' && ['connections.save', 'connections.remove', 'connections.session', 'connections.disconnect', 'result.export'].includes(method)) throw new Error('This operation requires a human session.');
+    if (this.options.mode === 'agent' && (method === 'sql.suggest' || method === 'metadata.invalidate')) throw new Error('This operation requires a human session.');
     switch (method) {
-      case 'system.info': return { protocolVersion: RUNTIME_PROTOCOL_VERSION, mode: this.options.mode ?? 'human', drivers: this.registry.list().map(d => d.id), defaultPageSize: DEFAULT_PAGE_SIZE, maxRows: DEFAULT_MAX_ROWS, capabilities: ['filter.in', 'result.columnProfile'] };
+      case 'system.info': return { protocolVersion: RUNTIME_PROTOCOL_VERSION, mode: this.options.mode ?? 'human', drivers: this.registry.list().map(d => d.id), defaultPageSize: DEFAULT_PAGE_SIZE, maxRows: DEFAULT_MAX_ROWS, capabilities: ['filter.in', 'result.columnProfile', ...(this.options.mode !== 'agent' && this.suggestions.supported() ? ['sql.suggest'] : [])] };
       case 'connections.session': {
         const profile = this.validateProfile(p.profile);
         if (p.password !== undefined && typeof p.password !== 'string') throw new Error('Password must be a string.');
         const headers = p.headers === undefined ? undefined : object(p.headers);
         if (headers && Object.values(headers).some(v => typeof v !== 'string')) throw new Error('Headers must be strings.');
-        const pending = this.connections.get(profile.id);
-        if (pending) { const connection = await pending; await this.registry.get(connection.driver)?.disconnect(connection); this.connections.delete(profile.id); }
+        await this.close(profile.id);
         this.sessions.set(profile.id, { profile, password: p.password as string | undefined, headers: headers as Record<string, string> | undefined });
         return { ready: true };
       }
@@ -274,8 +292,7 @@ export class DBeagleRuntime {
       case 'connections.disconnect': {
         const id = string(p.connectionId, 'connectionId');
         await Promise.allSettled([...this.queries.values()].filter(q => q.status.connectionId === id).map(q => this.cancel(q)));
-        const pending = this.connections.get(id);
-        if (pending) { const connection = await pending; await this.registry.get(connection.driver)?.disconnect(connection); this.connections.delete(id); }
+        await this.close(id);
         this.sessions.delete(id); return { disconnected: true };
       }
       case 'connections.list': return (await this.loadProfiles()).filter(profile => this.options.mode !== 'agent' || profile.mcpEnabled);
@@ -286,8 +303,7 @@ export class DBeagleRuntime {
           const saved = method === 'connections.save' ? this.validateProfile(p.profile) : undefined;
           const id = saved?.id ?? string(p.connectionId, 'connectionId');
           if ([...this.queries.values()].some(q => q.status.connectionId === id && q.status.status === 'running')) throw new Error('Cancel running queries before changing a connection.');
-          const existing = this.connections.get(id);
-          if (existing) { const c = await existing; await this.registry.get(c.driver)?.disconnect(c); this.connections.delete(id); }
+          await this.close(id);
           if (saved && p.password !== undefined) {
             if (typeof p.password !== 'string') throw new Error('Password must be a string.');
             const ref = saved.secretRef ?? { kind: 'keychain' as const, name: `${id}:password` };
@@ -305,6 +321,7 @@ export class DBeagleRuntime {
           await writeFile(temporary, JSON.stringify(next, null, 2), { mode: 0o600 });
           await rename(temporary, path.join(this.dataDir, 'connections.json'));
           this.profiles = next;
+          this.suggestions.drop(id);
           return saved ?? { removed: true };
         }));
         this.mutation = task.catch(() => undefined); return task;
@@ -370,6 +387,12 @@ export class DBeagleRuntime {
       }
       case 'sql.format': return formatSql(this.getParser(), string(p.sql, 'SQL'), (p.dialect ?? 'ansi') as SqlDialect);
       case 'sql.statements': return splitSql(this.getParser(), string(p.sql, 'SQL'));
+      case 'sql.suggest': {
+        this.suggestions.requireSupport();
+        const profile = await this.profile(p.connectionId);
+        return this.suggestions.suggest(profile, JSON.stringify([profile, this.sessions.get(profile.id)]), p);
+      }
+      case 'metadata.invalidate': this.suggestions.invalidate((await this.profile(p.connectionId)).id); return { invalidated: true };
       case 'sql.complete': {
         const profile = await this.profile(p.connectionId);
         if (typeof p.catalog === 'string' && typeof p.schema === 'string') {
@@ -461,6 +484,7 @@ export class DBeagleRuntime {
   }
   async dispose(): Promise<void> {
     this.disposed = true;
+    this.suggestions.dispose();
     const cleanup = (async () => {
       await Promise.allSettled([...this.queries.values()].map(q => this.cancel(q)));
       await Promise.allSettled([...this.queries.values()].map(q => q.task));

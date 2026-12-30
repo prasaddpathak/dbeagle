@@ -8,6 +8,9 @@ import type { ReadOnlyCheckResult, FormatSqlResult, SqlDialect, SqlCompletionRes
 const requireNative = createRequire(__filename);
 export interface RuntimeParser {
   replace_completion_metadata?(id: string, metadataJson: string): void;
+  /** Both `sql.suggest` functions are missing from older parser bundles. */
+  suggest_apply_metadata?(connectionId: string, opsJson: string): void;
+  suggest?(connectionId: string, requestJson: string): string;
   check_read_only(sql: string, dialect?: SqlDialect): string;
   format_sql(sql: string, dialect?: SqlDialect): string;
   split_statements?(sql: string): string;

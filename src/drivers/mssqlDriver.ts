@@ -136,6 +136,11 @@ export class MssqlDriver implements DatabaseDriver {
     activeQuery.pooledConnection.connection.cancel();
   }
 
+  getSessionDefaults(connectionId: string) {
+    const state = this.runtimeStates.get(connectionId);
+    return state && { catalog: state.resolvedDatabase, schema: state.resolvedSchema };
+  }
+
   async getCatalogs(connection: DatabaseConnection): Promise<readonly CatalogInfo[]> {
     return getMssqlCatalogs(this.requireRuntimeState(connection), (state, request) =>
       runBoundedMssqlQuery({

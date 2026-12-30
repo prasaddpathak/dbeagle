@@ -123,6 +123,8 @@ export interface DatabaseDriver {
   execute(connection: DatabaseConnection, request: BoundedQueryRequest): Promise<QueryResult>;
   stream(connection: DatabaseConnection, request: StreamQueryRequest): AsyncIterable<QueryResultPage>;
   cancel(connection: DatabaseConnection, queryId: string): Promise<void>;
+  /** What the open connection resolved as its default catalog and schema; undefined when not connected. No query. */
+  getSessionDefaults?(connectionId: string): { readonly catalog?: string; readonly schema?: string } | undefined;
 
   getCatalogs(connection: DatabaseConnection): Promise<readonly CatalogInfo[]>;
   getSchemas(connection: DatabaseConnection, catalog: string): Promise<readonly SchemaInfo[]>;
