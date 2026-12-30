@@ -7,6 +7,7 @@ mod outline;
 mod parameters;
 mod parse;
 mod split;
+mod suggest;
 mod validate;
 
 use wasm_bindgen::prelude::*;
@@ -26,6 +27,7 @@ pub use outline::{build_query_outline, OutlineNode, OutlineRange, OutlineStateme
 pub use parameters::{extract_named_parameters, NamedParameter, NamedParameterOccurrence};
 pub use parse::{parse_sql, ParseSqlResult};
 pub use split::{split_sql_statements, SplitStatement};
+pub use suggest::{suggest, suggest_apply_metadata};
 pub use validate::{check_read_only, is_statement_read_only, ReadOnlyCheckResult};
 
 #[wasm_bindgen(js_name = parse_sql)]
@@ -85,6 +87,17 @@ pub fn complete_with_metadata_wasm(
             max_items.unwrap_or(200),
         )
     })
+}
+
+#[wasm_bindgen(js_name = suggest_apply_metadata)]
+pub fn suggest_apply_metadata_wasm(connection_id: String, ops_json: String) -> Result<(), JsValue> {
+    suggest_apply_metadata(&connection_id, &ops_json)
+        .map_err(|error| JsValue::from_str(&error.to_string()))
+}
+
+#[wasm_bindgen(js_name = suggest)]
+pub fn suggest_wasm(connection_id: String, request_json: String) -> Result<String, JsValue> {
+    suggest(&connection_id, &request_json).map_err(|error| JsValue::from_str(&error.to_string()))
 }
 
 #[wasm_bindgen(js_name = check_read_only)]
