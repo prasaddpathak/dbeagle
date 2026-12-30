@@ -8,7 +8,7 @@ use napi::Error;
 use napi_derive::napi;
 use serde::Serialize;
 
-use dbeagle_results::types::{ChartRequest, IngestPage, ViewOptions};
+use dbeagle_results::types::{ChartRequest, ColumnProfileRequest, IngestPage, ViewOptions};
 use dbeagle_results::ResultStoreCore;
 
 fn native_error(error: dbeagle_results::Error) -> Error {
@@ -71,6 +71,13 @@ impl ResultStore {
         let request: ChartRequest = decode_payload(payload, "chart payload")?;
         let store = self.read_store()?;
         let response = store.chart(request).map_err(native_error)?;
+        encode_payload(&response)
+    }
+
+    fn column_profile_impl(&self, payload: Buffer) -> Result<Buffer> {
+        let request: ColumnProfileRequest = decode_payload(payload, "column profile payload")?;
+        let store = self.read_store()?;
+        let response = store.column_profile(request).map_err(native_error)?;
         encode_payload(&response)
     }
 
@@ -137,6 +144,11 @@ impl ResultStore {
     }
 
     #[napi]
+    pub fn column_profile(&self, payload: Buffer) -> Result<Buffer> {
+        self.column_profile_impl(payload)
+    }
+
+    #[napi]
     pub fn export_csv(&self, path: String, options: Option<Buffer>) -> Result<u32> {
         self.export_csv_impl(path, options)
     }
@@ -175,6 +187,12 @@ impl BenchmarkStore {
             .inner
             .get_page(offset, limit, &view_options)
             .map_err(native_error)?;
+        encode_payload_bytes(&response)
+    }
+
+    pub fn column_profile(&self, payload: &[u8]) -> Result<Vec<u8>> {
+        let request: ColumnProfileRequest = decode_payload(payload, "column profile payload")?;
+        let response = self.inner.column_profile(request).map_err(native_error)?;
         encode_payload_bytes(&response)
     }
 

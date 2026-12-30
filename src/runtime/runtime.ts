@@ -192,7 +192,7 @@ export class DBeagleRuntime {
     }
     if (this.options.mode === 'agent' && ['connections.save', 'connections.remove', 'connections.session', 'connections.disconnect', 'result.export'].includes(method)) throw new Error('This operation requires a human session.');
     switch (method) {
-      case 'system.info': return { protocolVersion: RUNTIME_PROTOCOL_VERSION, mode: this.options.mode ?? 'human', drivers: this.registry.list().map(d => d.id), defaultPageSize: DEFAULT_PAGE_SIZE, maxRows: DEFAULT_MAX_ROWS };
+      case 'system.info': return { protocolVersion: RUNTIME_PROTOCOL_VERSION, mode: this.options.mode ?? 'human', drivers: this.registry.list().map(d => d.id), defaultPageSize: DEFAULT_PAGE_SIZE, maxRows: DEFAULT_MAX_ROWS, capabilities: ['filter.in', 'result.columnProfile'] };
       case 'connections.session': {
         const profile = this.validateProfile(p.profile);
         if (p.password !== undefined && typeof p.password !== 'string') throw new Error('Password must be a string.');
@@ -296,6 +296,7 @@ export class DBeagleRuntime {
         };
       }
       case 'result.chart': return this.query(p.queryId).store.chart(p.request as import('../native/types').NativeChartRequest);
+      case 'result.columnProfile': return this.query(p.queryId).store.columnProfile(p.request as import('../native/types').NativeColumnProfileRequest);
       case 'result.release': { const q = this.query(p.queryId); await this.cancel(q); await q.task; this.queries.delete(q.status.queryId); return { released: true }; }
       case 'result.export': {
         const q = this.query(p.queryId); if (q.status.status === 'running') throw new Error('Wait for query completion before exporting.');

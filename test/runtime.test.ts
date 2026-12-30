@@ -19,7 +19,9 @@ async function setup(extra: ConstructorParameters<typeof DBeagleRuntime>[0] = {}
     return { appendPage: page => { rows.push(...page.rows.map(r => [...r])); return rows.length; }, rowCount: () => rows.length,
       finalize: () => { finalized = true; }, isFinalized: () => finalized, countRows: () => rows.length,
       getPage: (offset, limit) => ({ rows: rows.slice(offset, offset + limit), columns: [{ name: 'n' }], offset, limit, totalRows: rows.length, visibleRows: rows.length, finalized }),
-      chart: vi.fn(), exportCsv: vi.fn(), exportJson: vi.fn() };
+      chart: vi.fn(),
+      columnProfile: vi.fn(() => ({ totalRows: rows.length, visibleRows: rows.length, columnIndex: 0, distinctValues: rows.length, truncated: false, values: rows.map(row => ({ value: row[0], label: String(row[0]), count: 1 })) })),
+      exportCsv: vi.fn(), exportJson: vi.fn() };
   } };
   const runtime = new DBeagleRuntime({ dataDir, registry: new DriverRegistry([driver]), native,
     parser: { check_read_only: sql => JSON.stringify({ readOnly: /^select/i.test(sql), statements: [{}] }), format_sql: () => '{}', split_statements: sql => JSON.stringify([{ index: 0, text: sql.replace(/;$/, ''), startOffset: 0, endOffset: sql.replace(/;$/, '').length, terminated: sql.endsWith(';') }]), complete_with_metadata: () => '{}' }, ...extra });
@@ -38,10 +40,12 @@ async function finish(runtime: DBeagleRuntime, queryId: string) {
 describe('headless runtime', () => {
   it('runs and pages bounded results without VS Code', async () => {
     const { runtime } = await setup();
+    expect(await runtime.invoke('system.info')).toMatchObject({ capabilities: expect.arrayContaining(['filter.in', 'result.columnProfile']) });
     expect(await runtime.invoke('sql.statements', { sql: 'select 1;' })).toMatchObject([{ text: 'select 1', terminated: true }]);
     const start = await runtime.invoke('query.start', { connectionId: 'test', sql: 'select 1', maxRows: 2 }) as { queryId: string };
     expect(await finish(runtime, start.queryId)).toMatchObject({ status: 'completed', rowCount: 2, truncated: true });
     expect(await runtime.invoke('result.page', { queryId: start.queryId })).toMatchObject({ rows: [[1], [2]], limit: 100 });
+    expect(await runtime.invoke('result.columnProfile', { queryId: start.queryId, request: { column: 0 } })).toMatchObject({ visibleRows: 2, distinctValues: 2 });
     expect(await runtime.invoke('result.stats', { queryId: start.queryId })).toMatchObject({ rowCount: 2, columnCount: 1, diskBytes: 0, storage: 'memory', finalized: true });
     await runtime.invoke('result.release', { queryId: start.queryId });
     await expect(runtime.invoke('query.status', { queryId: start.queryId })).rejects.toThrow('released');

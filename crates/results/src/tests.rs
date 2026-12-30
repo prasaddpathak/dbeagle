@@ -1,7 +1,8 @@
 use super::*;
 use crate::types::{
-    ChartRequest, ChartType, ColumnDefinition, ColumnSelector, FilterCriterion, FilterOperator,
-    IngestPage, SearchQuery, SortCriterion, SortDirection, ViewOptions,
+    ChartRequest, ChartType, ColumnDefinition, ColumnProfileRequest, ColumnSelector,
+    FilterCriterion, FilterOperator, IngestPage, SearchQuery, SortCriterion, SortDirection,
+    ViewOptions,
 };
 use serde_json::json;
 
@@ -123,6 +124,44 @@ fn filters_and_sorts_rows() {
     assert_eq!(rows.len(), 2);
     assert_eq!(rows[0][1], json!("Alice"));
     assert_eq!(rows[1][1], json!("Carla"));
+}
+
+#[test]
+fn profiles_complete_filtered_sets_and_supports_multi_select() {
+    let store = build_store();
+    let profile = store
+        .column_profile(ColumnProfileRequest {
+            column: ColumnSelector::Name("name".to_owned()),
+            options: ViewOptions::default(),
+            limit: 2,
+        })
+        .unwrap();
+    assert_eq!(profile.visible_rows, 3);
+    assert_eq!(profile.distinct_values, 3);
+    assert_eq!(profile.values.len(), 2);
+    assert!(profile.truncated);
+    assert!(profile.values.iter().all(|value| value.count == 1));
+
+    let selected = ViewOptions {
+        filters: vec![FilterCriterion {
+            column: ColumnSelector::Name("name".to_owned()),
+            operator: FilterOperator::In,
+            value: Some(json!(["Alice", "Carla"])),
+            case_sensitive: true,
+        }],
+        ..ViewOptions::default()
+    };
+    assert_eq!(store.count_rows(&selected).unwrap(), 2);
+
+    let numeric = store
+        .column_profile(ColumnProfileRequest {
+            column: ColumnSelector::Name("score".to_owned()),
+            options: ViewOptions::default(),
+            limit: 100,
+        })
+        .unwrap();
+    assert_eq!(numeric.minimum, Some(json!(7.2)));
+    assert_eq!(numeric.maximum, Some(json!(9.4)));
 }
 
 #[test]

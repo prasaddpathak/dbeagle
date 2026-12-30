@@ -38,6 +38,11 @@ const benchmarks = [
         maxMilliseconds: 100,
       },
       {
+        name: 'profile_100k_rows',
+        estimatePath: ['native_result_store', 'profile_100k_rows', 'column_profile', 'new', 'estimates.json'],
+        maxMilliseconds: 100,
+      },
+      {
         name: 'export_csv_100k_rows',
         estimatePath: ['native_result_store', 'export_csv_100k_rows', 'export_csv', 'new', 'estimates.json'],
         maxMilliseconds: 400,

@@ -127,11 +127,25 @@ impl ResultStoreCore {
                 };
 
                 let column_index = self.resolve_column(&filter.column)?;
+                let numeric_strings = self.numeric_column(column_index);
+                let in_values = if matches!(filter.operator, FilterOperator::In)
+                    && filter.case_sensitive
+                    && !numeric_strings
+                {
+                    filter
+                        .value
+                        .as_ref()
+                        .and_then(Value::as_array)
+                        .map(|values| values.iter().cloned().collect())
+                } else {
+                    None
+                };
                 Ok(PreparedFilter {
                     column_index,
-                    numeric_strings: self.numeric_column(column_index),
+                    numeric_strings,
                     operator: filter.operator,
                     value: filter.value.clone(),
+                    in_values,
                     regex,
                     case_sensitive: filter.case_sensitive,
                 })
@@ -171,7 +185,7 @@ impl ResultStoreCore {
             .collect()
     }
 
-    fn numeric_column(&self, index: usize) -> bool {
+    pub(super) fn numeric_column(&self, index: usize) -> bool {
         let Some(kind) = self.columns[index].column_type.as_deref() else {
             return false;
         };
@@ -222,6 +236,25 @@ impl ResultStoreCore {
                     filter.numeric_strings,
                 )
             }),
+            FilterOperator::In => filter.in_values.as_ref().map_or_else(
+                || {
+                    filter
+                        .value
+                        .as_ref()
+                        .and_then(Value::as_array)
+                        .is_some_and(|expected| {
+                            expected.iter().any(|candidate| {
+                                values_equal(
+                                    value,
+                                    candidate,
+                                    filter.case_sensitive,
+                                    filter.numeric_strings,
+                                )
+                            })
+                        })
+                },
+                |expected| expected.contains(value),
+            ),
             FilterOperator::Neq => filter.value.as_ref().is_some_and(|expected| {
                 !values_equal(
                     value,
@@ -469,7 +502,7 @@ fn values_equal(left: &Value, right: &Value, case_sensitive: bool, numeric_strin
     left == right
 }
 
-fn compare_values(
+pub(super) fn compare_values(
     left: &Value,
     right: &Value,
     nulls: NullsPosition,

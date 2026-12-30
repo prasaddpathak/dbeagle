@@ -18,6 +18,7 @@ export interface NativeFilterCriterion {
   readonly column: number | string;
   readonly operator:
     | 'eq'
+    | 'in'
     | 'neq'
     | 'gt'
     | 'gte'
@@ -53,6 +54,29 @@ export interface NativePageResponse {
   readonly totalRows: number;
   readonly visibleRows: number;
   readonly finalized: boolean;
+}
+
+export interface NativeColumnProfileRequest {
+  readonly column: number | string;
+  readonly options?: NativeViewOptions;
+  readonly limit?: number;
+}
+
+export interface NativeColumnValueCount {
+  readonly value: unknown;
+  readonly label: string;
+  readonly count: number;
+}
+
+export interface NativeColumnProfileResponse {
+  readonly totalRows: number;
+  readonly visibleRows: number;
+  readonly columnIndex: number;
+  readonly distinctValues: number;
+  readonly truncated: boolean;
+  readonly values: readonly NativeColumnValueCount[];
+  readonly minimum?: unknown;
+  readonly maximum?: unknown;
 }
 
 export type NativeChartType = 'bar' | 'line' | 'pie' | 'scatter';
@@ -100,6 +124,7 @@ export interface NativeResultStoreBinding {
   countRows(options?: Buffer): number;
   getPage(offset: number, limit: number, options?: Buffer): Buffer;
   chart(payload: Buffer): Buffer;
+  columnProfile(payload: Buffer): Buffer;
   exportCsv(path: string, options?: Buffer): number;
   exportJson(path: string, options?: Buffer): number;
 }
@@ -117,6 +142,7 @@ export interface NativeResultStoreApi {
   countRows(options?: NativeViewOptions): number;
   getPage(offset: number, limit: number, options?: NativeViewOptions): NativePageResponse;
   chart(request: NativeChartRequest): NativeChartResponse;
+  columnProfile(request: NativeColumnProfileRequest): NativeColumnProfileResponse;
   exportCsv(filePath: string, options?: NativeViewOptions): number;
   exportJson(filePath: string, options?: NativeViewOptions): number;
 }

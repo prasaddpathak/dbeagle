@@ -2,16 +2,18 @@
 //! No Node, N-API, or transport dependencies. Hosts choose their own threading and encoding.
 use regex::Regex;
 use serde_json::Value;
+use std::collections::HashSet;
 use std::sync::Arc;
 mod error;
 pub mod types;
 pub use error::{Error, Result};
 use types::{
-    ChartRequest, ColumnDefinition, FilterOperator, IngestPage, NullsPosition, PageResponse,
-    SortDirection, ViewOptions,
+    ChartRequest, ColumnDefinition, ColumnProfileRequest, ColumnProfileResponse, FilterOperator,
+    IngestPage, NullsPosition, PageResponse, SortDirection, ViewOptions,
 };
 mod chart;
 mod export;
+mod profile;
 mod view;
 #[derive(Default)]
 pub struct ResultStoreCore {
@@ -28,6 +30,7 @@ struct PreparedFilter {
     column_index: usize,
     operator: FilterOperator,
     value: Option<Value>,
+    in_values: Option<HashSet<Value>>,
     regex: Option<Regex>,
     case_sensitive: bool,
 }
@@ -74,6 +77,9 @@ impl ResultStoreCore {
     }
     pub fn chart(&self, request: ChartRequest) -> Result<crate::types::ChartResponse> {
         self.chart_rows(request)
+    }
+    pub fn column_profile(&self, request: ColumnProfileRequest) -> Result<ColumnProfileResponse> {
+        self.profile_column(request)
     }
 }
 impl ResultStoreCore {
