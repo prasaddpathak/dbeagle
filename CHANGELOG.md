@@ -16,6 +16,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - kept this repository focused on the free MIT-licensed CLI, MCP server, VS Code extension, and shared runtime
 - moved the commercial Tauri desktop product and its release workflow to `prasaddpathak/dbeagle-app`
 
+### Fixed
+
+- a PostgreSQL connection that drops during a query, metadata load, health check or cancel no longer ends the runtime process: the call fails with a clear message, the broken connection is discarded and the next query works
+- query timeouts and cancels now end calls on a PostgreSQL server that has stopped answering, by destroying the connection after a short grace period; no limit applies when the timeout is 0 and nothing is cancelled
+- `query.cancel`, `result.release`, disconnect and shutdown no longer wait for ever on an unresponsive server, and no runtime process is left behind
+- fixed MySQL queries that ran for ever after a dropped connection, and SQL Server metadata calls and Vertica health checks that ignored the timeout on a silent server
+
 ## [0.1.3] - 2026-04-12
 
 ### Fixed

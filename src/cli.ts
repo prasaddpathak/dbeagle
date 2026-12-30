@@ -63,6 +63,11 @@ async function write(text: string): Promise<void> {
   if (!process.stdout.write(text)) await once(process.stdout, 'drain');
 }
 
+/** Exits shortly after `output` has taken everything written to it, so a slow reader still gets the last rows. */
+export function exitOnceFlushed(output: NodeJS.WritableStream, exit: () => void): void {
+  output.write('', () => { setTimeout(exit, 500).unref(); });
+}
+
 export async function main(args = process.argv.slice(2)): Promise<void> {
   const { values, positionals } = parseArgs({ args, allowPositionals: true, options: {
     help: { type: 'boolean', short: 'h' }, version: { type: 'boolean', short: 'v' }, json: { type: 'boolean' }, stdio: { type: 'boolean' },
@@ -188,5 +193,7 @@ export async function main(args = process.argv.slice(2)): Promise<void> {
 
 if (require.main === module) {
   process.stdout.on('error', error => { if ((error as NodeJS.ErrnoException).code === 'EPIPE') process.exit(0); else throw error; });
-  void main().catch(error => { process.stderr.write(`DBeagle: ${error instanceof Error ? error.message : 'Command failed.'}\n`); process.exitCode = 1; });
+  void main().catch(error => { process.stderr.write(`DBeagle: ${error instanceof Error ? error.message : 'Command failed.'}\n`); process.exitCode = 1; })
+    // A server that stopped answering leaves sockets open, which would keep a finished process alive.
+    .finally(() => exitOnceFlushed(process.stdout, () => process.exit()));
 }

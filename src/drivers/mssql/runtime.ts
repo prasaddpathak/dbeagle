@@ -8,6 +8,7 @@ import {
   DEFAULT_MSSQL_MAX_POOL_SIZE,
   DEFAULT_MSSQL_TRUST_SERVER_CERTIFICATE,
 } from '../../types/connections';
+import { CANCEL_GRACE_MS } from '../deadlines';
 import type {
   QueryResult,
   QueryRow,
@@ -15,6 +16,7 @@ import type {
 import {
   escapeSqlServerIdentifier,
   escapeSqlStringLiteral,
+  formatTimeoutMessage,
   toColumns,
   toQueryRow,
   toTimeoutMs,
@@ -265,32 +267,39 @@ export async function executeRequest(
     const rows: QueryRow[] = [];
     let resultSetCount = 0;
     let settled = false;
-    const request = new Request(options.sql, (error) => {
+    // tedious stops its own request timer at the first response packet, so a server that goes silent after it is never timed out.
+    const timeoutMs = toTimeoutMs(options.timeoutSeconds);
+    let timedOut = false;
+    let deadline: NodeJS.Timeout | undefined;
+    let grace: NodeJS.Timeout | undefined;
+    const settle = (): boolean => {
       if (settled) {
-        return;
-      }
-
-      if (error) {
-        settled = true;
-        reject(error);
-        return;
+        return false;
       }
 
       settled = true;
-      resolve({
-        columns,
-        rows,
-      });
-    });
-
-    const finishError = (error: unknown) => {
-      if (settled) {
-        return;
-      }
-
-      settled = true;
-      reject(error);
+      clearTimeout(deadline);
+      clearTimeout(grace);
+      return true;
     };
+    const finishError = (error: unknown) => {
+      if (settle()) {
+        reject(timedOut ? new Error(formatTimeoutMessage(options.timeoutSeconds)) : error);
+      }
+    };
+    const request = new Request(options.sql, (error) => {
+      if (error || timedOut) {
+        finishError(error);
+        return;
+      }
+
+      if (settle()) {
+        resolve({
+          columns,
+          rows,
+        });
+      }
+    });
 
     request.on('columnMetadata', (metadata) => {
       resultSetCount += 1;
@@ -311,7 +320,17 @@ export async function executeRequest(
       finishError(error);
     });
 
-    request.setTimeout(toTimeoutMs(options.timeoutSeconds));
+    request.setTimeout(timeoutMs);
+    if (timeoutMs > 0) {
+      deadline = setTimeout(() => {
+        timedOut = true;
+        connection.cancel();
+        grace = setTimeout(() => {
+          finishError(undefined);
+          connection.close();
+        }, CANCEL_GRACE_MS);
+      }, timeoutMs);
+    }
     connection.execSql(request);
   });
 }

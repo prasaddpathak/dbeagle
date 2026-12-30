@@ -1,3 +1,5 @@
+import { EventEmitter } from 'node:events';
+
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 type MockDatabaseErrorOptions = {
@@ -127,13 +129,14 @@ class MockCursor<Row = unknown> {
   }
 }
 
-class MockPooledClient {
+class MockPooledClient extends EventEmitter {
   readonly processID: number;
   private readonly simpleQueries: MockSimpleQueryPlan[];
   private readonly cursorPlans: MockCursorPlan[];
   released = false;
 
   constructor(plan: MockPooledClientPlan) {
+    super();
     this.processID = plan.processId;
     this.simpleQueries = [...(plan.simpleQueries ?? [])];
     this.cursorPlans = [...(plan.cursorPlans ?? [])];
@@ -205,8 +208,9 @@ class MockPool {
   }
 }
 
-class MockCancelClient {
+class MockCancelClient extends EventEmitter {
   constructor(config: Record<string, unknown>) {
+    super();
     cancelClientConfigs.push(config);
   }
 
@@ -659,6 +663,7 @@ describe('PostgresDriver', () => {
     })[Symbol.asyncIterator]();
 
     const nextPromise = iterator.next();
+    await vi.waitFor(() => expect(activeHangingCursors.size).toBe(1));
     abortController.abort();
 
     await expect(nextPromise).rejects.toThrow('The PostgreSQL query was cancelled.');

@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import type { Readable } from 'node:stream';
 
 import type {
   DatabaseConnection,
@@ -40,6 +41,8 @@ export async function* streamMySqlQuery(options: {
   const threadId = queryConnection.threadId;
   let lifecycle: MySqlQueryLifecycle | undefined;
   let destroyConnection = false;
+  let failure: Error | undefined;
+  let rowStream: Readable | undefined;
 
   if (!Number.isInteger(threadId)) {
     queryConnection.release();
@@ -52,10 +55,25 @@ export async function* streamMySqlQuery(options: {
     threadId,
   });
 
+  // mysql2 reports a lost socket to the connection, never to a streaming query, so end the stream here.
+  const abandon = (error: Error) => {
+    failure ??= error;
+    destroyConnection = true;
+    rowStream?.destroy(failure);
+  };
+  const onConnectionError = (error: Error) => {
+    abandon(new Error(`The connection to MySQL was lost before the query finished (${error.message}). It was not retried.`));
+  };
+  queryConnection.on('error', onConnectionError);
+
   try {
     lifecycle = createQueryLifecycle(
       request.abortSignal,
       async () => cancelQuery(connection, queryId),
+      () => {
+        abandon(new Error('The MySQL server did not respond to the cancel request.'));
+        queryConnection.destroy();
+      },
     );
 
     const query = queryConnection.query({
@@ -66,10 +84,13 @@ export async function* streamMySqlQuery(options: {
         : undefined,
     });
     const fieldsPromise = createFieldsPromise(query);
-    const rowStream = query.stream({
+    rowStream = query.stream({
       objectMode: true,
       highWaterMark: request.pageSize,
-    }) as AsyncIterable<unknown>;
+    }) as Readable;
+    if (failure) {
+      throw failure;
+    }
 
     let columns: QueryResult['columns'] = [];
     let pageNumber = 0;
@@ -158,14 +179,18 @@ export async function* streamMySqlQuery(options: {
       stats: toQueryStats(0, startedAt),
     };
   } catch (error) {
-    destroyConnection = requiresConnectionDestroy(error);
-    throw normalizeMySqlError(error, {
+    destroyConnection ||= requiresConnectionDestroy(error);
+    throw normalizeMySqlError(failure ?? error, {
       timeoutSeconds: request.timeoutSeconds,
       lifecycle,
     });
   } finally {
     lifecycle?.dispose();
     activeQueries.delete(queryId);
+    // A discarded connection keeps the listener: it may still report errors while closing.
+    if (!destroyConnection) {
+      queryConnection.removeListener('error', onConnectionError);
+    }
     releaseQueryConnection(queryConnection, destroyConnection);
   }
 }

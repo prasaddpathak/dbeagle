@@ -16,6 +16,12 @@ import type {
   TableReference,
 } from './interfaces';
 import { buildLimitedSql, buildTablePreviewSql } from './sqlHelpers';
+import {
+  CANCEL_REQUEST_DEADLINE_MS,
+  CLOSE_DEADLINE_MS,
+  DISCONNECT_GRACE_MS,
+  settlesWithin,
+} from './deadlines';
 import { runBoundedMySqlQuery, streamMySqlQuery } from './mysql/execution';
 import {
   getMySqlCatalogs,
@@ -139,7 +145,9 @@ export class MySqlDriver implements DatabaseDriver {
 
     const cancelConnection = createMySqlSideConnection(activeQuery.state.connection.config);
 
-    try {
+    // An error between commands is reported as an event; unhandled, it would end the process.
+    cancelConnection.on('error', () => undefined);
+    const attempt = (async () => {
       await connectSideConnection(cancelConnection);
       await new Promise<void>((resolve, reject) => {
         cancelConnection.query(`KILL QUERY ${Math.trunc(activeQuery.threadId)}`, (error) => {
@@ -151,8 +159,18 @@ export class MySqlDriver implements DatabaseDriver {
           resolve();
         });
       });
+    })();
+
+    try {
+      if (!(await settlesWithin(attempt, CANCEL_REQUEST_DEADLINE_MS))) {
+        cancelConnection.destroy();
+        throw new Error('The MySQL server did not answer the cancel request.');
+      }
+      await attempt;
     } finally {
-      await closeSideConnection(cancelConnection).catch(() => undefined);
+      if (!(await settlesWithin(closeSideConnection(cancelConnection), CLOSE_DEADLINE_MS))) {
+        cancelConnection.destroy();
+      }
     }
   }
 
@@ -221,7 +239,16 @@ export class MySqlDriver implements DatabaseDriver {
     }
 
     this.runtimeStates.delete(connectionId);
-    await endPool(state.pool).catch(() => undefined);
+    // Ending a pool queues a quit behind any running command, which a silent server never finishes.
+    const ended = endPool(state.pool).catch(() => undefined);
+    if (!(await settlesWithin(ended, DISCONNECT_GRACE_MS))) {
+      for (const activeQuery of this.activeQueries.values()) {
+        if (activeQuery.state === state) {
+          activeQuery.queryConnection.destroy();
+        }
+      }
+      await settlesWithin(ended, CLOSE_DEADLINE_MS);
+    }
   }
 
   private async connectInternal(config: ConnectionConfig): Promise<DatabaseConnection> {

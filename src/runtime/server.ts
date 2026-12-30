@@ -1,6 +1,13 @@
 import { once } from 'node:events';
 import type { Readable, Writable } from 'node:stream';
 import { dispatchRpc, MAX_RPC_BYTES, type RuntimeEndpoint } from './protocol';
+import { settlesWithin } from '../drivers/deadlines';
+
+/**
+ * How long requests still running when stdin closes get before shutdown starts. With the disconnect grace
+ * that follows, an unresponsive server cannot hold the process much beyond the 5 s shutdown limit.
+ */
+const DRAIN_MS = 2_000;
 
 /** Concurrent requests allow cancel/status to proceed while metadata is loading. */
 export async function serveStdio(runtime: RuntimeEndpoint, input: Readable = process.stdin, output: Writable = process.stdout): Promise<void> {
@@ -34,7 +41,7 @@ export async function serveStdio(runtime: RuntimeEndpoint, input: Readable = pro
       }
       if (Buffer.byteLength(buffered) > MAX_RPC_BYTES) throw new Error('Request exceeds transport limit.');
     }
-    await Promise.allSettled(pending);
+    await settlesWithin(Promise.allSettled(pending), DRAIN_MS);
   } finally {
     await runtime.dispose();
   }

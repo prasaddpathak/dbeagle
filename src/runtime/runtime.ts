@@ -15,6 +15,12 @@ import type { SqlDialect } from '../sql/types';
 import { checkReadOnly, completeSql, formatSql, loadRuntimeNative, loadRuntimeParser, splitSql, type RuntimeParser } from './bindings';
 import { DEFAULT_MAX_ROWS, DEFAULT_PAGE_SIZE, RUNTIME_PROTOCOL_VERSION, type ConnectionProfile, type QueryStatus, type SecretProvider, type SecretReference } from './contracts';
 import { SystemSecretProvider } from './secrets';
+import { settlesWithin } from '../drivers/deadlines';
+
+/** How long query.cancel waits for the driver before answering; the cancel carries on behind it. */
+const CANCEL_WAIT_MS = 1_000;
+/** How long an aborted query waits for its driver before the runtime stops waiting. Longer than the drivers' own grace. */
+const ABANDON_MS = 4_000;
 
 export interface RuntimeOptions {
   root?: string; rootPath?: string; dataDir?: string; mode?: 'human' | 'agent'; registry?: DriverRegistry;
@@ -24,6 +30,32 @@ export interface RuntimeOptions {
 interface QueryState {
   status: QueryStatus; store: NativeResultStoreApi; abort: AbortController;
   bytes: number; active: boolean; task?: Promise<void>; driverQueryId?: string; connection?: DatabaseConnection;
+}
+/**
+ * `wait` settles like `work`, or rejects `ms` after `signal` aborts, so a driver that cannot notice cannot
+ * keep a query running. Each wait is its own promise: racing every page against one long-lived promise
+ * would keep all of them in memory until the query ends.
+ */
+function abandonment(signal: AbortSignal, ms: number): { wait<T>(work: Promise<T>): Promise<T>; dispose(): void } {
+  let timer: NodeJS.Timeout | undefined;
+  let expired: Error | undefined;
+  let waiting: ((error: Error) => void) | undefined;
+  const expire = () => { expired = new Error('The database did not respond.'); waiting?.(expired); };
+  const start = () => { timer = setTimeout(expire, ms); };
+  if (signal.aborted) start(); else signal.addEventListener('abort', start, { once: true });
+  return {
+    wait<T>(work: Promise<T>): Promise<T> {
+      return new Promise<T>((resolve, reject) => {
+        waiting = reject;
+        work.then(value => { waiting = undefined; resolve(value); }, (error: unknown) => { waiting = undefined; reject(error); });
+        if (expired) reject(expired);
+      });
+    },
+    dispose: () => { signal.removeEventListener('abort', start); clearTimeout(timer); },
+  };
+}
+async function waitBriefly(work: PromiseLike<unknown> | undefined, ms: number): Promise<void> {
+  if (work && await settlesWithin(work, ms)) await work;
 }
 function object(value: unknown): Record<string, unknown> {
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('Expected an object.');
@@ -177,7 +209,7 @@ export class DBeagleRuntime {
     if (state.status.status !== 'running') return;
     state.status = { ...state.status, cancellationRequested: true, cancelReason: state.status.cancelReason ?? reason };
     state.abort.abort();
-    if (state.driverQueryId && state.connection) await this.registry.get(state.connection.driver)?.cancel(state.connection, state.driverQueryId);
+    if (state.driverQueryId && state.connection) await waitBriefly(this.registry.get(state.connection.driver)?.cancel(state.connection, state.driverQueryId), CANCEL_WAIT_MS);
   }
   async invoke(method: string, params: unknown = {}): Promise<unknown> {
     if (this.disposed) throw new Error('Runtime disposed.');
@@ -342,24 +374,41 @@ export class DBeagleRuntime {
   }
   private async runQuery(state: QueryState, profile: ConnectionProfile, sql: string, pageSize: number, maxRows: number, timeoutSeconds: number): Promise<void> {
     const timer = timeoutSeconds > 0 ? setTimeout(() => { void this.cancel(state, 'timeout').catch(() => undefined); }, timeoutSeconds * 1000) : undefined;
+    // Nothing runs on the server while connecting, so a cancel then ends the query at once.
+    const connecting = abandonment(state.abort.signal, 0);
+    const stalled = abandonment(state.abort.signal, ABANDON_MS);
     try {
-      state.connection = await this.connect(profile);
+      state.connection = await connecting.wait(this.connect(profile));
+      connecting.dispose();
       if (state.abort.signal.aborted) return;
-      for await (const page of this.driver(profile).stream(state.connection, { kind: 'stream', sql, pageSize, timeoutSeconds, abortSignal: state.abort.signal })) {
-        state.driverQueryId = page.queryId ?? state.driverQueryId;
-        if (state.abort.signal.aborted) break;
-        const rows = page.rows.slice(0, maxRows - state.store.rowCount());
-        const bytes = Buffer.byteLength(JSON.stringify(rows, (_, value: unknown) => typeof value === 'bigint' ? value.toString() : value));
-        const totalBytes = [...this.queries.values()].reduce((sum, q) => sum + q.bytes, 0);
-        if (totalBytes + bytes > (this.options.maxResultBytes ?? 256 * 1024 * 1024)) throw new Error('Result memory quota reached. Release results or reduce maxRows.');
-        if (page.columns.length > 0 || rows.length > 0) state.store.appendPage({ columns: page.columns, rows }); state.bytes += bytes;
-        state.status = { ...state.status, rowCount: state.store.rowCount(), stats: page.stats ?? state.status.stats };
-        if (rows.length < page.rows.length || (state.store.rowCount() >= maxRows && !page.isLast)) {
-          state.status = { ...state.status, truncated: true };
-          state.abort.abort();
-          if (state.driverQueryId) await this.driver(profile).cancel(state.connection, state.driverQueryId);
-          break;
+      const pages = this.driver(profile).stream(state.connection, { kind: 'stream', sql, pageSize, timeoutSeconds, abortSignal: state.abort.signal })[Symbol.asyncIterator]();
+      let pending = false;
+      try {
+        while (true) {
+          pending = true;
+          const next = await stalled.wait(pages.next());
+          pending = false;
+          if (next.done) break;
+          const page = next.value;
+          state.driverQueryId = page.queryId ?? state.driverQueryId;
+          if (state.abort.signal.aborted) break;
+          const rows = page.rows.slice(0, maxRows - state.store.rowCount());
+          const bytes = Buffer.byteLength(JSON.stringify(rows, (_, value: unknown) => typeof value === 'bigint' ? value.toString() : value));
+          const totalBytes = [...this.queries.values()].reduce((sum, q) => sum + q.bytes, 0);
+          if (totalBytes + bytes > (this.options.maxResultBytes ?? 256 * 1024 * 1024)) throw new Error('Result memory quota reached. Release results or reduce maxRows.');
+          if (page.columns.length > 0 || rows.length > 0) state.store.appendPage({ columns: page.columns, rows }); state.bytes += bytes;
+          state.status = { ...state.status, rowCount: state.store.rowCount(), stats: page.stats ?? state.status.stats };
+          if (rows.length < page.rows.length || (state.store.rowCount() >= maxRows && !page.isLast)) {
+            state.status = { ...state.status, truncated: true };
+            state.abort.abort();
+            if (state.driverQueryId) await waitBriefly(this.driver(profile).cancel(state.connection, state.driverQueryId), CANCEL_WAIT_MS);
+            break;
+          }
         }
+      } finally {
+        // Lets the driver release its connection. An unresponsive one finishes (or not) on its own.
+        const closing = Promise.resolve(pages.return?.());
+        if (pending) closing.catch(() => undefined); else await waitBriefly(closing, ABANDON_MS);
       }
       if (state.status.status === 'running') state.status = { ...state.status, status: state.status.cancellationRequested ? 'cancelled' : 'completed', completedAt: new Date().toISOString() };
     } catch (error) {
@@ -375,7 +424,7 @@ export class DBeagleRuntime {
       if (state.status.status === 'running') state.status = { ...state.status, status: state.status.cancellationRequested ? 'cancelled' : 'failed', error: message, completedAt: new Date().toISOString() };
     } finally {
       if (state.status.cancellationRequested) state.status = { ...state.status, status: 'cancelled', completedAt: new Date().toISOString(), error: state.status.cancelReason === 'timeout' ? 'Query timed out. Cancellation was requested; transaction rollback is not guaranteed.' : 'Query cancelled. Transaction rollback is not guaranteed.' };
-      state.active = false; clearTimeout(timer); state.store.finalize();
+      state.active = false; clearTimeout(timer); connecting.dispose(); stalled.dispose(); state.store.finalize();
     }
   }
   async dispose(): Promise<void> {

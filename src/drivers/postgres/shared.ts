@@ -17,6 +17,8 @@ import type {
   DatabaseConnection,
   QueryResult,
 } from '../interfaces';
+import { CANCEL_GRACE_MS } from '../deadlines';
+import { PostgresClientGuard } from './guard';
 
 export type PostgresConnectionConfig = Extract<ConnectionConfig, { readonly driver: 'postgres' }>;
 export type PostgresDatabaseConnection = DatabaseConnection & {
@@ -33,6 +35,8 @@ export interface PostgresRuntimeState {
   readonly resolvedDatabase: string;
   readonly resolvedSchema?: string;
   readonly configuredSchema?: string;
+  /** Clients currently checked out, so a disconnect can give up on unresponsive ones. */
+  readonly active: Set<PostgresClientGuard>;
 }
 
 export interface PostgresHealthCheckResult {
@@ -43,6 +47,8 @@ export interface PostgresHealthCheckResult {
 export interface PostgresQueryLifecycle {
   readonly cancelled: boolean;
   readonly timedOut: boolean;
+  /** Resolves on the first cancel or timeout. */
+  readonly requested: Promise<void>;
   dispose(): void;
 }
 
@@ -331,27 +337,32 @@ export async function runHealthCheck(
   pool: Pool,
   config: PostgresConnectionConfig,
 ): Promise<PostgresHealthCheckResult> {
-  const client = (await pool.connect()) as PostgresPoolClient;
+  const guard = new PostgresClientGuard((await pool.connect()) as PostgresPoolClient);
+  const { client } = guard;
+  const timeoutSeconds = config.settings.timeoutSeconds;
+  const lifecycle = createQueryLifecycle(undefined, timeoutSeconds, async () => undefined, () =>
+    guard.abandon(new Error(formatTimeoutMessage(timeoutSeconds))),
+  );
 
   try {
     const configuredSchema = trimOptional(config.settings.schema);
-    const result = await client.query<{
+    const result = await guard.run(() => client.query<{
       readonly database_name: string;
       readonly schema_name: string | null;
     }>(
       'SELECT current_database() AS database_name, current_schema() AS schema_name',
-    );
+    ));
     const row = result.rows[0];
     if (!row?.database_name) {
       throw new Error('The PostgreSQL health check did not return the current database.');
     }
 
     if (configuredSchema) {
-      await validateConfiguredSchema(client, row.database_name, configuredSchema);
-      await client.query({
+      await guard.run(() => validateConfiguredSchema(client, row.database_name, configuredSchema));
+      await guard.run(() => client.query({
         text: "SELECT pg_catalog.set_config('search_path', $1, false)",
         values: [quoteSearchPathIdentifier(configuredSchema)],
-      });
+      }));
       return {
         database: row.database_name,
         schema: configuredSchema,
@@ -362,8 +373,12 @@ export async function runHealthCheck(
       database: row.database_name,
       schema: row.schema_name ?? undefined,
     };
+  } catch (error) {
+    guard.noteError(error);
+    throw error;
   } finally {
-    client.release();
+    lifecycle.dispose();
+    guard.release();
   }
 }
 
@@ -371,12 +386,18 @@ export function createQueryLifecycle(
   abortSignal: AbortSignal | undefined,
   timeoutSeconds: number | undefined,
   cancelQuery: () => Promise<void>,
+  onUnresponsive?: () => void,
 ): PostgresQueryLifecycle {
   let cancelled = abortSignal?.aborted ?? false;
   let timedOut = false;
   let cancelRequested = false;
   let timeoutHandle: NodeJS.Timeout | undefined;
   let cancelListener: (() => void) | undefined;
+  let graceHandle: NodeJS.Timeout | undefined;
+  let announce: () => void = () => undefined;
+  const requested = new Promise<void>((resolve) => {
+    announce = resolve;
+  });
 
   const requestCancellation = () => {
     if (cancelRequested) {
@@ -384,6 +405,10 @@ export function createQueryLifecycle(
     }
 
     cancelRequested = true;
+    announce();
+    if (onUnresponsive) {
+      graceHandle = setTimeout(onUnresponsive, CANCEL_GRACE_MS);
+    }
     void cancelQuery().catch(() => undefined);
   };
 
@@ -413,6 +438,7 @@ export function createQueryLifecycle(
     get timedOut() {
       return timedOut;
     },
+    requested,
     dispose() {
       if (cancelListener) {
         abortSignal?.removeEventListener('abort', cancelListener);
@@ -420,6 +446,7 @@ export function createQueryLifecycle(
       if (timeoutHandle) {
         clearTimeout(timeoutHandle);
       }
+      clearTimeout(graceHandle);
     },
   };
 }

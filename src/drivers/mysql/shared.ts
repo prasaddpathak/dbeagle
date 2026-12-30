@@ -9,6 +9,7 @@ import {
 } from 'mysql2';
 
 import { DEFAULT_MYSQL_MAX_POOL_SIZE } from '../../types/connections';
+import { CANCEL_GRACE_MS } from '../deadlines';
 import type {
   BoundedQueryRequest,
   ConnectionConfig,
@@ -387,11 +388,16 @@ export async function runHealthCheck(
 export function createQueryLifecycle(
   abortSignal: AbortSignal | undefined,
   cancelQuery: () => Promise<void>,
+  onUnresponsive?: () => void,
 ): MySqlQueryLifecycle {
   let cancelled = abortSignal?.aborted ?? false;
   let cancelListener: (() => void) | undefined;
+  let graceHandle: NodeJS.Timeout | undefined;
 
   const requestCancellation = () => {
+    if (onUnresponsive) {
+      graceHandle ??= setTimeout(onUnresponsive, CANCEL_GRACE_MS);
+    }
     void cancelQuery().catch(() => undefined);
   };
 
@@ -415,6 +421,7 @@ export function createQueryLifecycle(
       if (cancelListener) {
         abortSignal?.removeEventListener('abort', cancelListener);
       }
+      clearTimeout(graceHandle);
     },
   };
 }
