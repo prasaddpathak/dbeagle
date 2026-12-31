@@ -43,7 +43,10 @@ if (process.platform === 'win32') {
 }
 const check = spawnSync(path.join(output, process.platform === 'win32' ? 'node.exe' : 'node'), [path.join(output, 'dist/cli.js'), 'doctor', '--json'], { encoding: 'utf8' });
 if (check.status !== 0) throw new Error(`Packaged runtime failed doctor: ${check.stderr || check.stdout}`);
-await writeFile(path.join(output, 'BUILD.json'), JSON.stringify({ version: manifest.version, node: process.version, target, bundledAt: new Date().toISOString(), doctor: JSON.parse(check.stdout) }, null, 2));
+const doctor = JSON.parse(check.stdout);
+// The build host's absolute path is private and becomes invalid after extraction.
+delete doctor.root;
+await writeFile(path.join(output, 'BUILD.json'), JSON.stringify({ version: manifest.version, node: process.version, target, bundledAt: new Date().toISOString(), doctor }, null, 2));
 const archive = `${output}.tar.gz`;
 const tar = spawnSync('tar', ['-czf', archive, '-C', path.dirname(output), path.basename(output)], { stdio: 'inherit' });
 if (tar.status !== 0) throw new Error('Failed to archive runtime.');

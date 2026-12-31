@@ -27,6 +27,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 - stop cancelled work before submitting SQL, prevent delayed cancellations reaching another borrower and keep PostgreSQL reads within the row limit plus one
 - discard pending suggestions when a connection profile changes and offer NOT after IS
+- omit the build machine’s absolute path from the packaged runtime manifest
 - bound recursion when estimating the size of deeply nested JSON results
 - a PostgreSQL connection that drops during a query, metadata load, health check or cancel no longer ends the runtime process: the call fails with a clear message, the broken connection is discarded and the next query works
 - query timeouts and cancels now end calls on a PostgreSQL server that has stopped answering, by destroying the connection after a short grace period; no limit applies when the timeout is 0 and nothing is cancelled
