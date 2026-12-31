@@ -92,8 +92,39 @@ async function connectedMySql() {
   return { driver, connection };
 }
 
+it.each(['mssql', 'vertica'])('does not submit %s SQL when cancelled during pool checkout', async driver => {
+  const { streamMssqlQuery } = await import('../src/drivers/mssql/execution');
+  const { streamVerticaQuery } = await import('../src/drivers/vertica/execution');
+  const abort = new AbortController();
+  const client = {};
+  const pool = { acquire: async () => client, release: vi.fn() };
+  const stream = driver === 'mssql' ? streamMssqlQuery : streamVerticaQuery;
+  const next = stream({
+    state: { pool } as never, connection: {} as never, activeQueries: new Map(),
+    request: { kind: 'stream', sql: 'SELECT 1', pageSize: 1, abortSignal: abort.signal },
+    cancelQuery: async () => undefined,
+  })[Symbol.asyncIterator]().next();
+  abort.abort();
+  await expect(next).rejects.toThrow(/cancelled/);
+  expect(pool.release).toHaveBeenCalledWith(client);
+});
+
 describe('MySQL connection loss', () => {
   const request = { kind: 'stream' as const, sql: 'SELECT 1', pageSize: 10 };
+
+  it('does not start SQL if the caller cancelled during pool checkout', async () => {
+    const { driver, connection } = await connectedMySql();
+    const query = new FakeMySqlQueryConnection();
+    const send = vi.spyOn(query, 'query');
+    mysqlConnections.push(query);
+    const abort = new AbortController();
+    const next = track(driver.stream(connection, { ...request, abortSignal: abort.signal })[Symbol.asyncIterator]().next());
+    abort.abort();
+    await tick(2_000);
+    expect(next.error?.message).toContain('cancelled');
+    expect(send).not.toHaveBeenCalled();
+    expect(query.released).toBe(true);
+  });
 
   it('fails a streaming query when the connection drops, which mysql2 does not report to the stream', async () => {
     const { driver, connection } = await connectedMySql();

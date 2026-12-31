@@ -418,6 +418,34 @@ describe('PostgreSQL connection loss', () => {
     expect(client.releases[0]).toBeInstanceOf(Error);
   });
 
+  it('retires a cancelled backend and does not send duplicate cancellation requests', async () => {
+    const { driver, connection } = await connected();
+    const client = new FakeClient(2);
+    planned.push(client);
+    const pages = stream(driver, connection);
+    const id = (await pages.next()).value.queryId;
+    await driver.cancel(connection, id);
+    await driver.cancel(connection, id);
+    await pages.return?.();
+    expect(client.releases[0]).toBeInstanceOf(Error);
+    expect(cancelClients).toHaveLength(1);
+  });
+
+  it('does not send a delayed cancel for a backend that has already returned to the pool', async () => {
+    const { driver, connection } = await connected();
+    const client = new FakeClient(2);
+    planned.push(client);
+    const pages = stream(driver, connection);
+    const id = (await pages.next()).value.queryId;
+    let resume!: () => void;
+    const connect = vi.spyOn(FakeCancelClient.prototype, 'connect').mockImplementationOnce(() => new Promise<void>(resolve => { resume = resolve; }));
+    const cancellation = driver.cancel(connection, id);
+    await pages.return?.();
+    resume();
+    await cancellation.finally(() => connect.mockRestore());
+    expect(cancelClients[0].statements).toEqual([]);
+  });
+
   it('gives up on a silent cancel connection', async () => {
     const { driver, connection } = await connected();
     planned.push(new FakeClient(2, { silent: ['read'] }));

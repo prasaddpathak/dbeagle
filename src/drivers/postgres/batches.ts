@@ -16,7 +16,11 @@ export interface BatchSize {
 }
 
 /** A lower bound on the value's size as JSON, so it never exceeds what the runtime counts against its quota. */
-function valueBytes(value: unknown): number {
+function valueBytes(value: unknown, depth = 0): number {
+  // This estimate runs inside the cursor's row event. Leave pathological nesting
+  // to the runtime serializer, whose errors are caught at the query boundary.
+  if (depth >= 64) return 1;
+
   if (typeof value === 'string') {
     return value.length + 2;
   }
@@ -36,13 +40,13 @@ function valueBytes(value: unknown): number {
   let bytes = 2;
   if (Array.isArray(value)) {
     for (const item of value) {
-      bytes += valueBytes(item);
+      bytes += valueBytes(item, depth + 1);
     }
     return bytes;
   }
 
   for (const key in value) {
-    bytes += key.length + 3 + valueBytes((value as Record<string, unknown>)[key]);
+    bytes += key.length + 3 + valueBytes((value as Record<string, unknown>)[key], depth + 1);
   }
   return bytes;
 }

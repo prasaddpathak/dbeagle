@@ -559,6 +559,40 @@ describe('sql.suggest and connection changes', () => {
     expect(await labels('tables', 'file')).toEqual([]);
   });
 
+  it('never returns a third profile to a caller waiting for the old connection to close', async () => {
+    const { driver, runtime, dataDir } = await setup({ connect: false });
+    const save = (database: string) => writeFile(path.join(dataDir, 'connections.json'), JSON.stringify([profileFor('file', { database })]));
+    const connect = () => runtime.invoke('connections.connect', { connectionId: 'file' });
+    await save('one');
+    await connect();
+    const closing = deferred<void>();
+    driver.disconnect.mockReturnValueOnce(closing.promise);
+    await save('two');
+    const pending = connect();
+    await vi.waitFor(() => expect(driver.disconnect).toHaveBeenCalledTimes(1));
+    await save('three');
+    await connect();
+    closing.resolve();
+    await expect(pending).rejects.toThrow('Could not connect to the database');
+    expect(driver.connect).toHaveBeenCalledTimes(2);
+  });
+
+  it('does not reissue an old metadata request against a replacement profile', async () => {
+    const { suggest, driver, runtime, dataDir } = await setup({ connect: false });
+    const save = (database: string) => writeFile(path.join(dataDir, 'connections.json'), JSON.stringify([profileFor('file', { database })]));
+    await save('one');
+    await runtime.invoke('connections.connect', { connectionId: 'file' });
+    driver.getTables.mockReturnValueOnce(deferred<TableInfo[]>().promise);
+    const old = watch(suggest('tables', { waitMs: 2000 }, 'file'));
+    await vi.waitFor(() => expect(driver.getTables).toHaveBeenCalledTimes(1));
+    await save('two');
+    await suggest('--', {}, 'file');
+    await settle();
+    expect(old.value).toMatchObject({ pending: false, items: [] });
+    expect(driver.getTables).toHaveBeenCalledTimes(1);
+    expect(driver.connect).toHaveBeenCalledTimes(1);
+  });
+
   it('replaces the cache when another process edits the connection', async () => {
     const { suggest, labels, runtime, dataDir } = await setup();
     const save = (database: string) => writeFile(path.join(dataDir, 'connections.json'), JSON.stringify([profileFor('file', { database })]));

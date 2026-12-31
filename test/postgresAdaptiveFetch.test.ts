@@ -116,6 +116,12 @@ describe('fetch sizing', () => {
     expect(size).toBe(Math.floor(TARGET_BATCH_BYTES / (128 * 1024)));
   });
 
+  it('bounds recursion while sizing deeply nested PostgreSQL JSON', () => {
+    let nested: unknown = 1;
+    for (let i = 0; i < 20_000; i++) nested = [nested];
+    expect(rowBytes([nested])).toBeGreaterThan(0);
+  });
+
   it('never estimates a row above the size the runtime counts', () => {
     const rows = [[1, -2.5, 'a"\\\n', 'é€𝄞', null, true, new Date(0), Buffer.from([0, 255]), { a: [1, { b: 'c' }] }, ['x'], 12n]];
     for (const row of rows) {
@@ -158,7 +164,7 @@ describe('PostgreSQL adaptive fetch', () => {
     let total = 0;
     for (const size of requests) total += size;
     expect(requests.slice(0, 3)).toEqual([101, 404, 496]);
-    expect(total).toBeGreaterThanOrEqual(1_001);
+    expect(total).toBe(1_001);
   });
 
   it('shrinks the reads when rows turn wide', async () => {

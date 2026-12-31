@@ -166,15 +166,15 @@ export async function* streamPostgresQuery(options: {
     while (true) {
       let waited = false;
       while (!exhausted && !overQuota && buffered.length - offset <= pageSize) {
-        const requested = wanted > fetched ? Math.min(fetchSize, wanted - fetched) : fetchSize;
+        const requested = Math.min(fetchSize, wanted - fetched);
         const batch = await readBatch(session, activeCursor, requested, request.maxBytes ?? Number.POSITIVE_INFINITY);
         throwIfStopped(lifecycle, request.timeoutSeconds);
         buffered = buffered.slice(offset).concat(batch.values);
         offset = 0;
         fetched += batch.rows;
         overQuota = batch.overQuota;
-        // Only an empty read ends the result. After the server reports completion it costs no round trip.
-        exhausted = !overQuota && batch.rows === 0;
+        // The extra row proves truncation. Never fetch past it, even for a non-aligned last page.
+        exhausted = !overQuota && (batch.rows === 0 || fetched >= wanted);
         fetchSize = nextFetchSize(requested, batch);
         if (columns.length === 0) {
           columns = toColumns(batch.fields);
@@ -220,11 +220,13 @@ export async function* streamPostgresQuery(options: {
     });
   } finally {
     lifecycle.dispose();
+    // A side-channel cancel can still be in transit when the cursor finishes.
+    const cancelled = activeQueries.get(queryId)?.cancelSent;
     activeQueries.delete(queryId);
     if (guard) {
       await closeQuery(guard, cursor);
       state.active.delete(guard);
-      guard.release();
+      guard.release(cancelled);
     }
   }
 }
@@ -288,11 +290,13 @@ export async function runBoundedPostgresQuery(options: {
     });
   } finally {
     lifecycle.dispose();
+    // A side-channel cancel can still be in transit when the cursor finishes.
+    const cancelled = activeQueries.get(queryId)?.cancelSent;
     activeQueries.delete(queryId);
     if (guard) {
       await closeQuery(guard, cursor);
       state.active.delete(guard);
-      guard.release();
+      guard.release(cancelled);
     }
   }
 }

@@ -70,8 +70,8 @@ export class PostgresClientGuard {
   }
 
   /** Returns a healthy client to the pool; a broken one is released with the error so the pool discards it. */
-  release(): void {
-    this.client.release(this.failure);
+  release(discard = false): void {
+    this.client.release(this.failure ?? (discard ? new Error('Cancelled PostgreSQL session.') : undefined));
     this.client.removeListener('error', this.onError);
     this.client.removeListener('end', this.onEnd);
   }

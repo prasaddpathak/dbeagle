@@ -36,6 +36,10 @@ export async function* streamMssqlQuery(options: {
 }): AsyncIterable<QueryResultPage> {
   const { state, connection, request, activeQueries, cancelQuery } = options;
   const pooledConnection = await state.pool.acquire();
+  if (request.abortSignal?.aborted) {
+    state.pool.release(pooledConnection);
+    throw new Error('The SQL Server query was cancelled.');
+  }
   const queryId = randomUUID();
   const startedAt = Date.now();
   const queue = createAsyncQueue();

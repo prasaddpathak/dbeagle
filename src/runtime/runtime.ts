@@ -188,18 +188,26 @@ export class DBeagleRuntime {
   }
   private async connect(profile: ConnectionProfile, wanted?: () => boolean): Promise<DatabaseConnection> {
     const config = await this.config(profile);
-    if (wanted && !wanted()) throw new Error('The connection is no longer needed.');
+    const checkNeeded = () => {
+      if (this.disposed || (wanted && !wanted())) throw new Error('The connection is no longer needed.');
+    };
+    checkNeeded();
     const signature = JSON.stringify(config);
     let pending = this.connections.get(profile.id);
     if (pending && this.connectionSignatures.get(profile.id) !== signature) {
+      const previous = await pending;
+      checkNeeded();
       const active = [...this.queries.values()].filter(q => q.status.connectionId === profile.id && q.active && q.connection);
       if (active.length) throw new Error('Connection settings changed. Finish active queries before reconnecting.');
-      const previous = await pending;
       if (this.connections.get(profile.id) === pending) {
         this.connections.delete(profile.id);
         await this.suggestions.closeConnection(profile.id, Promise.resolve(this.registry.get(previous.driver)?.disconnect(previous)));
       }
+      checkNeeded();
       pending = this.connections.get(profile.id);
+      if (pending && this.connectionSignatures.get(profile.id) !== signature) {
+        throw new Error('Connection settings changed while reconnecting. Try again.');
+      }
     }
     if (!pending) {
       pending = this.driver(profile).connect(config);

@@ -36,6 +36,10 @@ export async function* streamMySqlQuery(options: {
 }): AsyncIterable<QueryResultPage> {
   const { state, connection, request, activeQueries, cancelQuery } = options;
   const queryConnection = await getPoolConnection(state.pool);
+  if (request.abortSignal?.aborted) {
+    queryConnection.release();
+    throw new Error('The MySQL query was cancelled.');
+  }
   const startedAt = Date.now();
   const queryId = randomUUID();
   const threadId = queryConnection.threadId;
@@ -186,6 +190,8 @@ export async function* streamMySqlQuery(options: {
     });
   } finally {
     lifecycle?.dispose();
+    // A delayed KILL QUERY must never reach the next borrower of this session.
+    destroyConnection ||= activeQueries.get(queryId)?.cancelSent === true;
     activeQueries.delete(queryId);
     // A discarded connection keeps the listener: it may still report errors while closing.
     if (!destroyConnection) {
@@ -239,6 +245,8 @@ export async function runBoundedMySqlQuery(options: {
       timeoutSeconds: request.timeoutSeconds,
     });
   } finally {
+    // A delayed KILL QUERY must never reach the next borrower of this session.
+    destroyConnection ||= activeQueries.get(queryId)?.cancelSent === true;
     activeQueries.delete(queryId);
     releaseQueryConnection(queryConnection, destroyConnection);
   }

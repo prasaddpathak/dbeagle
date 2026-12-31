@@ -181,7 +181,7 @@ pub(crate) fn list(set: Keywords, d: Dialect, joined: bool) -> Vec<&'static str>
         Keywords::Conflict => out.extend(["DO UPDATE SET", "DO NOTHING"]),
         Keywords::MergeWhen => out.extend(["THEN", "AND", "MATCHED", "NOT MATCHED"]),
         Keywords::MergeThen => out.extend(["UPDATE SET", "INSERT", "DELETE"]),
-        Keywords::Is => out.extend(["NULL", "NOT NULL", "TRUE", "FALSE", "DISTINCT FROM"]),
+        Keywords::Is => out.extend(["NULL", "NOT NULL", "NOT", "TRUE", "FALSE", "DISTINCT FROM"]),
     }
     out
 }

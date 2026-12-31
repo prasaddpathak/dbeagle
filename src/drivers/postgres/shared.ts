@@ -53,6 +53,7 @@ export interface PostgresQueryLifecycle {
 }
 
 export interface ActivePostgresQuery {
+  cancelSent?: boolean;
   readonly state: PostgresRuntimeState;
   readonly processId: number;
 }

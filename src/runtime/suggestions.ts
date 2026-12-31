@@ -147,6 +147,10 @@ export class SuggestionService {
         let timer: NodeJS.Timeout | undefined;
         await Promise.race([released, ...loads.map(load => load.done), new Promise<void>(resolve => { timer = setTimeout(resolve, deadline - Date.now()); })]);
         clearTimeout(timer);
+        // A waiter belongs to the original profile, even when its id has been reused.
+        if (state && (this.states.get(profile.id) !== state || state.cache.signature !== signature)) {
+          return { replaceStart: input.offset, replaceEnd: input.offset, context: 'none', items: [], truncated: false, pending: false };
+        }
         const loaded = loads.some(load => load.finished && load.need.kind !== 'connect');
         result = this.answer(state, profile, input, request);
         if (loaded) break;

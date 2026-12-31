@@ -574,6 +574,7 @@ describe('MySqlDriver', () => {
     })[Symbol.asyncIterator]();
 
     const nextPromise = iterator.next();
+    await vi.waitFor(() => expect(activeHangingQueries.size).toBe(1));
     abortController.abort();
 
     await expect(nextPromise).rejects.toThrow('The MySQL query was cancelled.');

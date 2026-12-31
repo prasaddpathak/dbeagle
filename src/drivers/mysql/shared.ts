@@ -41,6 +41,7 @@ export interface MySqlQueryLifecycle {
 }
 
 export interface ActiveMySqlQuery {
+  cancelSent?: boolean;
   readonly state: MySqlRuntimeState;
   readonly queryConnection: PoolConnection;
   readonly threadId: number;

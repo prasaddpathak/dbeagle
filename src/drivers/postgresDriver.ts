@@ -139,7 +139,7 @@ export class PostgresDriver implements DatabaseDriver {
 
   async cancel(_connection: DatabaseConnection, queryId: string): Promise<void> {
     const activeQuery = this.activeQueries.get(queryId);
-    if (!activeQuery) {
+    if (!activeQuery || activeQuery.cancelSent) {
       return;
     }
 
@@ -148,6 +148,9 @@ export class PostgresDriver implements DatabaseDriver {
     cancelClient.on('error', () => undefined);
     const attempt = (async () => {
       await cancelClient.connect();
+      // The target may have finished while the side connection was opening.
+      if (this.activeQueries.get(queryId) !== activeQuery || activeQuery.cancelSent) return;
+      activeQuery.cancelSent = true;
       await cancelClient.query({
         text: 'SELECT pg_catalog.pg_cancel_backend($1)',
         values: [activeQuery.processId],
