@@ -199,6 +199,22 @@ describe('headless runtime', () => {
     expect(stores.map(store => store.dispose.mock.calls.length)).toEqual([1, 0]);
   });
 
+  it('disposes the same store only once for concurrent releases', async () => {
+    const { runtime, stores } = await setup();
+    const result = await completed(runtime);
+    await Promise.all([runtime.invoke('result.release', result), runtime.invoke('result.release', result)]);
+    expect(stores[0]!.dispose).toHaveBeenCalledOnce();
+  });
+
+  it('does not allocate a result after shutdown begins during profile lookup', async () => {
+    const { runtime, stores } = await setup();
+    const start = runtime.invoke('query.start', { connectionId: 'test', sql: 'select 1' });
+    const closing = runtime.dispose();
+    await expect(start).rejects.toThrow('Runtime disposed');
+    await closing;
+    expect(stores).toHaveLength(0);
+  });
+
   it('frees every store when the runtime is disposed', async () => {
     const { runtime, stores } = await setup();
     await completed(runtime);

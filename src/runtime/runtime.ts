@@ -242,7 +242,9 @@ export class DBeagleRuntime {
   }
   /** Forgets a query and frees its rows, once it has stopped writing them. */
   private discard(state: QueryState): void {
-    this.queries.delete(state.status.queryId);
+    // Release, expiry and shutdown may all resume with the same completed result.
+    if (!this.queries.delete(state.status.queryId)) return;
+    if (!this.queries.size) this.stopExpiryTimer();
     const free = () => state.store.dispose?.();
     if (state.active) void state.task?.then(free, free); else free();
   }
@@ -343,7 +345,9 @@ export class DBeagleRuntime {
         catch { return { ok: false, message: 'Connection failed. Check settings and credentials.' }; }
       }
       case 'query.start': {
-        const profile = await this.profile(p.connectionId); const sql = string(p.sql, 'SQL');
+        const profile = await this.profile(p.connectionId);
+        if (this.disposed) throw new Error('Runtime disposed.');
+        const sql = string(p.sql, 'SQL');
         if (sql.length > 1_000_000) throw new Error('SQL exceeds the 1 MB limit.');
         if (this.options.mode === 'agent' || p.allowWrites !== true) {
           const check = checkReadOnly(this.getParser(), sql, profile.driver);
