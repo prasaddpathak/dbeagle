@@ -12,6 +12,22 @@ pub use result_store::{BenchmarkStore, ResultStore};
 static RAYON_POOL: OnceLock<Result<()>> = OnceLock::new();
 static CONFIGURED_THREADS: AtomicU32 = AtomicU32::new(0);
 
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
+extern "C" {
+    fn malloc_trim(pad: usize) -> i32;
+}
+
+/// Returns glibc's free pages to the system. Elsewhere this does nothing: macOS is handled when the
+/// process starts.
+#[cfg_attr(feature = "node-api", napi)]
+pub fn trim_memory() {
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    // SAFETY: malloc_trim only releases memory the allocator already holds as free.
+    unsafe {
+        malloc_trim(0);
+    }
+}
+
 #[cfg_attr(feature = "node-api", napi)]
 pub fn configure_native_threads(thread_count: Option<u32>) -> Result<()> {
     let Some(thread_count) = thread_count else {
