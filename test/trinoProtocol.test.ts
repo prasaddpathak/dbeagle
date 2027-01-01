@@ -50,6 +50,19 @@ describe('Trino statement protocol', () => {
     expect(await pagesOf([wide, wide, wide], [])).toEqual([[0, 3, true]]);
   });
 
+  it('cancels the query on the server when left early, and only then', async () => {
+    const cancelQuery = vi.fn(async () => undefined);
+    const open = () => streamTrinoQuery({
+      state: fakeState([[[1], [2], [3], [4]], [[5]]]).state, connection, cancelQuery, request: { kind: 'stream', sql: 'SELECT v', pageSize: 2 },
+    });
+    for await (const page of open()) expect(page.rows.length).toBeGreaterThan(0);
+    expect(cancelQuery).not.toHaveBeenCalled();
+    const left = open();
+    await left.next();
+    await left.return(undefined);
+    expect(cancelQuery).toHaveBeenCalledExactlyOnceWith('q');
+  });
+
   it('does not ask ahead once the row limit is exceeded', async () => {
     const { state, next } = fakeState([[[1], [2], [3], [4]], [[5]]]);
     const pages = stream(state, 3);

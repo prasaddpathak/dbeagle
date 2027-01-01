@@ -124,11 +124,13 @@ export async function* streamTrinoQuery(options: {
     let prefetched: ReturnType<typeof iterator.next> | undefined;
     let receivedRows = 0;
     let bufferedLength = 0;
+    let ended = false;
 
     try {
       while (true) {
         const nextResult = await (prefetched ?? iterator.next());
         prefetched = undefined;
+        ended = nextResult.done === true;
         const result = nextResult.value;
         if (!result) {
           break;
@@ -215,6 +217,9 @@ export async function* streamTrinoQuery(options: {
     } finally {
       options.request.abortSignal?.removeEventListener('abort', cancelSubmitted);
       lifecycle.dispose();
+      // Left early, for example by a result that grew too large: the server would keep the query and its memory.
+      const id = submittedId ?? lifecycle.queryId;
+      if (!ended && id && !options.request.abortSignal?.aborted) void options.cancelQuery(id).catch(() => undefined);
     }
   };
 
