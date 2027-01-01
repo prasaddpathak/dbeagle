@@ -37,7 +37,7 @@ fn build_store() -> ResultStoreCore {
 #[test]
 fn builds_pages_from_columnar_storage() {
     let store = build_store();
-    let response = store.build_page_response(0, 2, &[0, 1, 2]);
+    let response = store.get_page(0, 2, &ViewOptions::default()).unwrap();
 
     assert_eq!(response.columns.len(), 3);
     assert_eq!(response.rows.len(), 2);
@@ -118,12 +118,12 @@ fn filters_and_sorts_rows() {
     let indices = store.build_view_indices(&options).expect("view indices");
     let rows = indices
         .iter()
-        .map(|row_index| store.materialize_row(*row_index))
+        .map(|row_index| store.row_cells(*row_index))
         .collect::<Vec<_>>();
 
     assert_eq!(rows.len(), 2);
-    assert_eq!(rows[0][1], json!("Alice"));
-    assert_eq!(rows[1][1], json!("Carla"));
+    assert_eq!(rows[0][1].as_str(), Some("Alice"));
+    assert_eq!(rows[1][1].as_str(), Some("Carla"));
 }
 
 #[test]
@@ -327,7 +327,11 @@ fn recent_views_are_reused_until_rows_are_appended() {
     assert!(!Arc::ptr_eq(&first, &evicted), "the cache is not bounded");
 
     let before = store.count_rows(&ViewOptions::default()).unwrap();
-    let row = store.materialize_row(0);
+    let row = store
+        .row_cells(0)
+        .into_iter()
+        .map(CellValue::into_value)
+        .collect();
     store
         .append_page(IngestPage {
             columns: Vec::new(),
@@ -414,8 +418,12 @@ fn sorting_matches_a_compare_values_sort_for_every_criterion() {
                         unreachable!()
                     };
                     let (a, b) = (&rows[left][column], &rows[right][column]);
-                    let ordering =
-                        crate::view::compare_values(a, b, criterion.nulls, numeric_strings);
+                    let ordering = crate::view::compare_values(
+                        &a.into(),
+                        &b.into(),
+                        criterion.nulls,
+                        numeric_strings,
+                    );
                     if ordering.is_ne() {
                         return match criterion.direction {
                             SortDirection::Desc if !a.is_null() && !b.is_null() => {

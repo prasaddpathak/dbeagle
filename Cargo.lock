@@ -258,8 +258,10 @@ name = "dbeagle_results"
 version = "0.1.0"
 dependencies = [
  "csv",
+ "lz4_flex",
  "rayon",
  "regex",
+ "rmp-serde",
  "serde",
  "serde_json",
  "tempfile",
@@ -454,6 +456,12 @@ name = "log"
 version = "0.4.29"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "5e5032e24019045c762d3c0f28f5b6b8bbf38563a65908389bf7978758920897"
+
+[[package]]
+name = "lz4_flex"
+version = "1.0.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8c3c60ef283d6bf3869b85affecc9245a1ea7ca0c428df9a4e201c2a8bf06d8c"
 
 [[package]]
 name = "memchr"

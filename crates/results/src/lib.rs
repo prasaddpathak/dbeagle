@@ -6,13 +6,17 @@ use std::collections::HashSet;
 use std::sync::Arc;
 mod error;
 pub mod types;
+pub use cell::CellValue;
 pub use error::{Error, Result};
 pub use handle::DisposableStore;
 use types::{
     ChartRequest, ColumnDefinition, ColumnProfileRequest, ColumnProfileResponse, FilterOperator,
-    IngestPage, NullsPosition, PageResponse, SortDirection, ViewOptions,
+    IngestPage, NullsPosition, PageResponse, PageView, SortDirection, ViewOptions,
 };
+mod arena;
+mod cell;
 mod chart;
+mod column;
 mod export;
 mod handle;
 mod profile;
@@ -21,8 +25,7 @@ mod view;
 #[derive(Default)]
 pub struct ResultStoreCore {
     columns: Vec<ColumnDefinition>,
-    data: Vec<Vec<Value>>,
-    row_count: usize,
+    data: column::Table,
     finalized: bool,
     /// Most recently used first; see `VIEW_CACHE_ENTRIES`.
     view_cache: std::sync::Mutex<Vec<(String, Arc<Vec<usize>>)>>,
@@ -34,7 +37,7 @@ struct PreparedFilter {
     column_index: usize,
     operator: FilterOperator,
     value: Option<Value>,
-    in_values: Option<HashSet<Value>>,
+    in_values: Option<HashSet<CellValue<'static>>>,
     regex: Option<Regex>,
     case_sensitive: bool,
 }
@@ -59,13 +62,14 @@ impl ResultStoreCore {
         Self::default()
     }
     pub fn finalize(&mut self) {
+        self.data.seal();
         self.finalized = true;
     }
     pub fn is_finalized(&self) -> bool {
         self.finalized
     }
     pub fn row_count(&self) -> usize {
-        self.row_count
+        self.data.rows()
     }
     pub fn count_rows(&self, options: &ViewOptions) -> Result<usize> {
         Ok(self.build_view_indices(options)?.len())
@@ -76,8 +80,30 @@ impl ResultStoreCore {
         limit: usize,
         options: &ViewOptions,
     ) -> Result<PageResponse> {
+        let page = self.view_page(offset, limit, options)?;
+        Ok(PageResponse {
+            columns: page.columns.to_vec(),
+            rows: page
+                .rows
+                .into_iter()
+                .map(|row| row.into_iter().map(CellValue::into_value).collect())
+                .collect(),
+            offset: page.offset,
+            limit: page.limit,
+            total_rows: page.total_rows,
+            visible_rows: page.visible_rows,
+            finalized: page.finalized,
+        })
+    }
+    /// `get_page` without copying the text out of the store, for a host that encodes it at once.
+    pub fn view_page(
+        &self,
+        offset: usize,
+        limit: usize,
+        options: &ViewOptions,
+    ) -> Result<PageView<'_>> {
         let indices = self.build_view_indices(options)?;
-        Ok(self.build_page_response(offset, limit, &indices))
+        Ok(self.build_page_view(offset, limit, &indices))
     }
     pub fn chart(&self, request: ChartRequest) -> Result<crate::types::ChartResponse> {
         self.chart_rows(request)
@@ -87,7 +113,10 @@ impl ResultStoreCore {
     }
 }
 impl ResultStoreCore {
-    pub fn append_page(&mut self, page: IngestPage) -> Result<()> {
+    pub fn append_page<'a, C>(&mut self, page: IngestPage<C>) -> Result<()>
+    where
+        C: Into<CellValue<'a>>,
+    {
         if self.finalized {
             return Err(Error::from_reason(
                 "ResultStore has already been finalized and cannot accept more rows.",
@@ -114,7 +143,7 @@ impl ResultStoreCore {
             }
 
             self.columns = page.columns;
-            self.data = vec![Vec::new(); self.columns.len()];
+            self.data = column::Table::new(self.columns.len());
         } else {
             self.validate_columns(&page.columns)?;
         }
@@ -125,18 +154,7 @@ impl ResultStoreCore {
             .map_err(|_| Error::from_reason("ResultStore view cache lock poisoned"))? = Vec::new();
 
         for row in page.rows {
-            if row.len() != self.columns.len() {
-                return Err(Error::from_reason(format!(
-                    "Row width {} does not match column count {}.",
-                    row.len(),
-                    self.columns.len()
-                )));
-            }
-
-            for (index, value) in row.into_iter().enumerate() {
-                self.data[index].push(value);
-            }
-            self.row_count += 1;
+            self.data.push_row(row.into_iter().map(Into::into));
         }
 
         Ok(())
@@ -167,21 +185,20 @@ impl ResultStoreCore {
         Ok(())
     }
 
-    fn build_page_response(&self, offset: usize, limit: usize, indices: &[usize]) -> PageResponse {
-        let safe_limit = limit;
+    fn build_page_view(&self, offset: usize, limit: usize, indices: &[usize]) -> PageView<'_> {
         let start = offset.min(indices.len());
-        let end = start.saturating_add(safe_limit).min(indices.len());
+        let end = start.saturating_add(limit).min(indices.len());
         let rows = indices[start..end]
             .iter()
-            .map(|row_index| self.materialize_row(*row_index))
+            .map(|row_index| self.row_cells(*row_index))
             .collect();
 
-        PageResponse {
-            columns: self.columns.clone(),
+        PageView {
+            columns: &self.columns,
             rows,
             offset: start,
-            limit: safe_limit,
-            total_rows: self.row_count,
+            limit,
+            total_rows: self.row_count(),
             visible_rows: indices.len(),
             finalized: self.finalized,
         }

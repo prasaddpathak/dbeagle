@@ -1,8 +1,9 @@
+use std::borrow::Cow;
 use std::cmp::Ordering;
 use std::collections::HashMap;
 
+use crate::CellValue;
 use crate::{Error, Result};
-use serde_json::Value;
 
 use crate::types::{
     ChartCategoryDatum, ChartDataSource, ChartRequest, ChartResponse, ChartScatterDatum, ChartType,
@@ -27,8 +28,8 @@ impl ResultStoreCore {
                 let points = indices
                     .iter()
                     .filter_map(|row_index| {
-                        let x = value_to_f64(self.get_cell_value(x_column_index, *row_index))?;
-                        let y = value_to_f64(self.get_cell_value(y_column_index, *row_index))?;
+                        let x = value_to_f64(&self.get_cell_value(x_column_index, *row_index))?;
+                        let y = value_to_f64(&self.get_cell_value(y_column_index, *row_index))?;
                         Some(ChartScatterDatum {
                             x,
                             y,
@@ -40,7 +41,7 @@ impl ResultStoreCore {
 
                 Ok(ChartResponse {
                     chart_type: request.chart_type,
-                    total_rows: self.row_count,
+                    total_rows: self.row_count(),
                     visible_rows: indices.len(),
                     x_column_index,
                     y_column_index: Some(y_column_index),
@@ -60,18 +61,19 @@ impl ResultStoreCore {
 
                 for row_index in indices.iter() {
                     let Some(y_value) =
-                        value_to_f64(self.get_cell_value(y_column_index, *row_index))
+                        value_to_f64(&self.get_cell_value(y_column_index, *row_index))
                     else {
                         continue;
                     };
 
-                    let label =
-                        value_to_chart_label(self.get_cell_value(x_column_index, *row_index));
-                    if let Some(existing_index) = group_index_by_label.get(&label) {
+                    let x = self.get_cell_value(x_column_index, *row_index);
+                    let label = value_to_chart_label(&x);
+                    if let Some(existing_index) = group_index_by_label.get(&*label) {
                         group_order[*existing_index].value += y_value;
                         continue;
                     }
 
+                    let label = label.into_owned();
                     group_index_by_label.insert(label.clone(), group_order.len());
                     group_order.push(ChartCategoryDatum {
                         label,
@@ -99,7 +101,7 @@ impl ResultStoreCore {
 
                 Ok(ChartResponse {
                     chart_type: request.chart_type,
-                    total_rows: self.row_count,
+                    total_rows: self.row_count(),
                     visible_rows: indices.len(),
                     x_column_index,
                     y_column_index: Some(y_column_index),
@@ -113,9 +115,9 @@ impl ResultStoreCore {
     }
 }
 
-fn value_to_chart_label(value: &Value) -> String {
+fn value_to_chart_label<'a>(value: &'a CellValue<'_>) -> Cow<'a, str> {
     match value {
-        Value::Null => "NULL".to_string(),
+        CellValue::Null => Cow::Borrowed("NULL"),
         _ => super::view::value_to_string(value),
     }
 }

@@ -1,6 +1,7 @@
+use std::borrow::Cow;
 use std::cmp::Ordering;
 
-use crate::{Error, Result};
+use crate::{CellValue, Error, Result};
 use rayon::prelude::*;
 use serde_json::Value;
 
@@ -67,7 +68,7 @@ impl ResultStoreCore {
             .transpose()?;
         let prepared_sort = self.prepare_sort(&options.sort)?;
 
-        let mut indices: Vec<usize> = (0..self.row_count).collect();
+        let mut indices: Vec<usize> = (0..self.row_count()).collect();
 
         if !prepared_filters.is_empty() {
             indices = indices
@@ -114,15 +115,14 @@ impl ResultStoreCore {
         }
     }
 
-    pub(super) fn materialize_row(&self, row_index: usize) -> Vec<Value> {
-        self.data
-            .iter()
-            .map(|column| column[row_index].clone())
-            .collect::<Vec<_>>()
+    pub(super) fn row_cells(&self, row_index: usize) -> Vec<CellValue<'_>> {
+        (0..self.data.width())
+            .map(|column| self.data.get(column, row_index))
+            .collect()
     }
 
-    pub(super) fn get_cell_value(&self, column_index: usize, row_index: usize) -> &Value {
-        &self.data[column_index][row_index]
+    pub(super) fn get_cell_value(&self, column_index: usize, row_index: usize) -> CellValue<'_> {
+        self.data.get(column_index, row_index)
     }
 
     fn prepare_filters(&self, filters: &[FilterCriterion]) -> Result<Vec<PreparedFilter>> {
@@ -158,7 +158,7 @@ impl ResultStoreCore {
                         .value
                         .as_ref()
                         .and_then(Value::as_array)
-                        .map(|values| values.iter().cloned().collect())
+                        .map(|values| values.iter().cloned().map(CellValue::from).collect())
                 } else {
                     None
                 };
@@ -187,7 +187,7 @@ impl ResultStoreCore {
         };
 
         Ok(PreparedSearch {
-            query_for_match: normalize_text(&search.query, search.case_sensitive),
+            query_for_match: normalize_text(&search.query, search.case_sensitive).into_owned(),
             case_sensitive: search.case_sensitive,
             columns,
         })
@@ -253,7 +253,13 @@ impl ResultStoreCore {
     }
 
     fn matches_filter(&self, row_index: usize, filter: &PreparedFilter) -> bool {
-        let value = self.get_cell_value(filter.column_index, row_index);
+        // Answered without reading, and perhaps decompressing, the cell.
+        match filter.operator {
+            FilterOperator::IsNull => return self.data.is_null(filter.column_index, row_index),
+            FilterOperator::IsNotNull => return !self.data.is_null(filter.column_index, row_index),
+            _ => {}
+        }
+        let value = &self.get_cell_value(filter.column_index, row_index);
 
         // As in SQL, NULL is never inside a range. Sorting ranks it, which must not leak into filters.
         if value.is_null()
@@ -265,90 +271,78 @@ impl ResultStoreCore {
             return false;
         }
 
+        let equals = |expected: &Value| {
+            values_equal(
+                value,
+                &CellValue::from(expected),
+                filter.case_sensitive,
+                filter.numeric_strings,
+            )
+        };
+        let order = |expected: &Value| {
+            compare_values(
+                value,
+                &CellValue::from(expected),
+                NullsPosition::Last,
+                filter.numeric_strings,
+            )
+        };
+        let needle = filter.value.as_ref().and_then(Value::as_str);
+
         match filter.operator {
-            FilterOperator::Eq => filter.value.as_ref().is_some_and(|expected| {
-                values_equal(
-                    value,
-                    expected,
-                    filter.case_sensitive,
-                    filter.numeric_strings,
-                )
-            }),
+            FilterOperator::Eq => filter.value.as_ref().is_some_and(equals),
             FilterOperator::In => filter.in_values.as_ref().map_or_else(
                 || {
                     filter
                         .value
                         .as_ref()
                         .and_then(Value::as_array)
-                        .is_some_and(|expected| {
-                            expected.iter().any(|candidate| {
-                                values_equal(
-                                    value,
-                                    candidate,
-                                    filter.case_sensitive,
-                                    filter.numeric_strings,
-                                )
-                            })
-                        })
+                        .is_some_and(|expected| expected.iter().any(equals))
                 },
                 |expected| expected.contains(value),
             ),
-            FilterOperator::Neq => filter.value.as_ref().is_some_and(|expected| {
-                !values_equal(
-                    value,
-                    expected,
-                    filter.case_sensitive,
-                    filter.numeric_strings,
-                )
-            }),
-            FilterOperator::Gt => filter.value.as_ref().is_some_and(|expected| {
-                compare_values(value, expected, NullsPosition::Last, filter.numeric_strings)
-                    == Ordering::Greater
-            }),
-            FilterOperator::Gte => filter.value.as_ref().is_some_and(|expected| {
-                matches!(
-                    compare_values(value, expected, NullsPosition::Last, filter.numeric_strings),
-                    Ordering::Greater | Ordering::Equal
-                )
-            }),
-            FilterOperator::Lt => filter.value.as_ref().is_some_and(|expected| {
-                compare_values(value, expected, NullsPosition::Last, filter.numeric_strings)
-                    == Ordering::Less
-            }),
-            FilterOperator::Lte => filter.value.as_ref().is_some_and(|expected| {
-                matches!(
-                    compare_values(value, expected, NullsPosition::Last, filter.numeric_strings),
-                    Ordering::Less | Ordering::Equal
-                )
-            }),
-            FilterOperator::Contains => filter
+            FilterOperator::Neq => filter.value.as_ref().is_some_and(|value| !equals(value)),
+            FilterOperator::Gt => filter
                 .value
                 .as_ref()
-                .and_then(Value::as_str)
-                .is_some_and(|needle| contains_text(value, needle, filter.case_sensitive)),
-            FilterOperator::StartsWith => filter
+                .is_some_and(|value| order(value) == Ordering::Greater),
+            FilterOperator::Gte => filter
                 .value
                 .as_ref()
-                .and_then(Value::as_str)
-                .is_some_and(|needle| starts_with_text(value, needle, filter.case_sensitive)),
-            FilterOperator::EndsWith => filter
+                .is_some_and(|value| matches!(order(value), Ordering::Greater | Ordering::Equal)),
+            FilterOperator::Lt => filter
                 .value
                 .as_ref()
-                .and_then(Value::as_str)
-                .is_some_and(|needle| ends_with_text(value, needle, filter.case_sensitive)),
+                .is_some_and(|value| order(value) == Ordering::Less),
+            FilterOperator::Lte => filter
+                .value
+                .as_ref()
+                .is_some_and(|value| matches!(order(value), Ordering::Less | Ordering::Equal)),
+            FilterOperator::Contains => needle.is_some_and(|needle| {
+                normalize_text(&value_to_string(value), filter.case_sensitive)
+                    .contains(&*normalize_text(needle, filter.case_sensitive))
+            }),
+            FilterOperator::StartsWith => needle.is_some_and(|needle| {
+                normalize_text(&value_to_string(value), filter.case_sensitive)
+                    .starts_with(&*normalize_text(needle, filter.case_sensitive))
+            }),
+            FilterOperator::EndsWith => needle.is_some_and(|needle| {
+                normalize_text(&value_to_string(value), filter.case_sensitive)
+                    .ends_with(&*normalize_text(needle, filter.case_sensitive))
+            }),
             FilterOperator::Regex => filter
                 .regex
                 .as_ref()
                 .is_some_and(|regex| regex.is_match(&value_to_string(value))),
-            FilterOperator::IsNull => value.is_null(),
-            FilterOperator::IsNotNull => !value.is_null(),
+            FilterOperator::IsNull | FilterOperator::IsNotNull => unreachable!("handled above"),
         }
     }
 
     fn row_matches_search(&self, row_index: usize, search: &PreparedSearch) -> bool {
         search.columns.iter().any(|column_index| {
             let value = self.get_cell_value(*column_index, row_index);
-            let haystack = normalize_text(&value_to_string(value), search.case_sensitive);
+            let text = value_to_string(&value);
+            let haystack = normalize_text(&text, search.case_sensitive);
             haystack.contains(&search.query_for_match)
         })
     }
@@ -363,8 +357,8 @@ impl ResultStoreCore {
             let left_value = self.get_cell_value(criterion.column_index, left);
             let right_value = self.get_cell_value(criterion.column_index, right);
             let ordering = compare_values(
-                left_value,
-                right_value,
+                &left_value,
+                &right_value,
                 criterion.nulls,
                 criterion.numeric_strings,
             );
@@ -383,27 +377,12 @@ impl ResultStoreCore {
     }
 }
 
-fn normalize_text(value: &str, case_sensitive: bool) -> String {
+fn normalize_text(value: &str, case_sensitive: bool) -> Cow<'_, str> {
     if case_sensitive {
-        value.to_owned()
+        Cow::Borrowed(value)
     } else {
-        value.to_lowercase()
+        Cow::Owned(value.to_lowercase())
     }
-}
-
-fn contains_text(value: &Value, needle: &str, case_sensitive: bool) -> bool {
-    normalize_text(&value_to_string(value), case_sensitive)
-        .contains(&normalize_text(needle, case_sensitive))
-}
-
-fn starts_with_text(value: &Value, needle: &str, case_sensitive: bool) -> bool {
-    normalize_text(&value_to_string(value), case_sensitive)
-        .starts_with(&normalize_text(needle, case_sensitive))
-}
-
-fn ends_with_text(value: &Value, needle: &str, case_sensitive: bool) -> bool {
-    normalize_text(&value_to_string(value), case_sensitive)
-        .ends_with(&normalize_text(needle, case_sensitive))
 }
 
 // Decimal comparison without a binary float conversion. Drivers represent exact
@@ -414,12 +393,15 @@ pub(super) struct ExactDecimal {
     pub(super) magnitude: i64,
 }
 
-fn exact_decimal(value: &Value) -> Option<ExactDecimal> {
-    let text = match value {
-        Value::Number(number) => number.to_string(),
-        Value::String(text) => text.clone(),
-        _ => return None,
-    };
+fn exact_decimal(value: &CellValue<'_>) -> Option<ExactDecimal> {
+    match value {
+        CellValue::Number(number) => decimal_from_text(&number.to_string()),
+        CellValue::Text(text) => decimal_from_text(text),
+        _ => None,
+    }
+}
+
+fn decimal_from_text(text: &str) -> Option<ExactDecimal> {
     let bytes = text.as_bytes();
     let mut index = 0;
     let negative = bytes.first() == Some(&b'-');
@@ -509,8 +491,8 @@ fn compare_decimal(left: &ExactDecimal, right: &ExactDecimal) -> Ordering {
     }
 }
 
-fn integer_value(value: &Value) -> Option<i128> {
-    let Value::Number(number) = value else {
+fn integer_value(value: &CellValue<'_>) -> Option<i128> {
+    let CellValue::Number(number) = value else {
         return None;
     };
     number
@@ -519,14 +501,14 @@ fn integer_value(value: &Value) -> Option<i128> {
         .or_else(|| number.as_u64().map(i128::from))
 }
 
-pub(super) fn comparison_decimal(value: &Value, numeric_strings: bool) -> Option<ExactDecimal> {
-    if value.is_string() && !numeric_strings {
+pub(super) fn comparison_decimal(
+    value: &CellValue<'_>,
+    numeric_strings: bool,
+) -> Option<ExactDecimal> {
+    if value.as_str().is_some() && !numeric_strings {
         return None;
     }
-    exact_decimal(value).or_else(|| {
-        let seconds = offset_time_seconds(value.as_str()?)?;
-        exact_decimal(&Value::String(seconds))
-    })
+    exact_decimal(value).or_else(|| decimal_from_text(&offset_time_seconds(value.as_str()?)?))
 }
 
 /// `2024-02-29 23:59:59.1234567 +02:00` as decimal seconds of UTC. Like the server, a missing time is
@@ -588,7 +570,12 @@ fn offset_time_seconds(text: &str) -> Option<String> {
     ))
 }
 
-fn values_equal(left: &Value, right: &Value, case_sensitive: bool, numeric_strings: bool) -> bool {
+fn values_equal(
+    left: &CellValue<'_>,
+    right: &CellValue<'_>,
+    case_sensitive: bool,
+    numeric_strings: bool,
+) -> bool {
     if let (Some(left), Some(right)) = (integer_value(left), integer_value(right)) {
         return left == right;
     }
@@ -608,8 +595,8 @@ fn values_equal(left: &Value, right: &Value, case_sensitive: bool, numeric_strin
 }
 
 pub(super) fn compare_values(
-    left: &Value,
-    right: &Value,
+    left: &CellValue<'_>,
+    right: &CellValue<'_>,
     nulls: NullsPosition,
     numeric_strings: bool,
 ) -> Ordering {
@@ -658,8 +645,8 @@ pub(super) fn compare_values(
         return left_text.cmp(right_text);
     }
 
-    if let (Some(left_bool), Some(right_bool)) = (left.as_bool(), right.as_bool()) {
-        return left_bool.cmp(&right_bool);
+    if let (CellValue::Bool(left), CellValue::Bool(right)) = (left, right) {
+        return left.cmp(right);
     }
 
     value_kind_rank(left)
@@ -667,33 +654,33 @@ pub(super) fn compare_values(
         .then_with(|| value_to_string(left).cmp(&value_to_string(right)))
 }
 
-pub(super) fn value_kind_rank(value: &Value) -> u8 {
+pub(super) fn value_kind_rank(value: &CellValue<'_>) -> u8 {
     match value {
-        Value::Null => 0,
-        Value::Bool(_) => 1,
-        Value::Number(_) => 2,
-        Value::String(_) => 3,
-        Value::Array(_) => 4,
-        Value::Object(_) => 5,
+        CellValue::Null => 0,
+        CellValue::Bool(_) => 1,
+        CellValue::Number(_) => 2,
+        CellValue::Text(_) => 3,
+        CellValue::Nested(Value::Object(_)) => 5,
+        CellValue::Nested(_) => 4,
     }
 }
 
-pub(super) fn value_to_f64(value: &Value) -> Option<f64> {
+pub(super) fn value_to_f64(value: &CellValue<'_>) -> Option<f64> {
     match value {
-        Value::Number(number) => number.as_f64(),
+        CellValue::Number(number) => number.as_f64(),
         // Drivers deliver exact decimals and 64-bit integers as text.
-        Value::String(text) => text.parse::<f64>().ok().filter(|number| number.is_finite()),
+        CellValue::Text(text) => text.parse::<f64>().ok().filter(|number| number.is_finite()),
         _ => None,
     }
 }
 
-pub(super) fn value_to_string(value: &Value) -> String {
+pub(super) fn value_to_string<'a>(value: &'a CellValue<'_>) -> Cow<'a, str> {
     match value {
-        Value::Null => String::new(),
-        Value::Bool(boolean) => boolean.to_string(),
-        Value::Number(number) => number.to_string(),
-        Value::String(string) => string.clone(),
-        Value::Array(_) | Value::Object(_) => value.to_string(),
+        CellValue::Null => Cow::Borrowed(""),
+        CellValue::Bool(boolean) => Cow::Owned(boolean.to_string()),
+        CellValue::Number(number) => Cow::Owned(number.to_string()),
+        CellValue::Text(text) => Cow::Borrowed(text),
+        CellValue::Nested(value) => Cow::Owned(value.to_string()),
     }
 }
 
@@ -757,21 +744,33 @@ mod exact_comparison_tests {
                 json!("-1.00000000000000000001"),
             ),
         ] {
+            let (left, right) = (CellValue::from(left), CellValue::from(right));
             assert_eq!(
                 compare_values(&left, &right, NullsPosition::Last, true),
                 Ordering::Less
             );
             assert!(!values_equal(&left, &right, false, true));
         }
+        let cell = |value: Value| CellValue::from(value);
         assert!(values_equal(
-            &json!("123.4500"),
-            &json!("1.2345e2"),
+            &cell(json!("123.4500")),
+            &cell(json!("1.2345e2")),
             false,
             true
         ));
-        assert!(values_equal(&json!("-0.000"), &json!(0), false, true));
+        assert!(values_equal(
+            &cell(json!("-0.000")),
+            &cell(json!(0)),
+            false,
+            true
+        ));
         assert_eq!(
-            compare_values(&json!("1e-1000"), &json!(0), NullsPosition::Last, true),
+            compare_values(
+                &cell(json!("1e-1000")),
+                &cell(json!(0)),
+                NullsPosition::Last,
+                true
+            ),
             Ordering::Greater
         );
     }

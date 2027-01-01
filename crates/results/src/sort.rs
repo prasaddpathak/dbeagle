@@ -3,6 +3,7 @@
 //! `compare_values` parses both cells into heap-allocated decimals on every
 //! comparison. A `SortKey` is that parse done once; `SortKey::cmp_non_null`
 //! must order exactly like `compare_values` does for non-null cells.
+use std::borrow::Cow;
 use std::cmp::Ordering;
 
 use rayon::prelude::*;
@@ -10,7 +11,9 @@ use serde_json::Value;
 
 use crate::types::{NullsPosition, SortDirection};
 
-use super::view::{comparison_decimal, value_kind_rank, ExactDecimal};
+use crate::CellValue;
+
+use super::view::{comparison_decimal, value_kind_rank, value_to_string, ExactDecimal};
 use super::{PreparedSort, ResultStoreCore};
 
 const HEAD_DIGITS: usize = 38;
@@ -28,7 +31,7 @@ pub(super) enum SortKey<'a> {
         /// Any further significant digits (trailing zeros already removed).
         tail: Option<Box<[u8]>>,
     },
-    Text(&'a str),
+    Text(Cow<'a, str>),
     /// Arrays and objects, ordered by kind and then by their JSON text.
     Json(u8, Box<str>),
 }
@@ -54,17 +57,17 @@ fn number_key<'a>(decimal: ExactDecimal) -> SortKey<'a> {
 }
 
 impl<'a> SortKey<'a> {
-    pub(super) fn new(value: &'a Value, numeric_strings: bool) -> Self {
+    pub(super) fn new(value: CellValue<'a>, numeric_strings: bool) -> Self {
         if value.is_null() {
             return SortKey::Null;
         }
-        if let Some(decimal) = comparison_decimal(value, numeric_strings) {
+        if let Some(decimal) = comparison_decimal(&value, numeric_strings) {
             return number_key(decimal);
         }
         match value {
-            Value::Bool(boolean) => SortKey::Bool(*boolean),
-            Value::String(text) => SortKey::Text(text),
-            other => SortKey::Json(value_kind_rank(other), other.to_string().into()),
+            CellValue::Bool(boolean) => SortKey::Bool(boolean),
+            CellValue::Text(text) => SortKey::Text(text),
+            other => SortKey::Json(value_kind_rank(&other), value_to_string(&other).into()),
         }
     }
 
@@ -122,10 +125,17 @@ impl ResultStoreCore {
     /// row index, so the order is total and an unstable sort is safe.
     pub(super) fn sort_indices(&self, indices: &mut [usize], sort: &[PreparedSort]) {
         let (first, rest) = (&sort[0], &sort[1..]);
-        let column = &self.data[first.column_index];
         let mut keyed = indices
             .par_iter()
-            .map(|&row| (SortKey::new(&column[row], first.numeric_strings), row))
+            .map(|&row| {
+                (
+                    SortKey::new(
+                        self.get_cell_value(first.column_index, row),
+                        first.numeric_strings,
+                    ),
+                    row,
+                )
+            })
             .collect::<Vec<_>>();
         keyed.par_sort_unstable_by(|(left, left_row), (right, right_row)| {
             let ordering = match (left, right) {
@@ -158,17 +168,17 @@ impl ResultStoreCore {
         indices: &[usize],
     ) -> (Option<Value>, Option<Value>) {
         type Range<'a> = Option<((SortKey<'a>, usize), (SortKey<'a>, usize))>;
-        let column = &self.data[column_index];
+        let column = |row| self.get_cell_value(column_index, row);
         // rayon keeps left-to-right order in `reduce`, so ties keep the earlier row.
         let range = indices
             .par_iter()
-            .filter(|&&row| !column[row].is_null())
+            .filter(|&&row| !self.data.is_null(column_index, row))
             .fold(
                 || None,
                 |range: Range<'_>, &row| {
-                    let key = SortKey::new(&column[row], true);
+                    let key = SortKey::new(column(row), true);
                     Some(match range {
-                        None => ((key, row), (SortKey::new(&column[row], true), row)),
+                        None => ((key, row), (SortKey::new(column(row), true), row)),
                         Some((low, high)) => {
                             if key.cmp_non_null(&low.0) == Ordering::Less {
                                 ((key, row), high)
@@ -200,7 +210,10 @@ impl ResultStoreCore {
                 },
             );
         match range {
-            Some(((_, low), (_, high))) => (Some(column[low].clone()), Some(column[high].clone())),
+            Some(((_, low), (_, high))) => (
+                Some(column(low).into_value()),
+                Some(column(high).into_value()),
+            ),
             None => (None, None),
         }
     }
@@ -283,9 +296,14 @@ mod tests {
             for left in &values {
                 for right in &values {
                     assert_eq!(
-                        SortKey::new(left, numeric_strings)
-                            .cmp_non_null(&SortKey::new(right, numeric_strings)),
-                        compare_values(left, right, NullsPosition::Last, numeric_strings),
+                        SortKey::new(left.into(), numeric_strings)
+                            .cmp_non_null(&SortKey::new(right.into(), numeric_strings)),
+                        compare_values(
+                            &left.into(),
+                            &right.into(),
+                            NullsPosition::Last,
+                            numeric_strings
+                        ),
                         "{left} vs {right}, numeric_strings={numeric_strings}"
                     );
                 }
