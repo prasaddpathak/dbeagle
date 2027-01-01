@@ -10,6 +10,7 @@ import {
 } from '../../types/connections';
 import { CANCEL_GRACE_MS } from '../deadlines';
 import { installExactValueParsing } from './exactValues';
+import { installLargeTextParsing } from './largeText';
 import type {
   QueryResult,
   QueryRow,
@@ -29,6 +30,7 @@ import {
 } from './shared';
 
 installExactValueParsing();
+installLargeTextParsing();
 
 function buildTediousConfig(config: MssqlConnectionConfig): ConnectionConfiguration {
   const timeoutMs = toTimeoutMs(config.settings.timeoutSeconds);
