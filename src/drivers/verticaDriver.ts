@@ -134,7 +134,8 @@ export class VerticaDriver implements DatabaseDriver {
       return;
     }
 
-    await activeQuery.state.pool.destroy(activeQuery.managedClient);
+    // Not awaited: the session is out of the pool at once, and pool.close() waits for the server to be told.
+    void activeQuery.state.pool.destroy(activeQuery.managedClient).catch(() => undefined);
   }
 
   getSessionDefaults(connectionId: string) {

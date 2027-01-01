@@ -23,6 +23,8 @@ export type VerticaDatabaseConnection = DatabaseConnection & {
 export interface ManagedVerticaClient {
   readonly client: Client;
   closed: boolean;
+  /** The session still has the configured search path. */
+  searchPathSet?: boolean;
 }
 
 export interface VerticaRuntimeState {
@@ -159,6 +161,8 @@ const VERTICA_TYPE_NAMES = new Map<number, string>([
 /** Vertica integers are 64-bit: the driver's number would silently lose digits past 2^53. */
 export function parseVerticaInteger(value: string): number | string {
   const number = Number(value);
+  // Up to 15 characters is always exact.
+  if (value.length < 16) return number;
   return Number.isSafeInteger(number) ? number : value;
 }
 
@@ -174,8 +178,9 @@ export function toColumns(fields: readonly VerticaField[] | undefined): QueryRes
 }
 
 export function toQueryRow(row: unknown): QueryRow {
+  // The driver builds a new array for every row, so it needs no copy.
   if (Array.isArray(row)) {
-    return [...row];
+    return row;
   }
 
   if (row && typeof row === 'object') {

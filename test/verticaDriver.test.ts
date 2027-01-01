@@ -279,8 +279,7 @@ describe('VerticaDriver', () => {
           rows: [['warehouse', 'public']],
         },
         {
-          expectedText: 'FROM v_catalog.schemata',
-          expectedValues: ['demo'],
+          expectedText: "AND schema_name = 'demo'",
           fields: [{ name: 'schema_name' }],
           rows: [['demo']],
         },
@@ -318,8 +317,7 @@ describe('VerticaDriver', () => {
           rows: [['warehouse', 'public']],
         },
         {
-          expectedText: 'FROM v_catalog.schemata',
-          expectedValues: ['demo'],
+          expectedText: "AND schema_name = 'demo'",
           fields: [{ name: 'schema_name' }],
           rows: [['demo']],
         },
@@ -362,14 +360,9 @@ describe('VerticaDriver', () => {
           rows: [['warehouse', 'public']],
         },
         {
-          expectedText: 'FROM v_catalog.schemata',
-          expectedValues: ['demo'],
+          expectedText: "AND schema_name = 'demo'",
           fields: [{ name: 'schema_name' }],
           rows: [['demo']],
-        },
-        {
-          expectedText: 'SET SEARCH_PATH TO "demo"',
-          rows: [],
         },
         {
           expectedText: 'SET SEARCH_PATH TO "demo"',

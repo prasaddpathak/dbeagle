@@ -1,3 +1,5 @@
+import * as net from 'node:net';
+
 import { Client } from 'vertica-nodejs';
 
 import type {
@@ -18,17 +20,28 @@ import {
   type VerticaHealthCheckResult,
   type VerticaRuntimeState,
 } from './shared';
+import { cancelRunningStatement, getVerticaTlsMode, isRunningStatement } from './cancel';
 
 function escapeVerticaIdentifier(value: string): string {
   return `"${value.replaceAll('"', '""')}"`;
 }
 
-function getVerticaTlsMode(config: VerticaConnectionConfig): 'disable' | 'require' | 'verify-full' {
-  if (!config.settings.ssl) {
-    return 'disable';
-  }
-
-  return (config.settings.verifyServerCertificate ?? true) ? 'verify-full' : 'require';
+/**
+ * vertica-nodejs looks the name up itself and tries only the first address, so `localhost` fails against a
+ * server that listens on IPv4 only. This socket connects by name instead, and Node tries each address.
+ * One attempt only: on failure the library would otherwise reconnect behind the rejected connect.
+ */
+function createClientSocket(host: string): net.Socket {
+  const socket = new net.Socket();
+  const connect = socket.connect.bind(socket);
+  let attempted = false;
+  socket.connect = ((port: number | string, address?: string) => {
+    if (attempted) return socket;
+    attempted = true;
+    // A path (Unix socket) is passed alone and as it is.
+    return typeof port === 'string' ? connect(port) : connect({ port, host: net.isIP(host) ? address ?? host : host, autoSelectFamily: true });
+  }) as net.Socket['connect'];
+  return socket;
 }
 
 function buildClientConfig(config: VerticaConnectionConfig): Record<string, unknown> {
@@ -43,6 +56,7 @@ function buildClientConfig(config: VerticaConnectionConfig): Record<string, unkn
     keepAlive: true,
     keepAliveInitialDelayMillis: 10_000,
     client_label: 'dbeagle',
+    stream: createClientSocket(config.settings.host),
   };
 }
 
@@ -54,8 +68,14 @@ function toQueryRows(rows: readonly unknown[] | undefined): readonly QueryRow[] 
   return rows.map((row) => toQueryRow(row));
 }
 
-async function safeEndClient(client: Client): Promise<void> {
+/** Ends a session. One that is still running a statement is told to stop it first: closing the socket does not. */
+async function safeEndClient(client: Client, config: VerticaConnectionConfig): Promise<void> {
   try {
+    if (isRunningStatement(client)) {
+      // Whatever happens to the request, the session still has to be closed below.
+      await cancelRunningStatement(client, config).catch(() => undefined);
+    }
+
     const ended = Promise.resolve(client.end());
     // An idle client waits for the server to close the socket, which a silent server never does.
     if (!(await settlesWithin(ended, CLOSE_DEADLINE_MS))) {
@@ -71,7 +91,14 @@ async function safeEndClient(client: Client): Promise<void> {
 async function connectVerticaClient(config: VerticaConnectionConfig): Promise<Client> {
   const client = new Client(buildClientConfig(config));
   (client as unknown as { setTypeParser?(oid: number, parse: (value: string) => unknown): void }).setTypeParser?.(6, parseVerticaInteger);
-  await client.connect();
+  try {
+    await client.connect();
+  } catch (error) {
+    // Several addresses that all refuse come as one error with an empty message.
+    throw error instanceof AggregateError
+      ? new Error(error.errors.map((cause: Error) => cause.message).join('; '))
+      : error;
+  }
   return client;
 }
 
@@ -102,13 +129,15 @@ async function validateConfiguredSchema(
   database: string,
   schema: string,
 ): Promise<void> {
+  // A parameter costs three round trips. A quoted literal costs one and is safe unless it has a backslash.
+  const literal = !schema.includes('\\');
   const result = await runArrayQuery(client, {
     sql:
       'SELECT schema_name ' +
       'FROM v_catalog.schemata ' +
       'WHERE is_system_schema = false ' +
-      'AND schema_name = ?',
-    values: [schema],
+      `AND schema_name = ${literal ? `'${schema.replaceAll("'", "''")}'` : '?'}`,
+    values: literal ? undefined : [schema],
   });
 
   if (result.rows.length === 0) {
@@ -116,15 +145,25 @@ async function validateConfiguredSchema(
   }
 }
 
+/** One SELECT (or WITH) statement cannot change the session's search path. Anything else might. */
+export function keepsSearchPath(sql: string): boolean {
+  return /^\s*(select|with)\b[^;]*(;\s*)?$/i.test(sql);
+}
+
 export async function applySessionSettings(
-  client: Client,
+  managedClient: ManagedVerticaClient,
   state: VerticaRuntimeState,
+  sql: string,
 ): Promise<void> {
   if (!state.configuredSchema) {
     return;
   }
 
-  await client.query(`SET SEARCH_PATH TO ${escapeVerticaIdentifier(state.configuredSchema)}`);
+  // A round trip per query is saved while the session is known to still have the configured path.
+  if (!managedClient.searchPathSet) {
+    await managedClient.client.query(`SET SEARCH_PATH TO ${escapeVerticaIdentifier(state.configuredSchema)}`);
+  }
+  managedClient.searchPathSet = keepsSearchPath(sql);
 }
 
 export async function runHealthCheck(
@@ -156,6 +195,7 @@ export async function runHealthCheck(
     if (configuredSchema) {
       await validateConfiguredSchema(managedClient.client, database, configuredSchema);
       await managedClient.client.query(`SET SEARCH_PATH TO ${escapeVerticaIdentifier(configuredSchema)}`);
+      managedClient.searchPathSet = true;
       return {
         database,
         schema: configuredSchema,
@@ -182,6 +222,8 @@ export class VerticaConnectionPool {
     readonly reject: (error: unknown) => void;
   }> = [];
   private closed = false;
+  /** Sessions being ended, so that close() does not return (and the app exit) before a statement is stopped. */
+  private readonly ending = new Set<Promise<void>>();
 
   constructor(
     private readonly config: VerticaConnectionConfig,
@@ -232,7 +274,7 @@ export class VerticaConnectionPool {
 
     connection.closed = true;
     this.handleClientClosed(connection);
-    await safeEndClient(connection.client);
+    await this.end(connection.client);
   }
 
   async close(): Promise<void> {
@@ -245,10 +287,17 @@ export class VerticaConnectionPool {
     const clients = [...this.allClients];
     this.idleClients.length = 0;
     this.allClients.clear();
-    await Promise.all(clients.map((client) => {
+    for (const client of clients) {
       client.closed = true;
-      return safeEndClient(client.client);
-    }));
+      void this.end(client.client);
+    }
+    await Promise.all(this.ending);
+  }
+
+  private end(client: Client): Promise<void> {
+    const ending = safeEndClient(client, this.config).finally(() => this.ending.delete(ending));
+    this.ending.add(ending);
+    return ending;
   }
 
   private async createClient(): Promise<ManagedVerticaClient> {

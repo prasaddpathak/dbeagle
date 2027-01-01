@@ -51,6 +51,7 @@ export async function* streamVerticaQuery(options: {
   let settled = false;
   let destroyClient = false;
   let transportPaused = false;
+  let submitted = false;
 
   activeQueries.set(queryId, {
     state,
@@ -123,8 +124,17 @@ export async function* streamVerticaQuery(options: {
       });
     };
 
+    const stoppedError = () => new Error(lifecycle?.timedOut
+      ? formatTimeoutMessage(request.timeoutSeconds)
+      : 'The Vertica query was cancelled.');
+
     const finishWithSuccess = (rawResult: VerticaQueryResult<readonly unknown[]> | readonly VerticaQueryResult<readonly unknown[]>[]) => {
       if (completed) {
+        return;
+      }
+      // A statement that was told to stop can still end normally (SLEEP does).
+      if (managedClient.closed || lifecycle?.cancelled || lifecycle?.timedOut) {
+        finishWithError(stoppedError());
         return;
       }
 
@@ -160,10 +170,15 @@ export async function* streamVerticaQuery(options: {
     lifecycle = createQueryLifecycle(
       request.abortSignal,
       request.timeoutSeconds,
-      async () => cancelQuery(connection, queryId),
+      async () => {
+        const cancelling = cancelQuery(connection, queryId);
+        // The reader is told at once; stopping the statement on the server carries on behind it.
+        if (submitted) finishWithError(stoppedError());
+        await cancelling;
+      },
     );
     // Inside the lifecycle: a cancel or timeout destroys the client, which also ends a silent SET.
-    await applySessionSettings(managedClient.client, state).catch((error: unknown) => {
+    await applySessionSettings(managedClient, state, request.sql).catch((error: unknown) => {
       throw normalizeVerticaError(error, { timeoutSeconds: request.timeoutSeconds, lifecycle });
     });
 
@@ -176,7 +191,8 @@ export async function* streamVerticaQuery(options: {
     });
 
     query.on('row', (row, result) => {
-      if (completed) {
+      // A cancelled statement keeps sending rows until the server has stopped it.
+      if (completed || managedClient.closed) {
         return;
       }
 
@@ -202,13 +218,15 @@ export async function* streamVerticaQuery(options: {
       readyPage = currentPage;
       currentPage = [];
     });
-    query.once('error', (error) => {
+    // Not once: an error event without a listener would end the process.
+    query.on('error', (error) => {
       finishWithError(error);
     });
     query.once('end', (result) => {
       finishWithSuccess(result as VerticaQueryResult<readonly unknown[]> | readonly VerticaQueryResult<readonly unknown[]>[]);
     });
 
+    submitted = true;
     managedClient.client.query(query);
 
     while (true) {
@@ -239,7 +257,7 @@ export async function* streamVerticaQuery(options: {
     }
 
     if (destroyClient && !managedClient.closed) {
-      await state.pool.destroy(managedClient).catch(() => undefined);
+      void state.pool.destroy(managedClient).catch(() => undefined);
     } else {
       state.pool.release(managedClient);
     }
@@ -270,7 +288,7 @@ export async function runBoundedVerticaQuery(options: {
       request.timeoutSeconds,
       async () => cancelQuery(state.connection, queryId),
     );
-    await applySessionSettings(managedClient.client, state);
+    await applySessionSettings(managedClient, state, request.sql);
     const result = await runArrayQuery(managedClient.client, {
       sql: request.sql,
       values: request.values,
@@ -306,7 +324,7 @@ export async function runBoundedVerticaQuery(options: {
     lifecycle?.dispose();
     activeQueries.delete(queryId);
     if (destroyClient && !managedClient.closed) {
-      await state.pool.destroy(managedClient).catch(() => undefined);
+      void state.pool.destroy(managedClient).catch(() => undefined);
     } else {
       state.pool.release(managedClient);
     }
