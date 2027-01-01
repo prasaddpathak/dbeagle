@@ -7,7 +7,7 @@ use napi_derive::napi;
 use serde::Serialize;
 
 use dbeagle_results::types::{ChartRequest, ColumnProfileRequest, IngestPage, ViewOptions};
-use dbeagle_results::{DisposableStore, ResultStoreCore};
+use dbeagle_results::{CellValue, DisposableStore, ResultStoreCore};
 
 fn native_error(error: dbeagle_results::Error) -> Error {
     Error::from_reason(error.to_string())
@@ -30,7 +30,7 @@ impl ResultStore {
     }
 
     fn append_page_impl(&self, payload: Buffer) -> Result<u32> {
-        let page: IngestPage = decode_payload(payload, "appendPage payload")?;
+        let page = decode_page(payload.as_ref())?;
         self.inner
             .write(|store| {
                 store.append_page(page)?;
@@ -192,7 +192,7 @@ impl BenchmarkStore {
     }
 
     pub fn append_page(&mut self, payload: &[u8]) -> Result<u32> {
-        let page: IngestPage = decode_payload(payload, "appendPage payload")?;
+        let page = decode_page(payload)?;
         self.inner.append_page(page).map_err(native_error)?;
         Ok(self.inner.row_count() as u32)
     }
@@ -250,11 +250,18 @@ fn decode_payload<T>(payload: impl AsRef<[u8]>, label: &str) -> Result<T>
 where
     T: serde::de::DeserializeOwned,
 {
-    rmp_serde::from_slice(payload.as_ref()).map_err(|error| {
-        Error::from_reason(format!(
-            "Failed to decode {label} from MessagePack: {error}"
-        ))
-    })
+    rmp_serde::from_slice(payload.as_ref()).map_err(|error| decode_error(label, error))
+}
+
+/// Text borrows from the payload until the store copies it.
+fn decode_page(payload: &[u8]) -> Result<IngestPage<CellValue<'_>>> {
+    rmp_serde::from_slice(payload).map_err(|error| decode_error("appendPage payload", error))
+}
+
+fn decode_error(label: &str, error: rmp_serde::decode::Error) -> Error {
+    Error::from_reason(format!(
+        "Failed to decode {label} from MessagePack: {error}"
+    ))
 }
 
 fn encode_payload_bytes<T>(value: &T) -> Result<Vec<u8>>

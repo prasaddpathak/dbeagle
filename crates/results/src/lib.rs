@@ -6,13 +6,17 @@ use std::collections::HashSet;
 use std::sync::Arc;
 mod error;
 pub mod types;
+pub use cell::CellValue;
 pub use error::{Error, Result};
 pub use handle::DisposableStore;
 use types::{
     ChartRequest, ColumnDefinition, ColumnProfileRequest, ColumnProfileResponse, FilterOperator,
     IngestPage, NullsPosition, PageResponse, SortDirection, ViewOptions,
 };
+mod arena;
+mod cell;
 mod chart;
+mod column;
 mod export;
 mod handle;
 mod profile;
@@ -21,8 +25,7 @@ mod view;
 #[derive(Default)]
 pub struct ResultStoreCore {
     columns: Vec<ColumnDefinition>,
-    data: Vec<Vec<Value>>,
-    row_count: usize,
+    data: column::Table,
     finalized: bool,
     /// Most recently used first; see `VIEW_CACHE_ENTRIES`.
     view_cache: std::sync::Mutex<Vec<(String, Arc<Vec<usize>>)>>,
@@ -34,7 +37,7 @@ struct PreparedFilter {
     column_index: usize,
     operator: FilterOperator,
     value: Option<Value>,
-    in_values: Option<HashSet<Value>>,
+    in_values: Option<HashSet<CellValue<'static>>>,
     regex: Option<Regex>,
     case_sensitive: bool,
 }
@@ -59,13 +62,14 @@ impl ResultStoreCore {
         Self::default()
     }
     pub fn finalize(&mut self) {
+        self.data.seal();
         self.finalized = true;
     }
     pub fn is_finalized(&self) -> bool {
         self.finalized
     }
     pub fn row_count(&self) -> usize {
-        self.row_count
+        self.data.rows()
     }
     pub fn count_rows(&self, options: &ViewOptions) -> Result<usize> {
         Ok(self.build_view_indices(options)?.len())
@@ -87,7 +91,10 @@ impl ResultStoreCore {
     }
 }
 impl ResultStoreCore {
-    pub fn append_page(&mut self, page: IngestPage) -> Result<()> {
+    pub fn append_page<'a, C>(&mut self, page: IngestPage<C>) -> Result<()>
+    where
+        C: Into<CellValue<'a>>,
+    {
         if self.finalized {
             return Err(Error::from_reason(
                 "ResultStore has already been finalized and cannot accept more rows.",
@@ -114,7 +121,7 @@ impl ResultStoreCore {
             }
 
             self.columns = page.columns;
-            self.data = vec![Vec::new(); self.columns.len()];
+            self.data = column::Table::new(self.columns.len());
         } else {
             self.validate_columns(&page.columns)?;
         }
@@ -125,18 +132,7 @@ impl ResultStoreCore {
             .map_err(|_| Error::from_reason("ResultStore view cache lock poisoned"))? = Vec::new();
 
         for row in page.rows {
-            if row.len() != self.columns.len() {
-                return Err(Error::from_reason(format!(
-                    "Row width {} does not match column count {}.",
-                    row.len(),
-                    self.columns.len()
-                )));
-            }
-
-            for (index, value) in row.into_iter().enumerate() {
-                self.data[index].push(value);
-            }
-            self.row_count += 1;
+            self.data.push_row(row.into_iter().map(Into::into));
         }
 
         Ok(())
@@ -181,7 +177,7 @@ impl ResultStoreCore {
             rows,
             offset: start,
             limit: safe_limit,
-            total_rows: self.row_count,
+            total_rows: self.row_count(),
             visible_rows: indices.len(),
             finalized: self.finalized,
         }

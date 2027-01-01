@@ -2,6 +2,7 @@ use std::fs::File;
 use std::io::BufWriter;
 
 use crate::{Error, Result};
+use serde::Serializer;
 use serde_json::{Map, Value};
 
 use crate::types::ViewOptions;
@@ -23,13 +24,11 @@ impl ResultStoreCore {
             .map_err(|error| Error::from_reason(format!("Failed to write CSV header: {error}")))?;
 
         for row_index in indices.iter() {
-            let record = self
-                .materialize_row(*row_index)
-                .into_iter()
-                .map(|value| value_to_string(&value))
+            let cells = (0..self.data.width())
+                .map(|column| self.data.get(column, *row_index))
                 .collect::<Vec<_>>();
             csv_writer
-                .write_record(record)
+                .write_record(cells.iter().map(|cell| value_to_string(cell).into_owned()))
                 .map_err(|error| Error::from_reason(format!("Failed to write CSV row: {error}")))?;
         }
 
@@ -44,22 +43,20 @@ impl ResultStoreCore {
         let file = File::create(path).map_err(|error| {
             Error::from_reason(format!("Failed to create JSON file '{path}': {error}"))
         })?;
-        let writer = BufWriter::new(file);
-        let rows = indices
-            .iter()
-            .map(|row_index| {
-                let mut object = Map::with_capacity(self.columns.len());
-                for (column_index, column) in self.columns.iter().enumerate() {
-                    object.insert(
-                        column.name.clone(),
-                        self.get_cell_value(column_index, *row_index).clone(),
-                    );
-                }
-                Value::Object(object)
-            })
-            .collect::<Vec<_>>();
+        // One row at a time: collecting them all would hold the result twice.
+        let rows = indices.iter().map(|row_index| {
+            let mut object = Map::with_capacity(self.columns.len());
+            for (column_index, column) in self.columns.iter().enumerate() {
+                object.insert(
+                    column.name.clone(),
+                    self.get_cell_value(column_index, *row_index).into_value(),
+                );
+            }
+            Value::Object(object)
+        });
 
-        serde_json::to_writer(writer, &rows)
+        serde_json::Serializer::new(BufWriter::new(file))
+            .collect_seq(rows)
             .map_err(|error| Error::from_reason(format!("Failed to write JSON export: {error}")))?;
         Ok(indices.len())
     }

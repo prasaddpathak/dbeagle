@@ -1,10 +1,10 @@
+use std::borrow::Cow;
 use std::collections::HashMap;
 
-use serde_json::Value;
-
 use crate::types::{ColumnProfileRequest, ColumnProfileResponse, ColumnValueCount};
-use crate::Result;
+use crate::{CellValue, Result};
 
+use super::view::value_to_string;
 use super::ResultStoreCore;
 
 impl ResultStoreCore {
@@ -21,7 +21,7 @@ impl ResultStoreCore {
         if self.numeric_column(column_index) {
             let (minimum, maximum) = self.numeric_range(column_index, &indices);
             return Ok(ColumnProfileResponse {
-                total_rows: self.row_count,
+                total_rows: self.row_count(),
                 visible_rows: indices.len(),
                 column_index,
                 distinct_values: 0,
@@ -32,39 +32,32 @@ impl ResultStoreCore {
             });
         }
 
-        let mut counts: HashMap<Value, usize> = HashMap::new();
+        let mut counts: HashMap<CellValue<'_>, usize> = HashMap::new();
         for row_index in indices.iter() {
-            let value = self.get_cell_value(column_index, *row_index);
-            counts
-                .entry(value.clone())
-                .and_modify(|count| *count += 1)
-                .or_insert(1);
+            *counts
+                .entry(self.get_cell_value(column_index, *row_index))
+                .or_insert(0) += 1;
         }
 
         let distinct_values = counts.len();
-        let mut values = counts
+        let mut counted = counts.into_iter().collect::<Vec<_>>();
+        counted.sort_by(|(left, left_count), (right, right_count)| {
+            right_count
+                .cmp(left_count)
+                .then_with(|| label(left).cmp(&label(right)))
+        });
+        counted.truncate(request.limit.clamp(1, 500));
+        let values = counted
             .into_iter()
             .map(|(value, count)| ColumnValueCount {
-                label: if value.is_null() {
-                    "NULL".to_owned()
-                } else {
-                    super::view::value_to_string(&value)
-                },
-                value,
+                label: label(&value).into_owned(),
+                value: value.into_value(),
                 count,
             })
             .collect::<Vec<_>>();
-        values.sort_by(|left, right| {
-            right
-                .count
-                .cmp(&left.count)
-                .then_with(|| left.label.cmp(&right.label))
-        });
-        let limit = request.limit.clamp(1, 500);
-        values.truncate(limit);
 
         Ok(ColumnProfileResponse {
-            total_rows: self.row_count,
+            total_rows: self.row_count(),
             visible_rows: indices.len(),
             column_index,
             distinct_values,
@@ -73,5 +66,12 @@ impl ResultStoreCore {
             minimum: None,
             maximum: None,
         })
+    }
+}
+
+fn label<'a>(value: &'a CellValue<'_>) -> Cow<'a, str> {
+    match value {
+        CellValue::Null => Cow::Borrowed("NULL"),
+        _ => value_to_string(value),
     }
 }

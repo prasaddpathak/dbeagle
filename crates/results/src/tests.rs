@@ -414,8 +414,12 @@ fn sorting_matches_a_compare_values_sort_for_every_criterion() {
                         unreachable!()
                     };
                     let (a, b) = (&rows[left][column], &rows[right][column]);
-                    let ordering =
-                        crate::view::compare_values(a, b, criterion.nulls, numeric_strings);
+                    let ordering = crate::view::compare_values(
+                        &a.into(),
+                        &b.into(),
+                        criterion.nulls,
+                        numeric_strings,
+                    );
                     if ordering.is_ne() {
                         return match criterion.direction {
                             SortDirection::Desc if !a.is_null() && !b.is_null() => {

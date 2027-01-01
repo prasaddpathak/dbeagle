@@ -11,11 +11,11 @@ pub struct ColumnDefinition {
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct IngestPage {
+pub struct IngestPage<C = Value> {
     #[serde(default)]
     pub columns: Vec<ColumnDefinition>,
-    #[serde(default)]
-    pub rows: Vec<Vec<Value>>,
+    #[serde(default = "Vec::new")]
+    pub rows: Vec<Vec<C>>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
