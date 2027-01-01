@@ -1,4 +1,5 @@
-//! Bytes the store holds per cell. Run one case per process:
+//! Memory the store takes per cell: the process footprint, which includes what the
+//! store maps itself on macOS, and the heap. Run one case per process:
 //! `cargo test --release -p dbeagle_results --test memory -- --ignored --nocapture wide_1k`
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
@@ -37,30 +38,6 @@ unsafe impl GlobalAlloc for Counting {
 
 #[global_allocator]
 static ALLOCATOR: Counting = Counting;
-
-#[cfg(target_os = "macos")]
-fn zone_bytes() -> (usize, usize) {
-    #[repr(C)]
-    #[derive(Default)]
-    struct Statistics {
-        blocks_in_use: u32,
-        size_in_use: usize,
-        max_size_in_use: usize,
-        size_allocated: usize,
-    }
-    extern "C" {
-        fn malloc_zone_statistics(zone: *mut std::ffi::c_void, stats: *mut Statistics);
-    }
-    let mut stats = Statistics::default();
-    // SAFETY: a null zone means every zone, and `stats` matches malloc_statistics_t.
-    unsafe { malloc_zone_statistics(std::ptr::null_mut(), &mut stats) };
-    (stats.size_in_use, stats.size_allocated)
-}
-
-#[cfg(not(target_os = "macos"))]
-fn zone_bytes() -> (usize, usize) {
-    (0, 0)
-}
 
 /// The process's physical footprint, which also counts memory the store maps itself.
 #[cfg(target_os = "macos")]
@@ -123,8 +100,7 @@ fn measure(
     row: impl Fn(usize) -> Vec<Value>,
 ) {
     let width = header.len();
-    let (live, blocks, (in_use, allocated)) =
-        (LIVE.load(Relaxed), BLOCKS.load(Relaxed), zone_bytes());
+    let (live, blocks) = (LIVE.load(Relaxed), BLOCKS.load(Relaxed));
     PEAK.store(live, Relaxed);
     let before = footprint();
     let mut store = ResultStoreCore::new();
@@ -141,20 +117,17 @@ fn measure(
             .unwrap();
     }
     store.finalize();
-    let (now_in_use, now_allocated) = zone_bytes();
     let held = LIVE.load(Relaxed) - live;
     let taken = footprint().saturating_sub(before);
     let mb = |bytes: usize| bytes as f64 / (1 << 20) as f64;
     println!(
-        "{name}: rows {total} json {:.1} MB | held {:.1} MB ({:.1} B/cell) in {} blocks | peak {:.1} MB | footprint +{:.1} | zones +{:.1} in use, +{:.1} allocated",
+        "{name}: rows {total} json {:.1} MB | footprint +{:.1} MB ({:.1} B/cell) | heap +{:.1} MB in {} blocks, peak {:.1} MB",
         mb(json_bytes.0),
+        mb(taken),
+        taken as f64 / (total * width) as f64,
         mb(held),
-        held as f64 / (total * width) as f64,
         BLOCKS.load(Relaxed) - blocks,
         mb(PEAK.load(Relaxed) - live),
-        mb(taken),
-        mb(now_in_use.saturating_sub(in_use)),
-        mb(now_allocated.saturating_sub(allocated)),
     );
     drop(store);
     println!(
