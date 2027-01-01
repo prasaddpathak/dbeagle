@@ -6,14 +6,20 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## Unreleased
 
+## [0.3.0] - 2027-01-01
+
 ### Added
 
+- added a server-side cancel for Vertica and Trino, and for MySQL when a query times out, so stopped queries no longer keep running on the database
 - added the standalone CLI, read-only MCP server, supervised runtime protocol, and portable runtime archives
 - extracted reusable Rust result storage and SQL parsing crates
 - added `sql.suggest` and `metadata.invalidate` to the private runtime protocol: suggestions answer from a per-connection metadata cache and load only what the SQL engine reports missing, in the background (needs a parser bundle with the suggestion engine; not available to MCP)
 
 ### Changed
 
+- made 100,000-row results load 1.5 to 3.4 times faster on PostgreSQL, MySQL, SQL Server, Vertica and Trino on a local server by encoding each page once; rows can be paged sooner while the query is still running, and Trino also reads one page ahead and uses no compression on a local server
+- dates and timestamps are shown exactly as the database writes them, including microseconds; filters saved against the old form need updating
+- column types now carry the database's own type names for MySQL, SQL Server and Vertica
 - made sorting large results faster by parsing each sort key once, and made numeric column min/max parallel
 - kept the four most recently used sorted or filtered views of each result (at most 24 MiB of row indices, always at least one), so switching sorts or paging after a column profile no longer re-sorts
 - freed a result's native memory as soon as it is released, expires or the runtime shuts down, instead of waiting for JavaScript garbage collection
@@ -24,6 +30,17 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- a MySQL server error or timeout, even a mistyped table name, no longer ends the runtime process
+- running several SELECT statements together on Vertica reports an error instead of ending the runtime process
+- PostgreSQL and MySQL dates no longer show the previous day in time zones ahead of UTC
+- MySQL statements that return no rows are no longer reported as failed after they were saved
+- decimal columns sort and filter as numbers on MySQL and Vertica, and can be charted
+- range filters no longer keep NULL rows
+- 64-bit integers, decimals and money values are no longer rounded
+- a Trino result of exactly the row limit is no longer marked as truncated, and a trailing semicolon is accepted
+- column suggestions appear for table names typed in any capitalisation
+- the query after a truncated PostgreSQL or MySQL result no longer waits for a new connection
+- SQL parser errors show their message
 - stop cancelled work before submitting SQL, prevent delayed cancellations reaching another borrower and keep PostgreSQL reads within the row limit plus one
 - discard pending suggestions when a connection profile changes and offer NOT after IS
 - dispose results once even when releases overlap and reject new stores during shutdown
