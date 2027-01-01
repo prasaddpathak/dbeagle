@@ -399,8 +399,12 @@ export class SuggestionService {
       }
     }
     if (!live()) return;
-    this.host.parser().suggest_apply_metadata!(cache.profile.id, JSON.stringify(ops));
-    cache.applied = true;
+    // The engine matches names without case. No columns usually means a misspelt or differently cased name,
+    // and applying that would hide the columns of the real table; the entry below still stops a second query.
+    if (scope.kind !== 'columns' || count > 0) {
+      this.host.parser().suggest_apply_metadata!(cache.profile.id, JSON.stringify(ops));
+      cache.applied = true;
+    }
     cache.entries.set(keyOf(scope), { scope, loadedAt: Date.now(), cut: count >= METADATA_ROW_LIMIT });
   }
 }

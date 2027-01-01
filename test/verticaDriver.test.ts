@@ -428,7 +428,7 @@ describe('VerticaDriver', () => {
           rows: [['orders', 'table'], ['orders_view', 'view']],
         },
         {
-          expectedText: 'FROM v_catalog.columns WHERE table_schema = ? AND is_system_table = false',
+          expectedText: 'FROM v_catalog.columns WHERE LOWER(table_schema) = LOWER(?) AND is_system_table = false',
           expectedValues: ['demo'],
           fields: [
             { name: 'table_name' },
@@ -442,7 +442,7 @@ describe('VerticaDriver', () => {
           ],
         },
         {
-          expectedText: 'FROM v_catalog.columns WHERE table_schema = ? AND table_name = ?',
+          expectedText: 'FROM v_catalog.columns WHERE LOWER(table_schema) = LOWER(?) AND LOWER(table_name) = LOWER(?)',
           expectedValues: ['demo', 'orders'],
           fields: [{ name: 'column_name' }, { name: 'data_type' }, { name: 'is_nullable' }],
           rows: [['order_id', 'int', 'f'], ['customer_name', 'varchar', 't']],

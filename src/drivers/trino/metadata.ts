@@ -67,7 +67,7 @@ export async function loadTables(
       connection,
       `SELECT table_name, table_type ` +
         `FROM ${escapeSqlIdentifier(catalog)}.information_schema.tables ` +
-        `WHERE table_schema = '${escapeSqlString(schema)}' ` +
+        `WHERE table_schema = '${escapeSqlString(schema.toLowerCase())}' ` +
         `ORDER BY table_name`,
     ),
   );
@@ -99,8 +99,8 @@ export async function loadColumns(
       connection,
       `SELECT column_name, data_type, is_nullable ` +
         `FROM ${escapeSqlIdentifier(catalog)}.information_schema.columns ` +
-        `WHERE table_schema = '${escapeSqlString(schema)}' ` +
-        `AND table_name = '${escapeSqlString(table)}' ` +
+        `WHERE table_schema = '${escapeSqlString(schema.toLowerCase())}' ` +
+        `AND table_name = '${escapeSqlString(table.toLowerCase())}' ` +
         `ORDER BY ordinal_position`,
     ),
   );
@@ -136,7 +136,7 @@ export async function loadSchemaColumns(
       connection,
       `SELECT table_name, column_name, data_type, is_nullable ` +
         `FROM ${escapeSqlIdentifier(catalog)}.information_schema.columns ` +
-        `WHERE table_schema = '${escapeSqlString(schema)}' ` +
+        `WHERE table_schema = '${escapeSqlString(schema.toLowerCase())}' ` +
         `ORDER BY table_name, ordinal_position`,
     ),
   );

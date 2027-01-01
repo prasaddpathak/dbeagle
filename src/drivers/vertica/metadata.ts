@@ -69,13 +69,13 @@ export async function getVerticaTables(
         'FROM (' +
         "  SELECT table_name, 'table' AS relation_type " +
         '  FROM v_catalog.tables ' +
-        '  WHERE table_schema = ? ' +
+        '  WHERE LOWER(table_schema) = LOWER(?) ' +
         '  AND is_system_table = false ' +
         '  AND is_temp_table = false ' +
         '  UNION ALL ' +
         "  SELECT table_name, 'view' AS relation_type " +
         '  FROM v_catalog.views ' +
-        '  WHERE table_schema = ? ' +
+        '  WHERE LOWER(table_schema) = LOWER(?) ' +
         '  AND is_system_view = false' +
         ') relations ' +
         'ORDER BY table_name',
@@ -116,7 +116,7 @@ export async function getVerticaSchemaColumns(
       state.connection,
       'SELECT table_name, column_name, data_type, is_nullable ' +
         'FROM v_catalog.columns ' +
-        'WHERE table_schema = ? ' +
+        'WHERE LOWER(table_schema) = LOWER(?) ' +
         'AND is_system_table = false ' +
         'ORDER BY table_name, ordinal_position',
       [schema],
@@ -161,8 +161,8 @@ export async function getVerticaColumns(
       state.connection,
       'SELECT column_name, data_type, is_nullable ' +
         'FROM v_catalog.columns ' +
-        'WHERE table_schema = ? ' +
-        'AND table_name = ? ' +
+        'WHERE LOWER(table_schema) = LOWER(?) ' +
+        'AND LOWER(table_name) = LOWER(?) ' +
         'AND is_system_table = false ' +
         'ORDER BY ordinal_position',
       [schema, table],
