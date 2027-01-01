@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import './cli/allocator';
 import { readFile, access } from 'node:fs/promises';
 import path from 'node:path';
 import { parseArgs } from 'node:util';

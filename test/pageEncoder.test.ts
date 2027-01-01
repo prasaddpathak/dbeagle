@@ -1,7 +1,7 @@
 import { decode, encode } from '@msgpack/msgpack';
 import { describe, expect, it } from 'vitest';
 
-import { encodePage } from '../src/native/pageEncoder';
+import { encodePage, trimEncodeBuffer } from '../src/native/pageEncoder';
 import { normalizeNativePayload } from '../src/native/serialization';
 
 const columns = [{ name: 'a', type: 'text' }, { name: 'b' }];
@@ -45,5 +45,13 @@ describe('encodePage', () => {
   it('keeps working after a page too large for the reused buffer', () => {
     check(Array.from({ length: 60 }, (_, index) => [index, 'w'.repeat(100_000)]));
     check([[1, 'after']]);
+  });
+
+  it('reuses a grown buffer until it is trimmed', () => {
+    const wide = Array.from({ length: 60 }, () => ['w'.repeat(100_000)]);
+    const first = encodePage({ columns, rows: wide }).payload.buffer;
+    expect(encodePage({ columns, rows: wide }).payload.buffer).toBe(first);
+    trimEncodeBuffer();
+    expect(encodePage({ columns, rows: [[1]] }).payload.buffer.byteLength).toBe(1024 * 1024);
   });
 });

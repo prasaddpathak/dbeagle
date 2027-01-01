@@ -11,13 +11,14 @@ import { TrinoDriver } from '../drivers/trinoDriver';
 import type { ConnectionConfig, DatabaseConnection, DatabaseDriver } from '../drivers/interfaces';
 import { isConnectionDriverId } from '../types/connections';
 import type { NativeBinding, NativeResultStoreApi, NativeViewOptions } from '../native/types';
-import { encodePage } from '../native/pageEncoder';
+import { encodePage, trimEncodeBuffer } from '../native/pageEncoder';
 import type { SqlDialect } from '../sql/types';
 import { SuggestionService } from './suggestions';
 import { checkReadOnly, completeSql, formatSql, loadRuntimeNative, loadRuntimeParser, splitSql, type RuntimeParser } from './bindings';
 import { DEFAULT_MAX_ROWS, DEFAULT_PAGE_SIZE, RUNTIME_PROTOCOL_VERSION, type ConnectionProfile, type QueryStatus, type SecretProvider, type SecretReference } from './contracts';
 import { SystemSecretProvider } from './secrets';
 import { settlesWithin } from '../drivers/deadlines';
+import { collectGarbage } from './memory';
 
 /** How long query.cancel waits for the driver before answering; the cancel carries on behind it. */
 const CANCEL_WAIT_MS = 1_000;
@@ -26,11 +27,17 @@ const ABANDON_MS = 4_000;
 /** Longest a query stores pages before it lets other requests run. */
 const YIELD_MS = 10;
 const MAX_RESULT_BYTES = 256 * 1024 * 1024;
+/** JSON bytes of rows stored or released since the last trim that make another one worth its pause. */
+const TRIM_AFTER_BYTES = 32 * 1024 * 1024;
+/** How long no request or query may have run before a trim. */
+const TRIM_IDLE_MS = 500;
 
 export interface RuntimeOptions {
   root?: string; rootPath?: string; dataDir?: string; mode?: 'human' | 'agent'; registry?: DriverRegistry;
   native?: NativeBinding; parser?: RuntimeParser; secrets?: SecretProvider;
   resultTtlMs?: number; shutdownTimeoutMs?: number; maxConcurrentQueries?: number; maxRetainedResults?: number; maxResultBytes?: number;
+  /** Frees memory the process no longer needs. Only called while idle. */
+  trimMemory?: () => void;
 }
 interface QueryState {
   status: QueryStatus; store: NativeResultStoreApi; abort: AbortController;
@@ -102,6 +109,9 @@ export class DBeagleRuntime {
   private parser?: RuntimeParser;
   private disposed = false;
   private expiryTimer?: NodeJS.Timeout;
+  private trimTimer?: NodeJS.Timeout;
+  private untrimmedBytes = 0;
+  private requests = 0;
   constructor(private readonly options: RuntimeOptions = {}) {
     this.root = options.root ?? options.rootPath ?? path.resolve(__dirname, '../..');
     this.dataDir = options.dataDir ?? process.env.DBEAGLE_DATA_DIR ?? process.env.DBEAGLE_HOME ?? path.join(homedir(), '.dbeagle');
@@ -248,7 +258,11 @@ export class DBeagleRuntime {
     // Release, expiry and shutdown may all resume with the same completed result.
     if (!this.queries.delete(state.status.queryId)) return;
     if (!this.queries.size) this.stopExpiryTimer();
-    const free = () => state.store.dispose?.();
+    const free = () => {
+      state.store.dispose?.();
+      this.untrimmedBytes += state.bytes;
+      this.scheduleTrim();
+    };
     if (state.active) void state.task?.then(free, free); else free();
   }
   private get resultTtlMs(): number { return this.options.resultTtlMs ?? 30 * 60 * 1000; }
@@ -274,7 +288,25 @@ export class DBeagleRuntime {
     state.abort.abort();
     if (state.driverQueryId && state.connection) await waitBriefly(this.registry.get(state.connection.driver)?.cancel(state.connection, state.driverQueryId), CANCEL_WAIT_MS);
   }
+  /** (Re)starts the idle period before a trim, if enough has piled up to be worth one. */
+  private scheduleTrim(): void {
+    clearTimeout(this.trimTimer);
+    if (this.disposed || this.untrimmedBytes < TRIM_AFTER_BYTES) return;
+    this.trimTimer = setTimeout(() => {
+      // Whatever is still running schedules the trim again when it ends.
+      if (this.requests || [...this.queries.values()].some(q => q.active)) return;
+      this.untrimmedBytes = 0;
+      (this.options.trimMemory ?? (() => { collectGarbage(); this.native?.trimMemory?.(); }))();
+    }, TRIM_IDLE_MS);
+    this.trimTimer.unref();
+  }
   async invoke(method: string, params: unknown = {}): Promise<unknown> {
+    this.requests += 1;
+    clearTimeout(this.trimTimer);
+    try { return await this.handle(method, params); }
+    finally { this.requests -= 1; this.scheduleTrim(); }
+  }
+  private async handle(method: string, params: unknown): Promise<unknown> {
     if (this.disposed) throw new Error('Runtime disposed.');
     this.expireResults();
     const p = object(params);
@@ -472,6 +504,7 @@ export class DBeagleRuntime {
           if (totalBytes + bytes > maxBytes) throw new Error('Result memory quota reached. Release results or reduce maxRows.');
           if (page.columns.length > 0 || rows.length > 0) prepared.append();
           state.bytes += bytes;
+          this.untrimmedBytes += bytes;
           state.status = { ...state.status, rowCount: state.store.rowCount(), stats: page.stats ?? state.status.stats };
           if (rows.length < page.rows.length || (state.store.rowCount() >= maxRows && !page.isLast)) {
             state.status = { ...state.status, truncated: true };
@@ -505,6 +538,7 @@ export class DBeagleRuntime {
     } finally {
       if (state.status.cancellationRequested) state.status = { ...state.status, status: 'cancelled', completedAt: new Date().toISOString(), error: state.status.cancelReason === 'timeout' ? 'Query timed out. Cancellation was requested; transaction rollback is not guaranteed.' : 'Query cancelled. Transaction rollback is not guaranteed.' };
       state.active = false; clearTimeout(timer); connecting.dispose(); stalled.dispose(); state.store.finalize();
+      trimEncodeBuffer(); this.scheduleTrim();
     }
   }
   async dispose(): Promise<void> {
@@ -519,6 +553,7 @@ export class DBeagleRuntime {
     await Promise.race([cleanup, new Promise<void>(resolve => { timer = setTimeout(resolve, this.options.shutdownTimeoutMs ?? 5000); })]);
     if (timer) clearTimeout(timer);
     this.stopExpiryTimer();
+    clearTimeout(this.trimTimer);
     for (const state of this.queries.values()) this.discard(state);
     this.connections.clear(); this.connectionSignatures.clear(); this.sessions.clear();
   }

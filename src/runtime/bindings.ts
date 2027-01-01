@@ -42,7 +42,7 @@ export function loadRuntimeNative(root: string): NativeBinding {
   const native = requireNative(file) as NativeModule;
   native.configureNativeThreads();
   const pack = (value: unknown): Buffer => Buffer.from(encode(normalizeNativePayload(value)));
-  return { createResultStore: () => {
+  return { trimMemory: () => native.trimMemory?.(), createResultStore: () => {
     const store = new native.ResultStore();
     return {
       appendPage: page => store.appendPage(encodePage(page).payload),

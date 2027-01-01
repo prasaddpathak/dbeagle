@@ -1,6 +1,6 @@
 import { decode, encode } from '@msgpack/msgpack';
 import { loadNativeModule } from './module';
-import { encodePage } from './pageEncoder';
+import { encodePage, trimEncodeBuffer } from './pageEncoder';
 import { normalizeNativePayload } from './serialization';
 import type {
   NativeBinding,
@@ -50,7 +50,9 @@ export class NativeResultStore implements NativeResultStoreContract {
   }
 
   public appendPage(page: NativeResultPageInput): number {
-    return this.binding.appendPage(encodePage(page).payload);
+    const count = this.binding.appendPage(encodePage(page).payload);
+    trimEncodeBuffer();
+    return count;
   }
 
   public finalize(): void {

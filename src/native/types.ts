@@ -113,6 +113,7 @@ export interface NativeChartResponse {
 }
 
 export interface NativeBinding {
+  trimMemory?(): void;
   readonly createResultStore: () => NativeResultStoreApi;
 }
 
@@ -133,6 +134,8 @@ export interface NativeResultStoreBinding {
 
 export interface NativeModule {
   configureNativeThreads(threadCount?: number): void;
+  /** Missing from older native modules. */
+  trimMemory?(): void;
   ResultStore: new () => NativeResultStoreBinding;
 }
 
