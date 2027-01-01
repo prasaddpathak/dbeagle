@@ -173,7 +173,7 @@ describe('exact SQL Server values', () => {
     const { version } = JSON.parse(readFileSync('node_modules/tedious/package.json', 'utf8')) as { version: string };
     // On a tedious upgrade: check value-parser/readValue and the row parsers, rerun this file and the live
     // comparison with sqlcmd, then update the version here.
-    expect(version).toBe('19.2.1');
+    expect(version).toBe('20.6.0');
   });
 
   it.each([1, 7, 4096])('decodes rows arriving in %i-byte chunks', async (chunkSize) => {

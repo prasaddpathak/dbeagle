@@ -27,6 +27,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - kept this repository focused on the free MIT-licensed CLI, MCP server, VS Code extension, and shared runtime
 - moved the commercial Tauri desktop product and its release workflow to `prasaddpathak/dbeagle-app`
 - PostgreSQL results now arrive far faster over slow networks: the first read is one page, later reads grow to about 4 MiB (at most 10,000 rows) instead of one page per round trip; page order, row limits, truncation and the result memory quota are unchanged
+- the VS Code extension now needs VS Code 1.101 or later, because the updated SQL Server library needs Node 22
+
+### Security
+
+- updated the MySQL, SQL Server, MCP, HTTP and validation libraries to versions without known vulnerabilities, including a MySQL SQL injection under `NO_BACKSLASH_ESCAPES`
 
 ### Fixed
 
