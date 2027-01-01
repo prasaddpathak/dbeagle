@@ -9,6 +9,7 @@ import {
   DEFAULT_MSSQL_TRUST_SERVER_CERTIFICATE,
 } from '../../types/connections';
 import { CANCEL_GRACE_MS } from '../deadlines';
+import { installExactValueParsing } from './exactValues';
 import type {
   QueryResult,
   QueryRow,
@@ -26,6 +27,8 @@ import {
   type MssqlHealthCheckResult,
   type TediousColumnMetadata,
 } from './shared';
+
+installExactValueParsing();
 
 function buildTediousConfig(config: MssqlConnectionConfig): ConnectionConfiguration {
   const timeoutMs = toTimeoutMs(config.settings.timeoutSeconds);
