@@ -9,6 +9,17 @@ import { rowBytes } from '../postgres/batches';
  */
 export const PAGE_BYTES = 256 * 1024;
 
+/** Roughly the row data a page holds on to. Numbers and nulls are left out: the row limit bounds those. */
+export function rowWeight(row: QueryRow): number {
+  let weight = 0;
+  for (let index = 0; index < row.length; index += 1) {
+    const value = row[index];
+    if (typeof value === 'string') weight += value.length;
+    else if (typeof value === 'object' && value !== null) weight += rowBytes([value]);
+  }
+  return weight;
+}
+
 interface PausableConnection {
   pause(): void;
   resume(): void;
@@ -47,7 +58,7 @@ export class MySqlRowPages {
         return;
       }
       this.rows.push(row);
-      this.bytes += rowBytes(row);
+      this.bytes += rowWeight(row);
       if (this.full.length > 0) {
         this.notify();
         if (!this.paused && (this.full.length > 1 || this.fullBytes + this.bytes > 2 * PAGE_BYTES)) {

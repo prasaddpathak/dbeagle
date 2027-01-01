@@ -29,13 +29,7 @@ import {
   applySessionSettings,
   runArrayQuery,
 } from './runtime';
-import { rowBytes } from '../postgres/batches';
-
-/**
- * A page also ends at about this much row data. Wide rows in 100-row pages live long enough to swell the
- * heap and every buffer downstream: 10 MB pages cost some 200 MB more than these.
- */
-const PAGE_BYTES = 256 * 1024;
+import { PAGE_BYTES, rowWeight } from '../mysql/rows';
 
 export async function* streamVerticaQuery(options: {
   readonly state: VerticaRuntimeState;
@@ -217,7 +211,7 @@ export async function* streamVerticaQuery(options: {
 
       const values = toQueryRow(row);
       currentPage.push(values);
-      currentBytes += rowBytes(values);
+      currentBytes += rowWeight(values);
 
       if (currentPage.length < request.pageSize && currentBytes < PAGE_BYTES) {
         return;
