@@ -138,6 +138,11 @@ export interface NativeModule {
 
 export interface NativeResultStoreApi {
   appendPage(page: NativeResultPageInput): number;
+  /**
+   * Encodes a page once and reports its rows' size as JSON, so a quota can refuse it before it is stored.
+   * Call `append` at once: the encoded page is only good until the next one is prepared.
+   */
+  preparePage?(page: NativeResultPageInput): { readonly jsonBytes: number; append(): number };
   finalize(): void;
   isFinalized(): boolean;
   rowCount(): number;

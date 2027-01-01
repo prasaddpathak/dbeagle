@@ -11,6 +11,7 @@ import { TrinoDriver } from '../drivers/trinoDriver';
 import type { ConnectionConfig, DatabaseConnection, DatabaseDriver } from '../drivers/interfaces';
 import { isConnectionDriverId } from '../types/connections';
 import type { NativeBinding, NativeResultStoreApi, NativeViewOptions } from '../native/types';
+import { encodePage } from '../native/pageEncoder';
 import type { SqlDialect } from '../sql/types';
 import { SuggestionService } from './suggestions';
 import { checkReadOnly, completeSql, formatSql, loadRuntimeNative, loadRuntimeParser, splitSql, type RuntimeParser } from './bindings';
@@ -22,6 +23,8 @@ import { settlesWithin } from '../drivers/deadlines';
 const CANCEL_WAIT_MS = 1_000;
 /** How long an aborted query waits for its driver before the runtime stops waiting. Longer than the drivers' own grace. */
 const ABANDON_MS = 4_000;
+/** Longest a query stores pages before it lets other requests run. */
+const YIELD_MS = 10;
 const MAX_RESULT_BYTES = 256 * 1024 * 1024;
 
 export interface RuntimeOptions {
@@ -450,6 +453,7 @@ export class DBeagleRuntime {
       const maxBytes = this.options.maxResultBytes ?? MAX_RESULT_BYTES;
       const pages = this.driver(profile).stream(state.connection, { kind: 'stream', sql, pageSize, timeoutSeconds, abortSignal: state.abort.signal, maxRows, maxBytes })[Symbol.asyncIterator]();
       let pending = false;
+      let yieldedAt = performance.now();
       try {
         while (true) {
           pending = true;
@@ -460,16 +464,25 @@ export class DBeagleRuntime {
           state.driverQueryId = page.queryId ?? state.driverQueryId;
           if (state.abort.signal.aborted) break;
           const rows = page.rows.slice(0, maxRows - state.store.rowCount());
-          const bytes = Buffer.byteLength(JSON.stringify(rows, (_, value: unknown) => typeof value === 'bigint' ? value.toString() : value));
+          const input = { columns: page.columns, rows };
+          const prepared = state.store.preparePage?.(input)
+            ?? { jsonBytes: encodePage(input).jsonBytes, append: () => state.store.appendPage(input) };
+          const bytes = prepared.jsonBytes;
           const totalBytes = [...this.queries.values()].reduce((sum, q) => sum + q.bytes, 0);
           if (totalBytes + bytes > maxBytes) throw new Error('Result memory quota reached. Release results or reduce maxRows.');
-          if (page.columns.length > 0 || rows.length > 0) state.store.appendPage({ columns: page.columns, rows }); state.bytes += bytes;
+          if (page.columns.length > 0 || rows.length > 0) prepared.append();
+          state.bytes += bytes;
           state.status = { ...state.status, rowCount: state.store.rowCount(), stats: page.stats ?? state.status.stats };
           if (rows.length < page.rows.length || (state.store.rowCount() >= maxRows && !page.isLast)) {
             state.status = { ...state.status, truncated: true };
             state.abort.abort();
             if (state.driverQueryId) await waitBriefly(this.driver(profile).cancel(state.connection, state.driverQueryId), CANCEL_WAIT_MS);
             break;
+          }
+          // Rows a driver has already buffered arrive without a turn of the event loop, stalling other tabs.
+          if (performance.now() - yieldedAt >= YIELD_MS) {
+            await new Promise<void>(resolve => setImmediate(resolve));
+            yieldedAt = performance.now();
           }
         }
       } finally {

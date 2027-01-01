@@ -2,6 +2,7 @@ import { existsSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import path from 'node:path';
 import { encode, decode } from '@msgpack/msgpack';
+import { encodePage } from '../native/pageEncoder';
 import { normalizeNativePayload } from '../native/serialization';
 import type { NativeBinding, NativeModule } from '../native/types';
 import type { ReadOnlyCheckResult, FormatSqlResult, SqlDialect, SqlCompletionResult, SqlSplitStatement } from '../sql/types';
@@ -44,7 +45,9 @@ export function loadRuntimeNative(root: string): NativeBinding {
   return { createResultStore: () => {
     const store = new native.ResultStore();
     return {
-      appendPage: page => store.appendPage(pack(page)), finalize: () => store.finalizeStore(),
+      appendPage: page => store.appendPage(encodePage(page).payload),
+      preparePage: page => { const { payload, jsonBytes } = encodePage(page); return { jsonBytes, append: () => store.appendPage(payload) }; },
+      finalize: () => store.finalizeStore(),
       isFinalized: () => store.isFinalized(), rowCount: () => store.rowCount(),
       countRows: options => store.countRows(options ? pack(options) : undefined),
       getPage: (offset, limit, options) => decode(store.getPage(offset, limit, options ? pack(options) : undefined)) as ReturnType<import('../native/types').NativeResultStoreApi['getPage']>,
