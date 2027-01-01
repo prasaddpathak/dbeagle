@@ -3,7 +3,7 @@ import { DatabaseError } from 'pg';
 import type { PostgresPoolClient } from './shared';
 
 interface DestroyableClient {
-  readonly connection?: { readonly stream?: { destroy(): void } };
+  readonly connection?: { readonly stream?: { destroy(): void; pause?(): void; resume?(): void } };
 }
 
 export function destroyPostgresSocket(client: unknown): void {
@@ -74,6 +74,15 @@ export class PostgresClientGuard {
     this.abandoned ||= !this.failure;
     this.fail(reason);
     destroyPostgresSocket(this.client);
+  }
+
+  /** Stops reading the socket; bytes already read are still delivered. */
+  pause(): void {
+    (this.client as DestroyableClient).connection?.stream?.pause?.();
+  }
+
+  resume(): void {
+    (this.client as DestroyableClient).connection?.stream?.resume?.();
   }
 
   /** Returns a healthy client to the pool; a broken one is released with the error so the pool discards it. */

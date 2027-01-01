@@ -109,6 +109,7 @@ class MockCursor<Row = unknown> extends EventEmitter {
     }
 
     const rows = [...(this.batches.shift() ?? [])] as Row[];
+    for (const row of rows) this.emit('row', row, { fields: this.fields });
     callback(undefined, rows, { fields: this.fields });
     return undefined;
   }

@@ -30,10 +30,10 @@ import {
 import { CLOSE_DEADLINE_MS, settlesWithin } from '../deadlines';
 import { PostgresClientGuard } from './guard';
 import { clampFetchSize, nextFetchSize, rowBytes, type BatchSize } from './batches';
+import { RowQueue } from './rows';
 
 interface Batch extends BatchSize {
   readonly requested: number;
-  readonly values: readonly (readonly unknown[])[];
   readonly fields: Parameters<typeof toColumns>[0];
   /** The read was stopped because its rows alone exceed what the caller can keep. */
   readonly overQuota: boolean;
@@ -50,9 +50,9 @@ async function serve<T>(session: PostgresClientGuard, active: ActivePostgresQuer
 }
 
 /**
- * One cursor read, measured as the rows arrive. A read cannot be shortened once sent, so when its rows
- * pass `maxBytes` the connection is dropped and the rows received so far are returned: the caller's
- * quota rejects them before the rest of the read could have mattered.
+ * One cursor read, measured and queued as the rows arrive. A read cannot be shortened once sent, so when
+ * its rows pass `maxBytes` the connection is dropped and the rows received so far are all there is: the
+ * caller's quota rejects them before the rest of the read could have mattered.
  */
 async function readBatch(
   session: PostgresClientGuard,
@@ -60,8 +60,9 @@ async function readBatch(
   cursor: Cursor<unknown[]>,
   requested: number,
   maxBytes: number,
+  queue: RowQueue,
 ): Promise<Batch> {
-  const received: unknown[][] = [];
+  let rows = 0;
   let bytes = 0;
   let largestRowBytes = 0;
   let overQuota = false;
@@ -71,7 +72,14 @@ async function readBatch(
     bytes += size;
     largestRowBytes = Math.max(largestRowBytes, size);
     fields = result.fields;
-    received.push(row);
+    rows += 1;
+    // pg-cursor also collects every row of a read for its callback. It adds this one after this event, so
+    // taking the one before out here leaves it one row at most.
+    const collected = (cursor as unknown as { readonly _rows?: unknown[] | null })._rows;
+    if (collected?.length) {
+      collected.pop();
+    }
+    queue.push(row, size);
     if (bytes > maxBytes && !overQuota) {
       overQuota = true;
       session.abandon(new Error('Result memory quota reached.'));
@@ -81,12 +89,12 @@ async function readBatch(
   cursor.on('row', onRow);
   try {
     const read = await serve(session, active, () => readCursor(cursor, requested));
-    return { requested, values: read.rows, fields: read.result?.fields, rows: read.rows.length, bytes, largestRowBytes, overQuota: false };
+    return { requested, fields: read.result?.fields, rows, bytes, largestRowBytes, overQuota: false };
   } catch (error) {
     if (!overQuota) {
       throw error;
     }
-    return { requested, values: received, fields, rows: received.length, bytes, largestRowBytes, overQuota };
+    return { requested, fields, rows, bytes, largestRowBytes, overQuota };
   } finally {
     cursor.removeListener('row', onRow);
   }
@@ -164,9 +172,10 @@ export async function* streamPostgresQuery(options: {
   const queryId = randomUUID();
   let guard: PostgresClientGuard | undefined;
   let cursor: Cursor<unknown[]> | undefined;
-  /** The read sent before its rows are needed. */
-  let ahead: Promise<Batch> | undefined;
+  /** The one read on its way; the next is sent as soon as it has been counted. */
+  let reading: { readonly batch: Promise<Batch>; done: boolean } | undefined;
   let aheadFailed = false;
+  let queue: RowQueue | undefined;
   let active: ActivePostgresQuery | undefined;
   const lifecycle = createQueryLifecycle(
     request.abortSignal,
@@ -198,64 +207,81 @@ export async function* streamPostgresQuery(options: {
     // The first read is one page and the row that says whether another follows.
     let fetchSize = clampFetchSize(pageSize + 1);
     let fetched = 0;
-    let buffered: (readonly unknown[])[] = [];
     let exhausted = false;
     let overQuota = false;
     let columns: ReturnType<typeof toColumns> = [];
     let pageNumber = 0;
     let rowCount = 0;
-    const read = () =>
-      readBatch(
+    const rows = new RowQueue(pageSize, session);
+    queue = rows;
+    // A server blocked on an unread socket only acts on a cancel once the socket is read again.
+    void lifecycle.requested.then(() => rows.close());
+    const startRead = () => {
+      const ahead = fetched > 0;
+      const size = Math.min(fetchSize, wanted - fetched);
+      rows.expect(size);
+      const batch = readBatch(
         session,
         query,
         activeCursor,
-        Math.min(fetchSize, wanted - fetched),
+        size,
         request.maxBytes ?? Number.POSITIVE_INFINITY,
+        rows,
       );
+      const started = { batch, done: false };
+      const settled = () => {
+        started.done = true;
+        rows.wake();
+      };
+      batch.then(settled, () => {
+        aheadFailed ||= ahead;
+        settled();
+      });
+      reading = started;
+    };
 
     while (true) {
       let waited = false;
-      while (!exhausted && !overQuota && buffered.length <= pageSize) {
+      while (!exhausted && !overQuota) {
         // A batch read ahead does not hide a connection that has since been lost.
-        if (session.dropped) {
+        if ((!reading || reading.done) && session.dropped) {
           throw session.dropped;
         }
-        const batch = await (ahead ?? read());
-        ahead = undefined;
-        throwIfStopped(lifecycle, request.timeoutSeconds, query);
-        buffered = buffered.concat(batch.values as (readonly unknown[])[]);
-        fetched += batch.rows;
-        overQuota = batch.overQuota;
-        // The extra row proves truncation. Never fetch past it, even for a non-aligned last page.
-        exhausted = !overQuota && (batch.rows === 0 || fetched >= wanted);
-        fetchSize = nextFetchSize(batch.requested, batch);
-        if (columns.length === 0) {
-          columns = toColumns(batch.fields);
+        if (!reading) {
+          startRead();
+        } else if (reading.done) {
+          const batch = await reading.batch;
+          reading = undefined;
+          throwIfStopped(lifecycle, request.timeoutSeconds, query);
+          fetched += batch.rows;
+          overQuota = batch.overQuota;
+          // The extra row proves truncation. Never fetch past it, even for a non-aligned last page.
+          exhausted = !overQuota && (batch.rows === 0 || fetched >= wanted);
+          fetchSize = nextFetchSize(batch.requested, batch);
+          if (columns.length === 0) {
+            columns = toColumns(batch.fields);
+          }
+        } else if (rows.ready) {
+          break;
+        } else {
+          await rows.changed();
+          waited = true;
         }
-        waited = true;
-      }
-
-      // The next read travels while the rows already here are handed over.
-      if (!ahead && !exhausted && !overQuota) {
-        ahead = read();
-        ahead.catch(() => {
-          aheadFailed = true;
-        });
       }
 
       if (!waited) {
         // Pages already in memory would otherwise be handed over back to back, holding up other requests.
         await new Promise<void>((resolve) => setImmediate(resolve));
-        throwIfStopped(lifecycle, request.timeoutSeconds, query);
       }
+      throwIfStopped(lifecycle, request.timeoutSeconds, query);
 
       // Taken out, so that a large batch is not held until its last page.
-      const rows = buffered.splice(0, pageSize);
-      rowCount += rows.length;
-      const isLast = exhausted && buffered.length === 0;
+      const page = rows.take();
+      rowCount += page.length;
+      const isLast = exhausted && rows.length === 0;
       yield {
         columns,
-        rows,
+        rows: page,
         pageNumber,
         isLast,
         queryId,
@@ -266,7 +292,7 @@ export async function* streamPostgresQuery(options: {
         return;
       }
 
-      if (overQuota && buffered.length === 0) {
+      if (overQuota && rows.length === 0) {
         throw new Error('Result memory quota reached. Release results or reduce maxRows.');
       }
 
@@ -280,13 +306,19 @@ export async function* streamPostgresQuery(options: {
       lifecycle,
     });
   } finally {
+    // The socket is read again whatever happens next: the session is closed, cancelled or reused.
+    queue?.close();
     // Left with a read still arriving: the cursor can only be closed once it has ended, and a cancelled
     // or slow one is stopped on the server rather than left running.
-    if (guard && ahead && active?.busy) {
+    if (guard && reading && active?.busy) {
       const stopped = lifecycle.cancelled || lifecycle.timedOut;
-      if (stopped || !(await settlesWithin(ahead, CLOSE_DEADLINE_MS))) {
+      // A read whose rows turned wide is not worth receiving to the end just to drop it.
+      if (!stopped && queue) {
+        await settlesWithin(Promise.race([reading.batch, queue.overrun]), CLOSE_DEADLINE_MS);
+      }
+      if (stopped || !reading.done) {
         await cancelQuery(connection, queryId).catch(() => undefined);
-        if (!(await settlesWithin(ahead, CLOSE_DEADLINE_MS))) {
+        if (!(await settlesWithin(reading.batch, CLOSE_DEADLINE_MS))) {
           guard.abandon(new Error('The PostgreSQL server did not respond while closing the query.'));
         }
       }

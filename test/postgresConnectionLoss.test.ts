@@ -15,10 +15,14 @@ class FakeCursor extends EventEmitter {
   read(_rows: number, callback: (error: Error | undefined, rows: unknown[][], result: unknown) => void): void {
     this.client.reads += 1;
     if (this.client.silent.has('read')) {
-      this.client.answerRead = () => callback(undefined, [[1]], { fields: [{ name: 'value', dataTypeID: 23 }] });
+      this.client.answerRead = () => {
+        this.emit('row', [1], { fields: [{ name: 'value', dataTypeID: 23 }] });
+        callback(undefined, [[1]], { fields: [{ name: 'value', dataTypeID: 23 }] });
+      };
       return;
     }
     const rows = this.client.batches.shift() ?? [];
+    for (const row of rows) this.emit('row', row, { fields: [{ name: 'value', dataTypeID: 23 }] });
     callback(undefined, rows, { fields: [{ name: 'value', dataTypeID: 23 }] });
   }
 
