@@ -29,12 +29,7 @@ import {
   withClientTimeoutStream,
 } from './runtime';
 import { requireTrinoDatabaseConnection } from './config';
-
-/**
- * Wide rows are handed over before a page is full, once their response text adds up to this much. A hundred of them
- * gathered over several responses outlive the young heap and grow the memory needed to encode and store each page.
- */
-const HANDOFF_TEXT_LENGTH = 256 * 1024;
+import { PAGE_BYTES } from '../postgres/batches';
 
 export async function executeTrinoQuery(options: {
   readonly state: TrinoRuntimeState;
@@ -164,7 +159,7 @@ export async function* streamTrinoQuery(options: {
         for (let rowIndex = 0; rowIndex < rows.length; rowIndex += 1) {
           bufferedRows.push(rows[rowIndex]);
           bufferedLength += rowLength;
-          if (bufferedRows.length !== options.request.pageSize && bufferedLength < HANDOFF_TEXT_LENGTH) {
+          if (bufferedRows.length !== options.request.pageSize && bufferedLength < PAGE_BYTES) {
             continue;
           }
           bufferedLength = 0;

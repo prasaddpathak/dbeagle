@@ -4,6 +4,11 @@
  */
 export const MAX_FETCH_ROWS = 10_000;
 export const TARGET_BATCH_BYTES = 4 * 1024 * 1024;
+/**
+ * A page also ends at about this much row data, in every driver. Wide rows in 100-row pages live long
+ * enough to swell the heap and every buffer downstream: 10 MB pages cost some 200 MB more than these.
+ */
+export const PAGE_BYTES = 256 * 1024;
 /** Rows may turn wide without warning, so a read is at most this many times larger than the one before. */
 const GROWTH_FACTOR = 4;
 /** The largest row counts as if a batch were made of rows at least this fraction of its size. */

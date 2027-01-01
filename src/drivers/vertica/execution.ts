@@ -29,7 +29,8 @@ import {
   applySessionSettings,
   runArrayQuery,
 } from './runtime';
-import { PAGE_BYTES, rowWeight } from '../mysql/rows';
+import { rowWeight } from '../mysql/rows';
+import { PAGE_BYTES } from '../postgres/batches';
 
 export async function* streamVerticaQuery(options: {
   readonly state: VerticaRuntimeState;

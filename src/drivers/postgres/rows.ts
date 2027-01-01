@@ -1,5 +1,6 @@
-import { TARGET_BATCH_BYTES } from './batches';
+import { PAGE_BYTES, TARGET_BATCH_BYTES } from './batches';
 import type { PostgresClientGuard } from './guard';
+import type { toColumns } from './shared';
 
 /** Once a page is ready, this many bytes of waiting rows leave the socket unread. */
 export const MAX_QUEUED_BYTES = TARGET_BATCH_BYTES / 2;
@@ -9,6 +10,8 @@ export const MAX_QUEUED_BYTES = TARGET_BATCH_BYTES / 2;
  * holds the rest back while the consumer is behind, so a read of wide rows is never collected here whole.
  */
 export class RowQueue {
+  /** The columns, known from the first row on. */
+  fields: Parameters<typeof toColumns>[0];
   /** Settles once the rows dropped after `close` are more than a read is meant to hold. */
   readonly overrun: Promise<void>;
 
@@ -41,9 +44,11 @@ export class RowQueue {
   /**
    * A page and the row after it can be handed on now. Near the end of a read they are awaited with it,
    * unless earlier reads brought them, so that the next read is on its way before the consumer starts.
+   * A page that wide rows filled does not wait: a read of them may be shorter than one page of rows.
    */
   get ready(): boolean {
-    return this.count - this.received > this.pageSize
+    return (this.pages.length > 1 && this.pages[0]!.bytes >= PAGE_BYTES)
+      || this.count - this.received > this.pageSize
       || (this.count > this.pageSize && this.requested - this.received > this.pageSize);
   }
 
@@ -64,7 +69,7 @@ export class RowQueue {
     }
 
     let page = this.pages.at(-1);
-    if (!page || page.rows.length >= this.pageSize) {
+    if (!page || page.rows.length >= this.pageSize || page.bytes >= PAGE_BYTES) {
       page = { rows: [], bytes: 0 };
       this.pages.push(page);
     }

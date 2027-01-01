@@ -1,13 +1,7 @@
 import type { FieldPacket, Query } from 'mysql2';
 
 import type { QueryRow } from '../interfaces';
-import { rowBytes } from '../postgres/batches';
-
-/**
- * A page also ends at about this much row data. Wide rows in 100-row pages live long enough to swell the
- * heap and every buffer downstream: 10 MB pages cost some 200 MB more than these.
- */
-export const PAGE_BYTES = 256 * 1024;
+import { PAGE_BYTES, rowBytes } from '../postgres/batches';
 
 /** Roughly the row data a page holds on to. Numbers and nulls are left out: the row limit bounds those. */
 export function rowWeight(row: QueryRow): number {

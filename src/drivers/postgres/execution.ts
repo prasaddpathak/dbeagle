@@ -72,6 +72,7 @@ async function readBatch(
     bytes += size;
     largestRowBytes = Math.max(largestRowBytes, size);
     fields = result.fields;
+    queue.fields ??= fields;
     rows += 1;
     // pg-cursor also collects every row of a read for its callback. It adds this one after this event, so
     // taking the one before out here leaves it one row at most.
@@ -277,6 +278,10 @@ export async function* streamPostgresQuery(options: {
 
       // Taken out, so that a large batch is not held until its last page.
       const page = rows.take();
+      if (columns.length === 0) {
+        // Wide rows are handed over before the read that brings them has ended.
+        columns = toColumns(rows.fields);
+      }
       rowCount += page.length;
       const isLast = exhausted && rows.length === 0;
       yield {

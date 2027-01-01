@@ -154,6 +154,17 @@ describe('PostgreSQL rows handed over while they arrive', () => {
     expect(held).toBe(1);
   });
 
+  it('names the columns when wide rows fill a page before the first read has ended', async () => {
+    const pages = await open(30, 300 * 1024);
+    const ids: string[] = [];
+    for (let next = await pages.next(); !next.done; next = await pages.next()) {
+      expect(next.value.columns).toEqual([{ name: 'v', type: 'text' }]);
+      if (ids.length === 0) expect(server.sent).toBeLessThan(10);
+      ids.push(...next.value.rows.map((row) => String(row[0]).split(':')[0]));
+    }
+    expect(ids).toEqual([...Array(30).keys()].map(String));
+  });
+
   it('reads the socket again on a cancel, so the server can act on it', async () => {
     const abort = new AbortController();
     const pages = await open(6_000, width, { abortSignal: abort.signal });
