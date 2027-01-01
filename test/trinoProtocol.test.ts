@@ -32,6 +32,24 @@ describe('Trino statement protocol', () => {
     expect(rows).toEqual([[3], [4], [5], [6]]);
   });
 
+  it('hands wide rows over before a page is full, without losing the last-page mark', async () => {
+    const wide = 'x'.repeat(100 * 1024);
+    const pagesOf = async (...batches: string[][]) => {
+      const results = batches.map((data) => parseTrinoResponse(JSON.stringify({ id: 'q', columns: [{ name: 'v', type: 'varchar' }], data: data.map((v) => [v]) })));
+      let requested = 0;
+      const next = async () => ({ done: requested === results.length - 1, value: results[requested++] });
+      const state = { client: { query: async () => ({ next }), client: { clientConfig: {} } } } as unknown as TrinoRuntimeState;
+      const pages = [];
+      for await (const page of streamTrinoQuery({
+        state, connection, cancelQuery: async () => undefined, request: { kind: 'stream', sql: 'SELECT v', pageSize: 100 },
+      })) pages.push([page.pageNumber, page.rows.length, page.isLast]);
+      return pages;
+    };
+    expect(await pagesOf([wide, wide, wide, wide], ['a', 'b'], [])).toEqual([[0, 3, false], [1, 3, true]]);
+    // Handed over at the end of the last response that has rows.
+    expect(await pagesOf([wide, wide, wide], [])).toEqual([[0, 3, true]]);
+  });
+
   it('does not ask ahead once the row limit is exceeded', async () => {
     const { state, next } = fakeState([[[1], [2], [3], [4]], [[5]]]);
     const pages = stream(state, 3);
