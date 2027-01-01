@@ -151,6 +151,14 @@ function cell(value: unknown): void {
   other(value);
 }
 
+/**
+ * A buffer grown for very wide rows is kept for the next page, as growing one anew for every page leaves
+ * several times the page behind as garbage. Call this after a load so it does not stay for good.
+ */
+export function trimEncodeBuffer(): void {
+  if (buffer.length > MAX_KEPT_BYTES) buffer = Buffer.allocUnsafe(POOL_BYTES);
+}
+
 /** The payload shares a reused buffer: hand it to the native store before encoding another page. */
 export function encodePage(page: NativeResultPageInput): { readonly payload: Buffer; readonly jsonBytes: number } {
   at = 0;
@@ -168,8 +176,5 @@ export function encodePage(page: NativeResultPageInput): { readonly payload: Buf
     jsonBytes += 2 + Math.max(0, row.length - 1);
     for (let column = 0; column < row.length; column += 1) cell(row[column]);
   }
-  const payload = buffer.subarray(0, at);
-  // A page of very wide rows must not pin its buffer for the life of the process.
-  if (buffer.length > MAX_KEPT_BYTES) buffer = Buffer.allocUnsafe(POOL_BYTES);
-  return { payload, jsonBytes };
+  return { payload: buffer.subarray(0, at), jsonBytes };
 }

@@ -11,7 +11,7 @@ import { TrinoDriver } from '../drivers/trinoDriver';
 import type { ConnectionConfig, DatabaseConnection, DatabaseDriver } from '../drivers/interfaces';
 import { isConnectionDriverId } from '../types/connections';
 import type { NativeBinding, NativeResultStoreApi, NativeViewOptions } from '../native/types';
-import { encodePage } from '../native/pageEncoder';
+import { encodePage, trimEncodeBuffer } from '../native/pageEncoder';
 import type { SqlDialect } from '../sql/types';
 import { SuggestionService } from './suggestions';
 import { checkReadOnly, completeSql, formatSql, loadRuntimeNative, loadRuntimeParser, splitSql, type RuntimeParser } from './bindings';
@@ -505,6 +505,7 @@ export class DBeagleRuntime {
     } finally {
       if (state.status.cancellationRequested) state.status = { ...state.status, status: 'cancelled', completedAt: new Date().toISOString(), error: state.status.cancelReason === 'timeout' ? 'Query timed out. Cancellation was requested; transaction rollback is not guaranteed.' : 'Query cancelled. Transaction rollback is not guaranteed.' };
       state.active = false; clearTimeout(timer); connecting.dispose(); stalled.dispose(); state.store.finalize();
+      trimEncodeBuffer();
     }
   }
   async dispose(): Promise<void> {
