@@ -1,6 +1,8 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use crate::CellValue;
+
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct ColumnDefinition {
@@ -141,6 +143,19 @@ pub struct ColumnProfileResponse {
 pub struct PageResponse {
     pub columns: Vec<ColumnDefinition>,
     pub rows: Vec<Vec<Value>>,
+    pub offset: usize,
+    pub limit: usize,
+    pub total_rows: usize,
+    pub visible_rows: usize,
+    pub finalized: bool,
+}
+
+/// A `PageResponse` whose text still lies in the store; it serializes the same.
+#[derive(Debug, Serialize)]
+#[serde(rename = "PageResponse", rename_all = "camelCase")]
+pub struct PageView<'a> {
+    pub columns: &'a [ColumnDefinition],
+    pub rows: Vec<Vec<CellValue<'a>>>,
     pub offset: usize,
     pub limit: usize,
     pub total_rows: usize,

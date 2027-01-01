@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::cmp::Ordering;
 use std::collections::HashMap;
 
@@ -65,13 +66,14 @@ impl ResultStoreCore {
                         continue;
                     };
 
-                    let label =
-                        value_to_chart_label(&self.get_cell_value(x_column_index, *row_index));
-                    if let Some(existing_index) = group_index_by_label.get(&label) {
+                    let x = self.get_cell_value(x_column_index, *row_index);
+                    let label = value_to_chart_label(&x);
+                    if let Some(existing_index) = group_index_by_label.get(&*label) {
                         group_order[*existing_index].value += y_value;
                         continue;
                     }
 
+                    let label = label.into_owned();
                     group_index_by_label.insert(label.clone(), group_order.len());
                     group_order.push(ChartCategoryDatum {
                         label,
@@ -113,10 +115,10 @@ impl ResultStoreCore {
     }
 }
 
-fn value_to_chart_label(value: &CellValue<'_>) -> String {
+fn value_to_chart_label<'a>(value: &'a CellValue<'_>) -> Cow<'a, str> {
     match value {
-        CellValue::Null => "NULL".to_string(),
-        _ => super::view::value_to_string(value).into_owned(),
+        CellValue::Null => Cow::Borrowed("NULL"),
+        _ => super::view::value_to_string(value),
     }
 }
 

@@ -5,6 +5,7 @@ use std::fmt;
 
 use serde::de::value::{MapAccessDeserializer, SeqAccessDeserializer};
 use serde::de::{self, Deserialize, Deserializer, MapAccess, SeqAccess, Visitor};
+use serde::ser::{Serialize, Serializer};
 use serde_json::{Number, Value};
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -60,6 +61,18 @@ impl<'a> From<&'a Value> for CellValue<'a> {
             Value::Number(number) => CellValue::Number(number.clone()),
             Value::String(text) => CellValue::Text(Cow::Borrowed(text)),
             nested => CellValue::Nested(nested.clone()),
+        }
+    }
+}
+
+impl Serialize for CellValue<'_> {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        match self {
+            CellValue::Null => serializer.serialize_unit(),
+            CellValue::Bool(boolean) => serializer.serialize_bool(*boolean),
+            CellValue::Number(number) => number.serialize(serializer),
+            CellValue::Text(text) => serializer.serialize_str(text),
+            CellValue::Nested(value) => value.serialize(serializer),
         }
     }
 }

@@ -41,7 +41,7 @@ impl ResultStoreCore {
 
         let distinct_values = counts.len();
         let mut counted = counts.into_iter().collect::<Vec<_>>();
-        counted.sort_by(|(left, left_count), (right, right_count)| {
+        counted.sort_unstable_by(|(left, left_count), (right, right_count)| {
             right_count
                 .cmp(left_count)
                 .then_with(|| label(left).cmp(&label(right)))

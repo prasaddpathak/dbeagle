@@ -115,10 +115,10 @@ impl ResultStoreCore {
         }
     }
 
-    pub(super) fn materialize_row(&self, row_index: usize) -> Vec<Value> {
+    pub(super) fn row_cells(&self, row_index: usize) -> Vec<CellValue<'_>> {
         (0..self.data.width())
-            .map(|column| self.data.get(column, row_index).into_value())
-            .collect::<Vec<_>>()
+            .map(|column| self.data.get(column, row_index))
+            .collect()
     }
 
     pub(super) fn get_cell_value(&self, column_index: usize, row_index: usize) -> CellValue<'_> {

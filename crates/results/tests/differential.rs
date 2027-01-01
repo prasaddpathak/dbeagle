@@ -122,7 +122,7 @@ fn wide(random: &mut Random) -> String {
         }
     }
     if random.one_in(3) {
-        text.push_str(*random.pick(WORDS));
+        text.push_str(random.pick::<&str>(WORDS));
     }
     text
 }
@@ -400,9 +400,11 @@ impl Pair {
         let offset = random.below(rows.len() + 2);
         let limit = random.below(150);
         for offset in [0, offset, rows.len().saturating_sub(limit)] {
+            let expected = bytes(self.reference.get_page(offset, limit, &options));
+            // The binding encodes the view; the owned page is the same thing copied out.
             assert!(
-                bytes(self.store.get_page(offset, limit, &options))
-                    == bytes(self.reference.get_page(offset, limit, &options)),
+                bytes(self.store.view_page(offset, limit, &options)) == expected
+                    && bytes(self.store.get_page(offset, limit, &options)) == expected,
                 "page {offset}+{limit} {}",
                 context()
             );

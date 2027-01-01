@@ -11,7 +11,7 @@ pub use error::{Error, Result};
 pub use handle::DisposableStore;
 use types::{
     ChartRequest, ColumnDefinition, ColumnProfileRequest, ColumnProfileResponse, FilterOperator,
-    IngestPage, NullsPosition, PageResponse, SortDirection, ViewOptions,
+    IngestPage, NullsPosition, PageResponse, PageView, SortDirection, ViewOptions,
 };
 mod arena;
 mod cell;
@@ -80,8 +80,30 @@ impl ResultStoreCore {
         limit: usize,
         options: &ViewOptions,
     ) -> Result<PageResponse> {
+        let page = self.view_page(offset, limit, options)?;
+        Ok(PageResponse {
+            columns: page.columns.to_vec(),
+            rows: page
+                .rows
+                .into_iter()
+                .map(|row| row.into_iter().map(CellValue::into_value).collect())
+                .collect(),
+            offset: page.offset,
+            limit: page.limit,
+            total_rows: page.total_rows,
+            visible_rows: page.visible_rows,
+            finalized: page.finalized,
+        })
+    }
+    /// `get_page` without copying the text out of the store, for a host that encodes it at once.
+    pub fn view_page(
+        &self,
+        offset: usize,
+        limit: usize,
+        options: &ViewOptions,
+    ) -> Result<PageView<'_>> {
         let indices = self.build_view_indices(options)?;
-        Ok(self.build_page_response(offset, limit, &indices))
+        Ok(self.build_page_view(offset, limit, &indices))
     }
     pub fn chart(&self, request: ChartRequest) -> Result<crate::types::ChartResponse> {
         self.chart_rows(request)
@@ -163,20 +185,19 @@ impl ResultStoreCore {
         Ok(())
     }
 
-    fn build_page_response(&self, offset: usize, limit: usize, indices: &[usize]) -> PageResponse {
-        let safe_limit = limit;
+    fn build_page_view(&self, offset: usize, limit: usize, indices: &[usize]) -> PageView<'_> {
         let start = offset.min(indices.len());
-        let end = start.saturating_add(safe_limit).min(indices.len());
+        let end = start.saturating_add(limit).min(indices.len());
         let rows = indices[start..end]
             .iter()
-            .map(|row_index| self.materialize_row(*row_index))
+            .map(|row_index| self.row_cells(*row_index))
             .collect();
 
-        PageResponse {
-            columns: self.columns.clone(),
+        PageView {
+            columns: &self.columns,
             rows,
             offset: start,
-            limit: safe_limit,
+            limit,
             total_rows: self.row_count(),
             visible_rows: indices.len(),
             finalized: self.finalized,

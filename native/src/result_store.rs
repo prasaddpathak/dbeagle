@@ -69,11 +69,13 @@ impl ResultStore {
 
     fn get_page_impl(&self, offset: u32, limit: u32, options: Option<Buffer>) -> Result<Buffer> {
         let view_options = self.decode_view_options(options)?;
-        let response = self
-            .inner
-            .read(|store| store.get_page(offset as usize, limit as usize, &view_options))
-            .map_err(native_error)?;
-        encode_payload(&response)
+        // Encoded under the read lock, from text still in the store.
+        self.inner
+            .read(|store| {
+                let page = store.view_page(offset as usize, limit as usize, &view_options)?;
+                Ok(encode_payload(&page))
+            })
+            .map_err(native_error)?
     }
 
     fn chart_impl(&self, payload: Buffer) -> Result<Buffer> {
@@ -208,11 +210,11 @@ impl BenchmarkStore {
 
     pub fn get_page(&self, offset: usize, limit: usize, options: Option<&[u8]>) -> Result<Vec<u8>> {
         let view_options = decode_view_options(options)?;
-        let response = self
+        let page = self
             .inner
-            .get_page(offset, limit, &view_options)
+            .view_page(offset, limit, &view_options)
             .map_err(native_error)?;
-        encode_payload_bytes(&response)
+        encode_payload_bytes(&page)
     }
 
     pub fn column_profile(&self, payload: &[u8]) -> Result<Vec<u8>> {

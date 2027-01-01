@@ -263,8 +263,11 @@ fn eight(bytes: &[u8]) -> [u8; 8] {
     bytes.try_into().expect("eight bytes")
 }
 
+/// Text cells are read in tight loops, so they are not checked again.
 fn text(bytes: &[u8]) -> &str {
-    std::str::from_utf8(bytes).expect("the store holds valid UTF-8")
+    debug_assert!(std::str::from_utf8(bytes).is_ok());
+    // SAFETY: callers pass exactly the bytes of a `str` stored under a text kind.
+    unsafe { std::str::from_utf8_unchecked(bytes) }
 }
 
 fn nested(bytes: &[u8]) -> Value {
