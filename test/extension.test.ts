@@ -64,6 +64,7 @@ vi.mock('../src/constants', () => ({
 }));
 
 vi.mock('../src/drivers/descriptors', () => ({
+  getDriverDisplayName: (id: string) => id,
   getSupportedSqlLanguageIds: () => ['sql', 'trino', 'postgres', 'mysql', 'mssql', 'tsql'],
 }));
 
@@ -176,6 +177,7 @@ describe('activate', () => {
     const { activate } = await import('../src/extension');
     const context = {
       extensionUri: { path: '/extension-root' },
+      extensionPath: '/extension-root',
       subscriptions: [],
       workspaceState: {},
     } as unknown as ExtensionContext;

@@ -1,3 +1,5 @@
+import { EventEmitter } from 'node:events';
+
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 type MockMySqlErrorOptions = {
@@ -142,13 +144,14 @@ class MockQuery {
   }
 }
 
-class MockPoolConnection {
+class MockPoolConnection extends EventEmitter {
   readonly threadId: number;
   private readonly queries: MockQueryPlan[];
   released = false;
   destroyed = false;
 
   constructor(plan: MockPoolConnectionPlan) {
+    super();
     this.threadId = plan.threadId;
     this.queries = [...plan.queries];
     createdPoolConnections.push(this);
@@ -213,8 +216,9 @@ class MockPool {
   }
 }
 
-class MockCancelConnection {
+class MockCancelConnection extends EventEmitter {
   constructor(config: Record<string, unknown>) {
+    super();
     cancelConnectionConfigs.push(config);
   }
 
@@ -570,6 +574,7 @@ describe('MySqlDriver', () => {
     })[Symbol.asyncIterator]();
 
     const nextPromise = iterator.next();
+    await vi.waitFor(() => expect(activeHangingQueries.size).toBe(1));
     abortController.abort();
 
     await expect(nextPromise).rejects.toThrow('The MySQL query was cancelled.');

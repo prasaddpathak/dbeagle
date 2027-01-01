@@ -1,0 +1,15 @@
+[package]
+name = "dbeagle_results"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+
+[dependencies]
+csv = "1.4"
+rayon = "1.10"
+regex = "1.11"
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+
+[dev-dependencies]
+tempfile = "3.20"

@@ -1,58 +1,21 @@
 #![cfg_attr(not(feature = "node-api"), allow(dead_code))]
 
-use std::sync::{Arc, RwLock, RwLockReadGuard, RwLockWriteGuard};
-
 use napi::bindgen_prelude::{Buffer, Result};
 use napi::Error;
 #[cfg(feature = "node-api")]
 use napi_derive::napi;
-use regex::Regex;
 use serde::Serialize;
-use serde_json::Value;
 
-use crate::types::{
-    ChartRequest, ColumnDefinition, FilterOperator, IngestPage, NullsPosition, PageResponse,
-    SortDirection, ViewOptions,
-};
+use dbeagle_results::types::{ChartRequest, ColumnProfileRequest, IngestPage, ViewOptions};
+use dbeagle_results::{DisposableStore, ResultStoreCore};
 
-mod chart;
-mod export;
-mod view;
-
-#[derive(Default)]
-struct ResultStoreCore {
-    columns: Vec<ColumnDefinition>,
-    data: Vec<Vec<Value>>,
-    row_count: usize,
-    finalized: bool,
-}
-
-#[derive(Clone)]
-struct PreparedFilter {
-    column_index: usize,
-    operator: FilterOperator,
-    value: Option<Value>,
-    regex: Option<Regex>,
-    case_sensitive: bool,
-}
-
-#[derive(Clone)]
-struct PreparedSearch {
-    query_for_match: String,
-    case_sensitive: bool,
-    columns: Vec<usize>,
-}
-
-#[derive(Clone)]
-struct PreparedSort {
-    column_index: usize,
-    direction: SortDirection,
-    nulls: NullsPosition,
+fn native_error(error: dbeagle_results::Error) -> Error {
+    Error::from_reason(error.to_string())
 }
 
 #[cfg_attr(feature = "node-api", napi)]
 pub struct ResultStore {
-    inner: Arc<RwLock<ResultStoreCore>>,
+    inner: DisposableStore,
 }
 
 pub struct BenchmarkStore {
@@ -62,64 +25,98 @@ pub struct BenchmarkStore {
 impl ResultStore {
     fn create() -> Self {
         Self {
-            inner: Arc::new(RwLock::new(ResultStoreCore::default())),
+            inner: DisposableStore::default(),
         }
     }
 
     fn append_page_impl(&self, payload: Buffer) -> Result<u32> {
         let page: IngestPage = decode_payload(payload, "appendPage payload")?;
-        let mut store = self.write_store()?;
-        store.append_page(page)?;
-        Ok(store.row_count as u32)
+        self.inner
+            .write(|store| {
+                store.append_page(page)?;
+                Ok(store.row_count() as u32)
+            })
+            .map_err(native_error)
     }
 
     fn finalize_store_impl(&self) -> Result<()> {
-        let mut store = self.write_store()?;
-        store.finalized = true;
-        Ok(())
+        self.inner
+            .write(|store| {
+                store.finalize();
+                Ok(())
+            })
+            .map_err(native_error)
     }
 
     fn is_finalized_impl(&self) -> Result<bool> {
-        Ok(self.read_store()?.finalized)
+        self.inner
+            .read(|store| Ok(store.is_finalized()))
+            .map_err(native_error)
     }
 
     fn row_count_impl(&self) -> Result<u32> {
-        Ok(self.read_store()?.row_count as u32)
+        self.inner
+            .read(|store| Ok(store.row_count() as u32))
+            .map_err(native_error)
     }
 
     fn count_rows_impl(&self, options: Option<Buffer>) -> Result<u32> {
         let view_options = self.decode_view_options(options)?;
-        let store = self.read_store()?;
-        Ok(store.build_view_indices(&view_options)?.len() as u32)
+        self.inner
+            .read(|store| Ok(store.count_rows(&view_options)? as u32))
+            .map_err(native_error)
     }
 
     fn get_page_impl(&self, offset: u32, limit: u32, options: Option<Buffer>) -> Result<Buffer> {
         let view_options = self.decode_view_options(options)?;
-        let store = self.read_store()?;
-        let indices = store.build_view_indices(&view_options)?;
-        let response = store.build_page_response(offset as usize, limit as usize, &indices);
+        let response = self
+            .inner
+            .read(|store| store.get_page(offset as usize, limit as usize, &view_options))
+            .map_err(native_error)?;
         encode_payload(&response)
     }
 
     fn chart_impl(&self, payload: Buffer) -> Result<Buffer> {
         let request: ChartRequest = decode_payload(payload, "chart payload")?;
-        let store = self.read_store()?;
-        let response = store.chart_rows(request)?;
+        let response = self
+            .inner
+            .read(|store| store.chart(request))
+            .map_err(native_error)?;
+        encode_payload(&response)
+    }
+
+    fn column_profile_impl(&self, payload: Buffer) -> Result<Buffer> {
+        let request: ColumnProfileRequest = decode_payload(payload, "column profile payload")?;
+        let response = self
+            .inner
+            .read(|store| store.column_profile(request))
+            .map_err(native_error)?;
         encode_payload(&response)
     }
 
     fn export_csv_impl(&self, path: String, options: Option<Buffer>) -> Result<u32> {
         let view_options = self.decode_view_options(options)?;
-        let store = self.read_store()?;
-        let rows_exported = store.export_csv(&path, &view_options)?;
-        Ok(rows_exported as u32)
+        self.inner
+            .read(|store| Ok(store.export_csv(&path, &view_options)? as u32))
+            .map_err(native_error)
     }
 
     fn export_json_impl(&self, path: String, options: Option<Buffer>) -> Result<u32> {
         let view_options = self.decode_view_options(options)?;
-        let store = self.read_store()?;
-        let rows_exported = store.export_json(&path, &view_options)?;
-        Ok(rows_exported as u32)
+        self.inner
+            .read(|store| Ok(store.export_json(&path, &view_options)? as u32))
+            .map_err(native_error)
+    }
+
+    /// Frees the rows now instead of when V8 collects the handle. Safe to repeat.
+    fn dispose_impl(&self) {
+        if let Some(store) = self.inner.take() {
+            // Freeing millions of cells would stall the event loop, so it happens
+            // on its own thread. If none can start, the closure is dropped here.
+            let _ = std::thread::Builder::new()
+                .name("dbeagle-free".into())
+                .spawn(move || drop(store));
+        }
     }
 }
 
@@ -167,6 +164,11 @@ impl ResultStore {
     }
 
     #[napi]
+    pub fn column_profile(&self, payload: Buffer) -> Result<Buffer> {
+        self.column_profile_impl(payload)
+    }
+
+    #[napi]
     pub fn export_csv(&self, path: String, options: Option<Buffer>) -> Result<u32> {
         self.export_csv_impl(path, options)
     }
@@ -174,6 +176,11 @@ impl ResultStore {
     #[napi]
     pub fn export_json(&self, path: String, options: Option<Buffer>) -> Result<u32> {
         self.export_json_impl(path, options)
+    }
+
+    #[napi]
+    pub fn dispose(&self) {
+        self.dispose_impl()
     }
 }
 
@@ -186,45 +193,44 @@ impl BenchmarkStore {
 
     pub fn append_page(&mut self, payload: &[u8]) -> Result<u32> {
         let page: IngestPage = decode_payload(payload, "appendPage payload")?;
-        self.inner.append_page(page)?;
-        Ok(self.inner.row_count as u32)
+        self.inner.append_page(page).map_err(native_error)?;
+        Ok(self.inner.row_count() as u32)
     }
 
     pub fn finalize(&mut self) {
-        self.inner.finalized = true;
+        self.inner.finalize();
     }
 
     pub fn count_rows(&self, options: Option<&[u8]>) -> Result<u32> {
         let view_options = decode_view_options(options)?;
-        Ok(self.inner.build_view_indices(&view_options)?.len() as u32)
+        Ok(self.inner.count_rows(&view_options).map_err(native_error)? as u32)
     }
 
     pub fn get_page(&self, offset: usize, limit: usize, options: Option<&[u8]>) -> Result<Vec<u8>> {
         let view_options = decode_view_options(options)?;
-        let indices = self.inner.build_view_indices(&view_options)?;
-        let response = self.inner.build_page_response(offset, limit, &indices);
+        let response = self
+            .inner
+            .get_page(offset, limit, &view_options)
+            .map_err(native_error)?;
+        encode_payload_bytes(&response)
+    }
+
+    pub fn column_profile(&self, payload: &[u8]) -> Result<Vec<u8>> {
+        let request: ColumnProfileRequest = decode_payload(payload, "column profile payload")?;
+        let response = self.inner.column_profile(request).map_err(native_error)?;
         encode_payload_bytes(&response)
     }
 
     pub fn export_csv(&self, path: String, options: Option<&[u8]>) -> Result<u32> {
         let view_options = decode_view_options(options)?;
-        Ok(self.inner.export_csv(&path, &view_options)? as u32)
+        Ok(self
+            .inner
+            .export_csv(&path, &view_options)
+            .map_err(native_error)? as u32)
     }
 }
 
 impl ResultStore {
-    fn read_store(&self) -> Result<RwLockReadGuard<'_, ResultStoreCore>> {
-        self.inner
-            .read()
-            .map_err(|error| Error::from_reason(format!("ResultStore lock poisoned: {error}")))
-    }
-
-    fn write_store(&self) -> Result<RwLockWriteGuard<'_, ResultStoreCore>> {
-        self.inner
-            .write()
-            .map_err(|error| Error::from_reason(format!("ResultStore lock poisoned: {error}")))
-    }
-
     fn decode_view_options(&self, payload: Option<Buffer>) -> Result<ViewOptions> {
         payload
             .map(|buffer| decode_payload(buffer, "view options"))
@@ -238,91 +244,6 @@ fn decode_view_options(payload: Option<&[u8]>) -> Result<ViewOptions> {
         .map(|buffer| decode_payload(buffer, "view options"))
         .transpose()
         .map(|options| options.unwrap_or_default())
-}
-
-impl ResultStoreCore {
-    fn append_page(&mut self, page: IngestPage) -> Result<()> {
-        if self.finalized {
-            return Err(Error::from_reason(
-                "ResultStore has already been finalized and cannot accept more rows.",
-            ));
-        }
-
-        if self.columns.is_empty() {
-            if page.columns.is_empty() {
-                return Err(Error::from_reason(
-                    "The first page must include column definitions.",
-                ));
-            }
-
-            self.columns = page.columns;
-            self.data = vec![Vec::new(); self.columns.len()];
-        } else {
-            self.validate_columns(&page.columns)?;
-        }
-
-        for row in page.rows {
-            if row.len() != self.columns.len() {
-                return Err(Error::from_reason(format!(
-                    "Row width {} does not match column count {}.",
-                    row.len(),
-                    self.columns.len()
-                )));
-            }
-
-            for (index, value) in row.into_iter().enumerate() {
-                self.data[index].push(value);
-            }
-            self.row_count += 1;
-        }
-
-        Ok(())
-    }
-
-    fn validate_columns(&self, columns: &[ColumnDefinition]) -> Result<()> {
-        if columns.is_empty() {
-            return Ok(());
-        }
-
-        if columns.len() != self.columns.len() {
-            return Err(Error::from_reason(format!(
-                "Incoming page defines {} columns but the store has {}.",
-                columns.len(),
-                self.columns.len()
-            )));
-        }
-
-        for (existing, incoming) in self.columns.iter().zip(columns.iter()) {
-            if existing.name != incoming.name {
-                return Err(Error::from_reason(format!(
-                    "Column mismatch. Expected '{}', received '{}'.",
-                    existing.name, incoming.name
-                )));
-            }
-        }
-
-        Ok(())
-    }
-
-    fn build_page_response(&self, offset: usize, limit: usize, indices: &[usize]) -> PageResponse {
-        let safe_limit = limit;
-        let start = offset.min(indices.len());
-        let end = start.saturating_add(safe_limit).min(indices.len());
-        let rows = indices[start..end]
-            .iter()
-            .map(|row_index| self.materialize_row(*row_index))
-            .collect();
-
-        PageResponse {
-            columns: self.columns.clone(),
-            rows,
-            offset: start,
-            limit: safe_limit,
-            total_rows: self.row_count,
-            visible_rows: indices.len(),
-            finalized: self.finalized,
-        }
-    }
 }
 
 fn decode_payload<T>(payload: impl AsRef<[u8]>, label: &str) -> Result<T>
@@ -352,6 +273,23 @@ where
     Ok(encode_payload_bytes(value)?.into())
 }
 
-#[cfg(test)]
-#[path = "result_store_tests.rs"]
-mod tests;
+// Only methods without a Buffer argument can be linked into a test binary.
+#[cfg(all(test, feature = "node-api"))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn disposed_stores_report_it_instead_of_answering() {
+        let store = ResultStore::create();
+        assert_eq!(store.row_count_impl().unwrap(), 0);
+        store.dispose_impl();
+        store.dispose_impl();
+        for error in [
+            store.row_count_impl().map(drop).unwrap_err(),
+            store.is_finalized_impl().map(drop).unwrap_err(),
+            store.finalize_store_impl().unwrap_err(),
+        ] {
+            assert!(error.reason.contains("disposed"), "{error}");
+        }
+    }
+}

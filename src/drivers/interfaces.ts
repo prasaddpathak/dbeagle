@@ -35,6 +35,10 @@ export interface StreamQueryRequest extends ReadOnlyQueryRequestBase {
   readonly kind: 'stream';
   readonly pageSize: number;
   readonly abortSignal?: AbortSignal;
+  /** Rows the caller will keep. A driver need not fetch more than one row beyond it. */
+  readonly maxRows?: number;
+  /** Bytes the caller can ever retain. A driver may stop a read whose rows alone exceed it. */
+  readonly maxBytes?: number;
 }
 
 export interface QueryResult {
@@ -52,6 +56,7 @@ export interface QueryResultPage {
   readonly rows: readonly QueryRow[];
   readonly pageNumber: number;
   readonly isLast: boolean;
+  readonly truncated?: boolean;
   readonly queryId?: string;
   readonly stats?: QueryStats;
 }
@@ -118,6 +123,8 @@ export interface DatabaseDriver {
   execute(connection: DatabaseConnection, request: BoundedQueryRequest): Promise<QueryResult>;
   stream(connection: DatabaseConnection, request: StreamQueryRequest): AsyncIterable<QueryResultPage>;
   cancel(connection: DatabaseConnection, queryId: string): Promise<void>;
+  /** What the open connection resolved as its default catalog and schema; undefined when not connected. No query. */
+  getSessionDefaults?(connectionId: string): { readonly catalog?: string; readonly schema?: string } | undefined;
 
   getCatalogs(connection: DatabaseConnection): Promise<readonly CatalogInfo[]>;
   getSchemas(connection: DatabaseConnection, catalog: string): Promise<readonly SchemaInfo[]>;

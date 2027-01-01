@@ -14,6 +14,13 @@ import type {
   TableReference,
 } from './interfaces';
 import { buildLimitedSql, buildTablePreviewSql } from './sqlHelpers';
+import {
+  CANCEL_REQUEST_DEADLINE_MS,
+  CLOSE_DEADLINE_MS,
+  DISCONNECT_GRACE_MS,
+  settlesWithin,
+} from './deadlines';
+import { destroyPostgresSocket } from './postgres/guard';
 import { runBoundedPostgresQuery, streamPostgresQuery } from './postgres/execution';
 import {
   getPostgresCatalogs,
@@ -132,21 +139,40 @@ export class PostgresDriver implements DatabaseDriver {
 
   async cancel(_connection: DatabaseConnection, queryId: string): Promise<void> {
     const activeQuery = this.activeQueries.get(queryId);
-    if (!activeQuery) {
+    if (!activeQuery || activeQuery.cancelSent) {
       return;
     }
 
     const cancelClient = createCancelClient(activeQuery.state.connection.config);
-
-    try {
+    // A drop after connecting is also reported as an event; unhandled, it would end the process.
+    cancelClient.on('error', () => undefined);
+    const attempt = (async () => {
       await cancelClient.connect();
+      // The target may have finished while the side connection was opening.
+      if (this.activeQueries.get(queryId) !== activeQuery || activeQuery.cancelSent) return;
+      activeQuery.cancelSent = true;
       await cancelClient.query({
         text: 'SELECT pg_catalog.pg_cancel_backend($1)',
         values: [activeQuery.processId],
       });
+    })();
+
+    try {
+      if (!(await settlesWithin(attempt, CANCEL_REQUEST_DEADLINE_MS))) {
+        destroyPostgresSocket(cancelClient);
+        throw new Error('The PostgreSQL server did not answer the cancel request.');
+      }
+      await attempt;
     } finally {
-      await cancelClient.end().catch(() => undefined);
+      if (!(await settlesWithin(cancelClient.end(), CLOSE_DEADLINE_MS))) {
+        destroyPostgresSocket(cancelClient);
+      }
     }
+  }
+
+  getSessionDefaults(connectionId: string) {
+    const state = this.runtimeStates.get(connectionId);
+    return state && { catalog: state.resolvedDatabase, schema: state.resolvedSchema };
   }
 
   async getCatalogs(connection: DatabaseConnection): Promise<readonly CatalogInfo[]> {
@@ -233,7 +259,16 @@ export class PostgresDriver implements DatabaseDriver {
     }
 
     this.runtimeStates.delete(connectionId);
-    await state.pool.end();
+    const ended = state.pool.end();
+    if (!(await settlesWithin(ended, DISCONNECT_GRACE_MS))) {
+      for (const guard of state.active) {
+        guard.abandon(new Error('The PostgreSQL connection was closed.'));
+      }
+      if (!(await settlesWithin(ended, CLOSE_DEADLINE_MS))) {
+        return;
+      }
+    }
+    await ended;
   }
 
   private async connectInternal(config: ConnectionConfig): Promise<DatabaseConnection> {
@@ -255,6 +290,7 @@ export class PostgresDriver implements DatabaseDriver {
         resolvedDatabase: healthCheck.database,
         resolvedSchema: healthCheck.schema,
         configuredSchema: trimOptional(postgresConfig.settings.schema),
+        active: new Set(),
       };
 
       await this.destroyRuntimeState(connection.id);

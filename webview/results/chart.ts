@@ -55,7 +55,7 @@ function resolveChartPalette(respectTheme: boolean): {
 
 export async function renderChartCanvas(
   root: HTMLElement | null,
-  session: ResultSessionViewModel | undefined,
+  session: Pick<ResultSessionViewModel, 'chart'> | undefined,
 ): Promise<void> {
   if (!root || !session || session.chart.viewMode !== 'chart' || session.chart.reason) {
     destroyChart();

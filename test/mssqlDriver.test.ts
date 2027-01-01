@@ -631,7 +631,10 @@ describe('MssqlDriver', () => {
       abortSignal: abortController.signal,
     })[Symbol.asyncIterator]();
 
+    const sent = vi.spyOn(MockConnection.prototype, 'execSql');
     const nextPromise = iterator.next();
+    await vi.waitFor(() => expect(sent).toHaveBeenCalled());
+    sent.mockRestore();
     abortController.abort();
 
     await expect(nextPromise).rejects.toThrow('The SQL Server query was cancelled.');

@@ -39,6 +39,10 @@ export async function* streamVerticaQuery(options: {
 }): AsyncIterable<QueryResultPage> {
   const { state, connection, request, activeQueries, cancelQuery } = options;
   const managedClient = await state.pool.acquire();
+  if (request.abortSignal?.aborted) {
+    state.pool.release(managedClient);
+    throw new Error('The Vertica query was cancelled.');
+  }
   const queryId = randomUUID();
   const startedAt = Date.now();
   const queue = createAsyncQueue();
@@ -147,12 +151,18 @@ export async function* streamVerticaQuery(options: {
       enqueuePage([], true);
     };
 
-    await applySessionSettings(managedClient.client, state);
     lifecycle = createQueryLifecycle(
       request.abortSignal,
       request.timeoutSeconds,
       async () => cancelQuery(connection, queryId),
     );
+    // Inside the lifecycle: a cancel or timeout destroys the client, which also ends a silent SET.
+    await applySessionSettings(managedClient.client, state).catch((error: unknown) => {
+      throw normalizeVerticaError(error, { timeoutSeconds: request.timeoutSeconds, lifecycle });
+    });
+
+    if (lifecycle.cancelled) throw new Error('The Vertica query was cancelled.');
+    if (lifecycle.timedOut) throw new Error(formatTimeoutMessage(request.timeoutSeconds));
 
     const query = new VerticaQuery<readonly unknown[]>({
       text: request.sql,
@@ -249,12 +259,12 @@ export async function runBoundedVerticaQuery(options: {
   });
 
   try {
-    await applySessionSettings(managedClient.client, state);
     lifecycle = createQueryLifecycle(
       undefined,
       request.timeoutSeconds,
       async () => cancelQuery(state.connection, queryId),
     );
+    await applySessionSettings(managedClient.client, state);
     const result = await runArrayQuery(managedClient.client, {
       sql: request.sql,
       values: request.values,

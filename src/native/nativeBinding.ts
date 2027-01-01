@@ -5,6 +5,8 @@ import type {
   NativeBinding,
   NativeChartRequest,
   NativeChartResponse,
+  NativeColumnProfileRequest,
+  NativeColumnProfileResponse,
   NativeModule,
   NativePageResponse,
   NativeResultPageInput,
@@ -18,6 +20,9 @@ export type {
   NativeChartRequest,
   NativeChartResponse,
   NativeChartType,
+  NativeColumnProfileRequest,
+  NativeColumnProfileResponse,
+  NativeColumnValueCount,
   NativeFilterCriterion,
   NativePageResponse,
   NativeResultPageInput,
@@ -73,12 +78,20 @@ export class NativeResultStore implements NativeResultStoreContract {
     return decodeMessagePack<NativeChartResponse>(this.binding.chart(encodeMessagePack(request)));
   }
 
+  public columnProfile(request: NativeColumnProfileRequest): NativeColumnProfileResponse {
+    return decodeMessagePack<NativeColumnProfileResponse>(this.binding.columnProfile(encodeMessagePack(request)));
+  }
+
   public exportCsv(filePath: string, options?: NativeViewOptions): number {
     return this.binding.exportCsv(filePath, options ? encodeMessagePack(options) : undefined);
   }
 
   public exportJson(filePath: string, options?: NativeViewOptions): number {
     return this.binding.exportJson(filePath, options ? encodeMessagePack(options) : undefined);
+  }
+
+  public dispose(): void {
+    this.binding.dispose?.();
   }
 }
 

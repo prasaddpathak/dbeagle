@@ -28,7 +28,7 @@ jobs:
       - name: Set up Node.js
         uses: actions/setup-node@v6
         with:
-          node-version: 20
+          node-version: 24
           cache: npm
 
       - name: Set up Rust
@@ -102,7 +102,7 @@ jobs:
       - name: Set up Node.js
         uses: actions/setup-node@v6
         with:
-          node-version: 20
+          node-version: 24
           cache: npm
 
       - name: Set up Rust
@@ -130,6 +130,17 @@ jobs:
       - name: Package VSIX
         run: node ./scripts/package-vsix.mjs --target ${{ matrix.target }} --output artifacts/dbeagle-${{ matrix.target }}.vsix
 
+      - name: Package standalone CLI with Node and native assets
+        run: npm run package:cli
+
+      - name: Upload standalone CLI
+        uses: actions/upload-artifact@v7
+        with:
+          name: dbeagle-cli-${{ matrix.target }}
+          path: |
+            artifacts/*.tar.gz
+            artifacts/*.sha256
+
       - name: Upload VSIX artifact
         uses: actions/upload-artifact@v7
         with:
@@ -140,4 +151,7 @@ jobs:
         if: startsWith(github.ref, 'refs/tags/')
         uses: softprops/action-gh-release@v2
         with:
-          files: artifacts/dbeagle-${{ matrix.target }}.vsix
+          files: |
+            artifacts/dbeagle-${{ matrix.target }}.vsix
+            artifacts/*.tar.gz
+            artifacts/*.sha256

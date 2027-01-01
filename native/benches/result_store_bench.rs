@@ -122,6 +122,28 @@ fn bench_filter(c: &mut Criterion) {
     group.finish();
 }
 
+fn bench_column_profile(c: &mut Criterion) {
+    let page_payload = build_page_payload(100_000);
+    let request = encode_payload(&json!({ "column": "name", "limit": 100 }));
+    let store = seeded_store(&page_payload);
+
+    let mut group = c.benchmark_group("native_result_store");
+    group.measurement_time(Duration::from_secs(10));
+    group.sample_size(10);
+    group.throughput(Throughput::Elements(100_000));
+    group.bench_function(
+        BenchmarkId::new("profile_100k_rows", "column_profile"),
+        |b| {
+            b.iter(|| {
+                store
+                    .column_profile(&request)
+                    .expect("column profile should load");
+            });
+        },
+    );
+    group.finish();
+}
+
 fn bench_export(c: &mut Criterion) {
     let page_payload = build_page_payload(100_000);
     let store = seeded_store(&page_payload);
@@ -156,6 +178,7 @@ criterion_group!(
     bench_ingest,
     bench_sort,
     bench_filter,
+    bench_column_profile,
     bench_export
 );
 criterion_main!(benches);

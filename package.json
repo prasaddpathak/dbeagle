@@ -61,8 +61,21 @@
     "onLanguage:tsql"
   ],
   "main": "./dist/extension.js",
+  "bin": {
+    "dbeagle": "./dist/cli.js"
+  },
   "contributes": {
     "commands": [
+      {
+        "command": "dbeagle.importSharedConnections",
+        "title": "Import Shared Connections",
+        "category": "DBeagle"
+      },
+      {
+        "command": "dbeagle.shareConnection",
+        "title": "Share Connection with CLI and Desktop",
+        "category": "DBeagle"
+      },
       {
         "command": "dbeagle.addConnection",
         "title": "Add Connection",
@@ -640,6 +653,9 @@
     }
   },
   "scripts": {
+    "cli": "node ./dist/cli.js",
+    "package:cli": "node ./scripts/package-runtime.mjs",
+    "test:runtime:integration": "vitest run --config ./vitest.integration.config.ts test/runtimeIntegration.integration.ts",
     "build": "npm run build:native:debug && npm run build:sql-parser:debug && node ./esbuild.mjs",
     "build:release": "npm run build:native:release && npm run build:sql-parser:release && node ./esbuild.mjs --production",
     "build:native:debug": "napi build native --platform --cargo-cwd native",
@@ -685,6 +701,7 @@
     "vscode:prepublish": "npm run typecheck && npm run build:release"
   },
   "devDependencies": {
+    "@modelcontextprotocol/client": "2.0.0",
     "@napi-rs/cli": "^2.18.4",
     "@types/mocha": "^10.0.10",
     "@types/node": "^24.0.0",
@@ -704,6 +721,7 @@
     "vitest": "^3.2.4"
   },
   "dependencies": {
+    "@modelcontextprotocol/server": "2.0.0",
     "@msgpack/msgpack": "^3.1.2",
     "chart.js": "^4.5.1",
     "mysql2": "^3.20.0",
@@ -711,9 +729,10 @@
     "pg-cursor": "^2.19.0",
     "tedious": "^19.2.1",
     "trino-client": "^0.2.9",
-    "vertica-nodejs": "^1.1.4"
+    "vertica-nodejs": "^1.1.4",
+    "zod": "4.5.4"
   },
   "overrides": {
-    "axios": "1.15.0"
+    "axios": "1.20.0"
   }
 }

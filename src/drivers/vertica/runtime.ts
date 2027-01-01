@@ -4,7 +4,9 @@ import type {
   QueryResult,
   QueryRow,
 } from '../interfaces';
+import { CLOSE_DEADLINE_MS, settlesWithin } from '../deadlines';
 import {
+  formatTimeoutMessage,
   normalizeVerticaQueryResult,
   toColumns,
   toQueryRow,
@@ -53,7 +55,13 @@ function toQueryRows(rows: readonly unknown[] | undefined): readonly QueryRow[] 
 
 async function safeEndClient(client: Client): Promise<void> {
   try {
-    await client.end();
+    const ended = Promise.resolve(client.end());
+    // An idle client waits for the server to close the socket, which a silent server never does.
+    if (!(await settlesWithin(ended, CLOSE_DEADLINE_MS))) {
+      client.connection.stream?.destroy?.();
+      return;
+    }
+    await ended;
   } catch {
     return;
   }
@@ -122,6 +130,15 @@ export async function runHealthCheck(
   config: VerticaConnectionConfig,
 ): Promise<VerticaHealthCheckResult> {
   const managedClient = await pool.acquire();
+  // connectionTimeoutMillis ends once connected, so the health queries need their own limit.
+  const timeoutMs = toTimeoutMs(config.settings.timeoutSeconds);
+  let timedOut = false;
+  const deadline = timeoutMs > 0
+    ? setTimeout(() => {
+      timedOut = true;
+      void pool.destroy(managedClient);
+    }, timeoutMs)
+    : undefined;
 
   try {
     const result = await runArrayQuery(managedClient.client, {
@@ -147,7 +164,10 @@ export async function runHealthCheck(
       database,
       schema,
     };
+  } catch (error) {
+    throw timedOut ? new Error(formatTimeoutMessage(config.settings.timeoutSeconds)) : error;
   } finally {
+    clearTimeout(deadline);
     pool.release(managedClient);
   }
 }
@@ -223,10 +243,10 @@ export class VerticaConnectionPool {
     const clients = [...this.allClients];
     this.idleClients.length = 0;
     this.allClients.clear();
-    for (const client of clients) {
+    await Promise.all(clients.map((client) => {
       client.closed = true;
-      await safeEndClient(client.client);
-    }
+      return safeEndClient(client.client);
+    }));
   }
 
   private async createClient(): Promise<ManagedVerticaClient> {

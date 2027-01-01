@@ -1,5 +1,3 @@
-#![cfg_attr(not(feature = "node-api"), allow(dead_code))]
-
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -57,6 +55,7 @@ pub struct SortCriterion {
 #[serde(rename_all = "camelCase")]
 pub enum FilterOperator {
     Eq,
+    In,
     Neq,
     Gt,
     Gte,
@@ -100,6 +99,41 @@ pub struct ViewOptions {
     pub filters: Vec<FilterCriterion>,
     #[serde(default)]
     pub search: Option<SearchQuery>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ColumnProfileRequest {
+    pub column: ColumnSelector,
+    #[serde(default)]
+    pub options: ViewOptions,
+    #[serde(default = "default_profile_limit")]
+    pub limit: usize,
+}
+
+fn default_profile_limit() -> usize {
+    100
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct ColumnValueCount {
+    pub value: Value,
+    pub label: String,
+    pub count: usize,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct ColumnProfileResponse {
+    pub total_rows: usize,
+    pub visible_rows: usize,
+    pub column_index: usize,
+    pub distinct_values: usize,
+    pub truncated: bool,
+    pub values: Vec<ColumnValueCount>,
+    pub minimum: Option<Value>,
+    pub maximum: Option<Value>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
