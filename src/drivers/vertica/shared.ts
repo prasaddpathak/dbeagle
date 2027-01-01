@@ -150,6 +150,18 @@ export function normalizeVerticaQueryResult<Row = unknown>(
   return result as VerticaQueryResult<Row>;
 }
 
+// Vertica's own type ids. The result engine compares numbers only in columns it knows to be numeric.
+const VERTICA_TYPE_NAMES = new Map<number, string>([
+  [5, 'boolean'], [6, 'bigint'], [7, 'float8'], [8, 'char'], [9, 'varchar'], [10, 'date'], [11, 'time'], [12, 'timestamp'],
+  [13, 'timestamptz'], [15, 'timetz'], [16, 'numeric'], [17, 'varbinary'], [20, 'uuid'], [115, 'long varchar'], [116, 'long varbinary'], [117, 'binary'],
+]);
+
+/** Vertica integers are 64-bit: the driver's number would silently lose digits past 2^53. */
+export function parseVerticaInteger(value: string): number | string {
+  const number = Number(value);
+  return Number.isSafeInteger(number) ? number : value;
+}
+
 export function toColumns(fields: readonly VerticaField[] | undefined): QueryResult['columns'] {
   if (!fields) {
     return [];
@@ -157,6 +169,7 @@ export function toColumns(fields: readonly VerticaField[] | undefined): QueryRes
 
   return fields.map((field) => ({
     name: field.name,
+    type: VERTICA_TYPE_NAMES.get(field.dataTypeID ?? -1),
   }));
 }
 

@@ -107,6 +107,9 @@ export function buildPoolConfig(config: MySqlConnectionConfig): PoolOptions {
     connectTimeout: toTimeoutMs(config.settings.timeoutSeconds) || undefined,
     enableKeepAlive: true,
     keepAliveInitialDelay: 10_000,
+    // Dates shift by the client time zone and lose microseconds as Date; big integers lose digits as numbers.
+    dateStrings: true,
+    supportBigNumbers: true,
   };
 }
 
@@ -152,6 +155,12 @@ export function buildHealthCheckSuccessMessage(
   return `Connection verified. MySQL is reachable at ${location}.`;
 }
 
+const MYSQL_TYPE_NAMES = new Map<number, string>(
+  // Protocol type codes. mysql2 exposes only the code, and without a name the result engine sorts decimals as text.
+  [[0, 'decimal'], [1, 'tinyint'], [2, 'smallint'], [3, 'int'], [4, 'float'], [5, 'double'], [7, 'timestamp'], [8, 'bigint'], [9, 'mediumint'],
+    [10, 'date'], [11, 'time'], [12, 'datetime'], [13, 'year'], [15, 'varchar'], [16, 'bit'], [245, 'json'], [246, 'decimal'], [252, 'blob'], [253, 'varchar'], [254, 'char']],
+);
+
 export function toColumns(fields: readonly FieldPacket[] | undefined): QueryResult['columns'] {
   if (!fields) {
     return [];
@@ -159,7 +168,7 @@ export function toColumns(fields: readonly FieldPacket[] | undefined): QueryResu
 
   return fields.map((field) => ({
     name: field.name,
-    type: field.typeName?.toLowerCase(),
+    type: field.typeName?.toLowerCase() ?? MYSQL_TYPE_NAMES.get(field.columnType ?? -1),
   }));
 }
 

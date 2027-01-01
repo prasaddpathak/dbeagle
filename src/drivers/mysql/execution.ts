@@ -88,6 +88,8 @@ export async function* streamMySqlQuery(options: {
         : undefined,
     });
     const fieldsPromise = createFieldsPromise(query);
+    // The row stream reports the error first; without this the second report is unhandled and ends the process.
+    fieldsPromise.catch(() => undefined);
     rowStream = query.stream({
       objectMode: true,
       highWaterMark: request.pageSize,

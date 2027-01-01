@@ -14,6 +14,6 @@ export async function dispatchRpc(runtime: RuntimeEndpoint, input: unknown): Pro
   try {
     return { jsonrpc: '2.0', id, result: await runtime.invoke(request.method, request.params ?? {}) };
   } catch (error) {
-    return { jsonrpc: '2.0', id, error: { code: -32000, message: error instanceof Error ? error.message : 'Runtime operation failed.' } };
+    return { jsonrpc: '2.0', id, error: { code: -32000, message: error instanceof Error ? error.message : typeof error === 'string' && error ? error.slice(0, 4096) : 'Runtime operation failed.' } };
   }
 }

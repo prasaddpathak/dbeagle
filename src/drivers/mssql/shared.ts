@@ -230,7 +230,8 @@ export function toColumns(columns: readonly TediousColumnMetadata[] | undefined)
 
   return columns.map((column) => ({
     name: column.colName,
-    type: column.type?.name?.toLowerCase(),
+    // tedious names nullable types IntN, DecimalN, FloatN; the result engine knows them without the N.
+    type: column.type?.name?.toLowerCase().replace(/^(bit|int|decimal|numeric|float|money|datetime)n$/, '$1'),
   }));
 }
 

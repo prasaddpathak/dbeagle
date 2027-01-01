@@ -18,6 +18,17 @@ import {
 } from './shared';
 import { requireTrinoConnectionConfig } from './config';
 
+/** JSON numbers past 2^53 lose digits, so such integers stay as the text Trino sent. */
+export function parseTrinoResponse(body: unknown): unknown {
+  if (typeof body !== 'string' || body === '') return body;
+  try {
+    if (!/\d{16}/.test(body)) return JSON.parse(body) as unknown;
+    const exact = (_key: string, value: unknown, context?: { source?: string }) =>
+      typeof value === 'number' && !Number.isSafeInteger(value) && /^-?\d+$/.test(context?.source ?? '') ? context!.source : value;
+    return JSON.parse(body, exact as (key: string, value: unknown) => unknown) as unknown;
+  } catch { return body; }
+}
+
 export function createRuntimeState(config: ConnectionConfig, driverId: 'trino'): TrinoRuntimeState {
   const trinoConfig = requireTrinoConnectionConfig(config);
   const user = trimOptional(trinoConfig.settings.user);
@@ -42,6 +53,7 @@ export function createRuntimeState(config: ConnectionConfig, driverId: 'trino'):
 
   client.client.clientConfig.httpAgent = httpAgent;
   client.client.clientConfig.httpsAgent = httpsAgent;
+  client.client.clientConfig.transformResponse = parseTrinoResponse;
 
   return {
     client,

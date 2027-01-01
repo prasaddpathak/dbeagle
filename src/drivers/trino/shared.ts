@@ -16,6 +16,7 @@ import type {
 import { requireTrinoConnectionConfig } from './config';
 
 export interface InternalTrinoClientConfig {
+  transformResponse?: (body: unknown) => unknown;
   timeout?: number;
   httpAgent?: http.Agent;
   httpsAgent?: https.Agent;

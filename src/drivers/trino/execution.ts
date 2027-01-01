@@ -101,6 +101,12 @@ export async function* streamTrinoQuery(options: {
   const streamPages = async function* (): AsyncGenerator<QueryResultPage> {
     const iterator = await options.state.client.query(buildQuery(connection.config, options.request.sql));
     const lifecycle = createQueryLifecycle(options.request.abortSignal, timeoutSeconds);
+    const submittedId = (iterator as unknown as { iter?: { queryResult?: { id?: string } } }).iter?.queryResult?.id;
+    const cancelSubmitted = () => {
+      if (submittedId) void options.cancelQuery(submittedId).catch(() => undefined);
+    };
+    options.request.abortSignal?.addEventListener('abort', cancelSubmitted, { once: true });
+    if (options.request.abortSignal?.aborted) cancelSubmitted();
     const bufferedRows: (readonly unknown[])[] = [];
     let columns: QueryResult['columns'] = [];
     let pageNumber = 0;
@@ -122,7 +128,7 @@ export async function* streamTrinoQuery(options: {
         lastResult = result;
 
         const rows = toRows(result);
-        if (pendingFullPage && (!nextResult.done || rows.length > 0)) {
+        if (pendingFullPage && rows.length > 0) {
           yield pendingFullPage;
           producedPage = true;
           pendingFullPage = undefined;
@@ -181,6 +187,7 @@ export async function* streamTrinoQuery(options: {
         );
       }
     } finally {
+      options.request.abortSignal?.removeEventListener('abort', cancelSubmitted);
       lifecycle.dispose();
     }
   };

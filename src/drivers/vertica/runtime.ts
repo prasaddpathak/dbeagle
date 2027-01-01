@@ -8,6 +8,7 @@ import { CLOSE_DEADLINE_MS, settlesWithin } from '../deadlines';
 import {
   formatTimeoutMessage,
   normalizeVerticaQueryResult,
+  parseVerticaInteger,
   toColumns,
   toQueryRow,
   toTimeoutMs,
@@ -69,6 +70,7 @@ async function safeEndClient(client: Client): Promise<void> {
 
 async function connectVerticaClient(config: VerticaConnectionConfig): Promise<Client> {
   const client = new Client(buildClientConfig(config));
+  (client as unknown as { setTypeParser?(oid: number, parse: (value: string) => unknown): void }).setTypeParser?.(6, parseVerticaInteger);
   await client.connect();
   return client;
 }

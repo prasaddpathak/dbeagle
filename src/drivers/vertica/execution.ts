@@ -128,9 +128,15 @@ export async function* streamVerticaQuery(options: {
         return;
       }
 
+      let result: ReturnType<typeof normalizeVerticaQueryResult<readonly unknown[]>>;
+      try {
+        result = normalizeVerticaQueryResult(rawResult);
+      } catch (error) {
+        finishWithError(error);
+        return;
+      }
       settled = true;
       completed = true;
-      const result = normalizeVerticaQueryResult(rawResult);
       if (columns.length === 0) {
         columns = toColumns(result.fields);
       }
