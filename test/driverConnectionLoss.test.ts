@@ -1,5 +1,4 @@
 import { EventEmitter } from 'node:events';
-import { Readable } from 'node:stream';
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -12,7 +11,6 @@ class FakeMySqlQueryConnection extends EventEmitter {
   silent = false;
   /** Emitted from query() itself, as mysql2 does for a connection that is already dead. */
   deadOnQuery: Error | undefined;
-  rows = new Readable({ objectMode: true, read: () => undefined });
 
   query(options: { readonly sql: string }, callback?: (error: null, rows: unknown[], fields: unknown[]) => void) {
     if (callback) {
@@ -21,8 +19,11 @@ class FakeMySqlQueryConnection extends EventEmitter {
     }
     void options;
     if (this.deadOnQuery) this.emit('error', this.deadOnQuery);
-    return { once: () => undefined, stream: () => this.rows };
+    // A streaming query that never reports anything, as after a lost socket.
+    return new EventEmitter();
   }
+
+  resume() {}
 
   release() { this.released = true; }
   destroy() { this.destroyed = true; }

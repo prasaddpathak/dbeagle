@@ -147,7 +147,8 @@ describe('PostgreSQL adaptive fetch', () => {
     reset(100_000);
     const result = await pages(100);
     expect(requests.slice(0, 5)).toEqual([101, 404, 1_616, 6_464, MAX_FETCH_ROWS]);
-    expect(result[0].requestsBefore).toBe(1);
+    // The second read is already on its way when the first page is handed over.
+    expect(result[0].requestsBefore).toBe(2);
     expect(requests.length).toBeLessThan(20);
   });
 

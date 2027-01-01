@@ -57,48 +57,35 @@ class MockMySqlError extends Error {
 
 class MockQuery {
   private readonly listeners = new Map<string, Array<(...args: unknown[]) => void>>();
-  private pendingReject: ((reason: unknown) => void) | undefined;
 
   constructor(private readonly plan: MockQueryPlan) {}
 
-  once(event: string, listener: (...args: unknown[]) => void): this {
-    const wrappedListener = (...args: unknown[]) => {
-      this.removeListener(event, wrappedListener);
-      listener(...args);
-    };
-
+  // Like mysql2, a query without a callback reports through events, after the listeners are attached.
+  on(event: string, listener: (...args: unknown[]) => void): this {
     const listeners = this.listeners.get(event) ?? [];
-    listeners.push(wrappedListener);
+    listeners.push(listener);
     this.listeners.set(event, listeners);
     return this;
   }
 
-  stream(): AsyncIterable<readonly unknown[]> {
-    return {
-      [Symbol.asyncIterator]: async function* (this: MockQuery) {
-        if (this.plan.fields) {
-          this.emit('fields', [...this.plan.fields]);
-        }
+  run(): void {
+    if (this.plan.fields) {
+      this.emit('fields', [...this.plan.fields]);
+    }
 
-        if (this.plan.hang) {
-          activeHangingQueries.add(this);
-          await new Promise<never>((_resolve, reject) => {
-            this.pendingReject = reject;
-          });
-        }
+    if (this.plan.hang) {
+      activeHangingQueries.add(this);
+      return;
+    }
 
-        if (this.plan.error) {
-          this.emit('error', this.plan.error);
-          throw this.plan.error;
-        }
-
-        for (const row of this.plan.streamRows ?? []) {
-          yield [...row];
-        }
-
-        this.emit('end');
-      }.bind(this),
-    };
+    if (this.plan.error) {
+      this.emit('error', this.plan.error);
+    } else {
+      for (const row of this.plan.streamRows ?? []) {
+        this.emit('result', [...row]);
+      }
+    }
+    this.emit('end');
   }
 
   startCallback(
@@ -113,34 +100,18 @@ class MockQuery {
   }
 
   fail(error: Error): void {
-    if (!this.pendingReject) {
+    if (!activeHangingQueries.delete(this)) {
       return;
     }
 
-    const reject = this.pendingReject;
-    this.pendingReject = undefined;
-    activeHangingQueries.delete(this);
     this.emit('error', error);
-    reject(error);
+    this.emit('end');
   }
 
   private emit(event: string, ...args: unknown[]): void {
-    const listeners = this.listeners.get(event) ?? [];
-    for (const listener of listeners) {
+    for (const listener of this.listeners.get(event) ?? []) {
       listener(...args);
     }
-  }
-
-  private removeListener(event: string, listener: (...args: unknown[]) => void): void {
-    const listeners = this.listeners.get(event);
-    if (!listeners) {
-      return;
-    }
-
-    this.listeners.set(
-      event,
-      listeners.filter((candidate) => candidate !== listener),
-    );
   }
 }
 
@@ -181,10 +152,16 @@ class MockPoolConnection extends EventEmitter {
     const query = new MockQuery(plan);
     if (callback) {
       query.startCallback(callback);
+    } else {
+      queueMicrotask(() => query.run());
     }
 
     return query;
   }
+
+  pause(): void {}
+
+  resume(): void {}
 
   release(): void {
     this.released = true;

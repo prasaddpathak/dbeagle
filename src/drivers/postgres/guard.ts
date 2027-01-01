@@ -22,6 +22,7 @@ function connectionLostError(cause?: Error): Error {
  */
 export class PostgresClientGuard {
   private failure: Error | undefined;
+  private abandoned = false;
   private readonly waiters = new Set<(error: Error) => void>();
   private readonly onError = (error: Error) => this.fail(connectionLostError(error));
   private readonly onEnd = () => this.fail(connectionLostError());
@@ -33,6 +34,11 @@ export class PostgresClientGuard {
 
   get broken(): boolean {
     return this.failure !== undefined;
+  }
+
+  /** Why the connection was lost, unless this side gave up on it. */
+  get dropped(): Error | undefined {
+    return this.abandoned ? undefined : this.failure;
   }
 
   run<T>(step: () => PromiseLike<T>): Promise<T> {
@@ -65,6 +71,7 @@ export class PostgresClientGuard {
 
   /** Stops waiting for the server: pending steps reject with `reason` and the socket is destroyed. */
   abandon(reason: Error): void {
+    this.abandoned ||= !this.failure;
     this.fail(reason);
     destroyPostgresSocket(this.client);
   }

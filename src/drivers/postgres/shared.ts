@@ -54,6 +54,11 @@ export interface PostgresQueryLifecycle {
 
 export interface ActivePostgresQuery {
   cancelSent?: boolean;
+  cancelling?: Promise<void>;
+  /** A command of this query is running on the server, so a cancel has something to interrupt. */
+  busy?: boolean;
+  /** Cancelled between commands: the query only has to stop before its next one. */
+  stopRequested?: boolean;
   readonly state: PostgresRuntimeState;
   readonly processId: number;
 }
@@ -306,8 +311,9 @@ export function readCursor(
         return;
       }
 
+      // The cursor keeps its array until the next read; emptied, handed-over rows can be collected.
       resolve({
-        rows: rows.map((row) => [...row]),
+        rows: rows.splice(0),
         result: result as QueryArrayResult<unknown[]>,
       });
     });
@@ -333,24 +339,69 @@ async function validateConfiguredSchema(
   }
 }
 
-export async function applySessionSettings(
+async function setSessionSettings(
   client: PostgresPoolClient,
-  state: PostgresRuntimeState,
-  timeoutSeconds: number | undefined,
+  configuredSchema: string | undefined,
+  timeoutMs: number,
 ): Promise<void> {
   await client.query({
     text: "SELECT pg_catalog.set_config('statement_timeout', $1, false)",
-    values: [String(toTimeoutMs(timeoutSeconds))],
+    values: [String(timeoutMs)],
   });
 
-  if (!state.configuredSchema) {
+  if (!configuredSchema) {
     return;
   }
 
   await client.query({
     text: "SELECT pg_catalog.set_config('search_path', $1, false)",
-    values: [quoteSearchPathIdentifier(state.configuredSchema)],
+    values: [quoteSearchPathIdentifier(configuredSchema)],
   });
+}
+
+/** Per idle client, the statement timeout it is being given; undefined inside if that failed. */
+const prepared = new WeakMap<PostgresPoolClient, Promise<number | undefined>>();
+
+/**
+ * Restores the settings as soon as a query is done, so that the next one does not wait a round trip for
+ * them. Whatever the finished query changed is overwritten before the session is used again.
+ */
+export function prepareSession(
+  client: PostgresPoolClient,
+  configuredSchema: string | undefined,
+  timeoutSeconds: number | undefined,
+): void {
+  const timeoutMs = toTimeoutMs(timeoutSeconds);
+  prepared.set(client, setSessionSettings(client, configuredSchema, timeoutMs).then(() => timeoutMs, () => undefined));
+}
+
+export async function applySessionSettings(
+  client: PostgresPoolClient,
+  state: PostgresRuntimeState,
+  timeoutSeconds: number | undefined,
+): Promise<void> {
+  const pending = prepared.get(client);
+  prepared.delete(client);
+  if ((await pending) !== toTimeoutMs(timeoutSeconds)) {
+    await setSessionSettings(client, state.configuredSchema, toTimeoutMs(timeoutSeconds));
+  }
+}
+
+/** Reconnects ahead of the next query, which would otherwise wait for it, after a cancel cost a session. */
+export async function replaceDiscardedSession(
+  state: PostgresRuntimeState,
+  timeoutSeconds: number | undefined,
+): Promise<void> {
+  // An idle session is simply borrowed and returned. Failures are left for the next query to report.
+  try {
+    const client = (await state.pool.connect()) as PostgresPoolClient;
+    if (!prepared.has(client)) {
+      prepareSession(client, state.configuredSchema, timeoutSeconds);
+    }
+    client.release();
+  } catch {
+    return;
+  }
 }
 
 export async function runHealthCheck(
@@ -379,16 +430,14 @@ export async function runHealthCheck(
 
     if (configuredSchema) {
       await guard.run(() => validateConfiguredSchema(client, row.database_name, configuredSchema));
-      await guard.run(() => client.query({
-        text: "SELECT pg_catalog.set_config('search_path', $1, false)",
-        values: [quoteSearchPathIdentifier(configuredSchema)],
-      }));
+      prepareSession(client, configuredSchema, timeoutSeconds);
       return {
         database: row.database_name,
         schema: configuredSchema,
       };
     }
 
+    prepareSession(client, undefined, timeoutSeconds);
     return {
       database: row.database_name,
       schema: row.schema_name ?? undefined,

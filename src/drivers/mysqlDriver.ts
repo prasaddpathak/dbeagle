@@ -119,11 +119,7 @@ export class MySqlDriver implements DatabaseDriver {
           }
         : request;
 
-    return runBoundedMySqlQuery({
-      state,
-      request: resolvedRequest as MySqlBoundedQueryRequest,
-      activeQueries: this.activeQueries,
-    });
+    return this.runBounded(state, resolvedRequest as MySqlBoundedQueryRequest);
   }
 
   async *stream(connection: DatabaseConnection, request: StreamQueryRequest): AsyncIterable<QueryResultPage> {
@@ -139,10 +135,19 @@ export class MySqlDriver implements DatabaseDriver {
 
   async cancel(_connection: DatabaseConnection, queryId: string): Promise<void> {
     const activeQuery = this.activeQueries.get(queryId);
-    if (!activeQuery || activeQuery.cancelSent) {
+    if (!activeQuery || activeQuery.finished) {
       return;
     }
 
+    // The abort listener and the caller both ask; one KILL QUERY serves them.
+    activeQuery.cancelling ??= this.killQuery(activeQuery).catch((error: unknown) => {
+      activeQuery.cancelling = undefined;
+      throw error;
+    });
+    return activeQuery.cancelling;
+  }
+
+  private async killQuery(activeQuery: ActiveMySqlQuery): Promise<void> {
     const cancelConnection = createMySqlSideConnection(activeQuery.state.connection.config);
 
     // An error between commands is reported as an event; unhandled, it would end the process.
@@ -150,11 +155,14 @@ export class MySqlDriver implements DatabaseDriver {
     const attempt = (async () => {
       await connectSideConnection(cancelConnection);
       // The target may have finished while the side connection was opening.
-      if (this.activeQueries.get(queryId) !== activeQuery || activeQuery.cancelSent) return;
+      // Asked of the statement, not the registry: one given up on while connecting still has to be killed.
+      // Its session is discarded, and MySQL does not reuse thread ids, so nothing else can be hit.
+      if (activeQuery.finished) return;
       activeQuery.cancelSent = true;
       await new Promise<void>((resolve, reject) => {
         cancelConnection.query(`KILL QUERY ${Math.trunc(activeQuery.threadId)}`, (error) => {
-          if (error) {
+          // A thread that is already gone has nothing left to stop.
+          if (error && error.code !== 'ER_NO_SUCH_THREAD') {
             reject(error);
             return;
           }
@@ -183,21 +191,11 @@ export class MySqlDriver implements DatabaseDriver {
   }
 
   async getCatalogs(connection: DatabaseConnection): Promise<readonly CatalogInfo[]> {
-    return getMySqlCatalogs(this.requireRuntimeState(connection), (state, request) =>
-      runBoundedMySqlQuery({
-        state,
-        request,
-        activeQueries: this.activeQueries,
-      }));
+    return getMySqlCatalogs(this.requireRuntimeState(connection), (state, request) => this.runBounded(state, request));
   }
 
   async getSchemas(connection: DatabaseConnection, catalog: string): Promise<readonly SchemaInfo[]> {
-    return getMySqlSchemas(this.requireRuntimeState(connection), catalog, (state, request) =>
-      runBoundedMySqlQuery({
-        state,
-        request,
-        activeQueries: this.activeQueries,
-      }));
+    return getMySqlSchemas(this.requireRuntimeState(connection), catalog, (state, request) => this.runBounded(state, request));
   }
 
   async getTables(
@@ -205,12 +203,7 @@ export class MySqlDriver implements DatabaseDriver {
     catalog: string,
     schema: string,
   ): Promise<readonly TableInfo[]> {
-    return getMySqlTables(this.requireRuntimeState(connection), catalog, schema, (state, request) =>
-      runBoundedMySqlQuery({
-        state,
-        request,
-        activeQueries: this.activeQueries,
-      }));
+    return getMySqlTables(this.requireRuntimeState(connection), catalog, schema, (state, request) => this.runBounded(state, request));
   }
 
   async getSchemaColumns(
@@ -218,12 +211,7 @@ export class MySqlDriver implements DatabaseDriver {
     catalog: string,
     schema: string,
   ): Promise<readonly ColumnInfo[]> {
-    return getMySqlSchemaColumns(this.requireRuntimeState(connection), catalog, schema, (state, request) =>
-      runBoundedMySqlQuery({
-        state,
-        request,
-        activeQueries: this.activeQueries,
-      }));
+    return getMySqlSchemaColumns(this.requireRuntimeState(connection), catalog, schema, (state, request) => this.runBounded(state, request));
   }
 
   async getColumns(
@@ -232,12 +220,16 @@ export class MySqlDriver implements DatabaseDriver {
     schema: string,
     table: string,
   ): Promise<readonly ColumnInfo[]> {
-    return getMySqlColumns(this.requireRuntimeState(connection), catalog, schema, table, (state, request) =>
-      runBoundedMySqlQuery({
-        state,
-        request,
-        activeQueries: this.activeQueries,
-      }));
+    return getMySqlColumns(this.requireRuntimeState(connection), catalog, schema, table, (state, request) => this.runBounded(state, request));
+  }
+
+  private runBounded(state: MySqlRuntimeState, request: MySqlBoundedQueryRequest): Promise<QueryResult> {
+    return runBoundedMySqlQuery({
+      state,
+      request,
+      activeQueries: this.activeQueries,
+      cancelQuery: (runtimeConnection, queryId) => this.cancel(runtimeConnection, queryId),
+    });
   }
 
   private async destroyRuntimeState(connectionId: string): Promise<void> {

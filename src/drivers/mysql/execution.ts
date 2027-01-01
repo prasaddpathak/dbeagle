@@ -1,13 +1,13 @@
 import { randomUUID } from 'node:crypto';
-import type { Readable } from 'node:stream';
 
 import type {
   DatabaseConnection,
   QueryResult,
   QueryResultPage,
-  QueryRow,
   StreamQueryRequest,
 } from '../interfaces';
+import { CANCEL_GRACE_MS, settlesWithin } from '../deadlines';
+import { MySqlRowPages } from './rows';
 import type {
   ActiveMySqlQuery,
   MySqlBoundedQueryRequest,
@@ -15,15 +15,14 @@ import type {
   MySqlRuntimeState,
 } from './shared';
 import {
-  createFieldsPromise,
   createQueryLifecycle,
   getPoolConnection,
   normalizeMySqlError,
   releaseQueryConnection,
+  replaceDiscardedSession,
   requiresConnectionDestroy,
   startQuery,
   toColumns,
-  toQueryRow,
   toQueryStats,
 } from './shared';
 
@@ -46,24 +45,21 @@ export async function* streamMySqlQuery(options: {
   let lifecycle: MySqlQueryLifecycle | undefined;
   let destroyConnection = false;
   let failure: Error | undefined;
-  let rowStream: Readable | undefined;
+  let pages: MySqlRowPages | undefined;
 
   if (!Number.isInteger(threadId)) {
     queryConnection.release();
     throw new Error('The MySQL connection did not expose a thread id for cancellation.');
   }
 
-  activeQueries.set(queryId, {
-    state,
-    queryConnection,
-    threadId,
-  });
+  const activeQuery: ActiveMySqlQuery = { state, queryConnection, threadId };
+  activeQueries.set(queryId, activeQuery);
 
   // mysql2 reports a lost socket to the connection, never to a streaming query, so end the stream here.
   const abandon = (error: Error) => {
     failure ??= error;
     destroyConnection = true;
-    rowStream?.destroy(failure);
+    pages?.fail(failure);
   };
   const onConnectionError = (error: Error) => {
     abandon(new Error(`The connection to MySQL was lost before the query finished (${error.message}). It was not retried.`));
@@ -73,117 +69,52 @@ export async function* streamMySqlQuery(options: {
   try {
     lifecycle = createQueryLifecycle(
       request.abortSignal,
+      request.timeoutSeconds,
       async () => cancelQuery(connection, queryId),
       () => {
         abandon(new Error('The MySQL server did not respond to the cancel request.'));
         queryConnection.destroy();
       },
     );
+    const activeLifecycle = lifecycle;
 
-    const query = queryConnection.query({
-      sql: request.sql,
-      rowsAsArray: true,
-      timeout: request.timeoutSeconds !== undefined && request.timeoutSeconds > 0
-        ? Math.trunc(request.timeoutSeconds * 1000)
-        : undefined,
+    const query = queryConnection.query({ sql: request.sql, rowsAsArray: true });
+    pages = new MySqlRowPages(query, queryConnection, request.pageSize, () => {
+      activeQuery.finished = true;
+      activeLifecycle.completed();
     });
-    const fieldsPromise = createFieldsPromise(query);
-    // The row stream reports the error first; without this the second report is unhandled and ends the process.
-    fieldsPromise.catch(() => undefined);
-    rowStream = query.stream({
-      objectMode: true,
-      highWaterMark: request.pageSize,
-    }) as Readable;
     if (failure) {
       throw failure;
     }
 
-    let columns: QueryResult['columns'] = [];
+    let columns: QueryResult['columns'] | undefined;
     let pageNumber = 0;
     let rowCount = 0;
-    let currentPage: QueryRow[] = [];
-    let readyPage: QueryRow[] | undefined;
 
-    for await (const row of rowStream) {
-      currentPage.push(toQueryRow(row));
-
-      if (currentPage.length < request.pageSize) {
-        continue;
+    while (true) {
+      const page = await pages.take();
+      // A killed statement can still end normally (SLEEP returns 1), and rows may already be waiting.
+      if (lifecycle.cancelled || lifecycle.timedOut) {
+        throw new Error('The MySQL query was stopped.');
       }
-
-      if (readyPage) {
-        if (columns.length === 0) {
-          columns = toColumns(await fieldsPromise);
-        }
-
-        rowCount += readyPage.length;
-        yield {
-          columns,
-          rows: readyPage,
-          pageNumber,
-          isLast: false,
-          queryId,
-          stats: toQueryStats(rowCount, startedAt),
-        };
-        pageNumber += 1;
-      }
-
-      readyPage = currentPage;
-      currentPage = [];
-    }
-
-    if (columns.length === 0) {
-      columns = toColumns(await fieldsPromise);
-    }
-
-    if (readyPage) {
-      rowCount += readyPage.length;
+      columns ??= toColumns(pages.fields);
+      rowCount += page.rows.length;
       yield {
         columns,
-        rows: readyPage,
+        rows: page.rows,
         pageNumber,
-        isLast: currentPage.length === 0,
+        isLast: page.isLast,
         queryId,
         stats: toQueryStats(rowCount, startedAt),
       };
 
-      if (currentPage.length > 0) {
-        pageNumber += 1;
-        rowCount += currentPage.length;
-        yield {
-          columns,
-          rows: currentPage,
-          pageNumber,
-          isLast: true,
-          queryId,
-          stats: toQueryStats(rowCount, startedAt),
-        };
+      if (page.isLast) {
+        return;
       }
-
-      return;
+      pageNumber += 1;
+      // Queued rows would otherwise follow back to back, and status or cancel requests would wait.
+      await new Promise<void>((resolve) => setImmediate(resolve));
     }
-
-    if (currentPage.length > 0) {
-      rowCount += currentPage.length;
-      yield {
-        columns,
-        rows: currentPage,
-        pageNumber,
-        isLast: true,
-        queryId,
-        stats: toQueryStats(rowCount, startedAt),
-      };
-      return;
-    }
-
-    yield {
-      columns,
-      rows: [],
-      pageNumber: 0,
-      isLast: true,
-      queryId,
-      stats: toQueryStats(0, startedAt),
-    };
   } catch (error) {
     destroyConnection ||= requiresConnectionDestroy(error);
     throw normalizeMySqlError(failure ?? error, {
@@ -192,14 +123,25 @@ export async function* streamMySqlQuery(options: {
     });
   } finally {
     lifecycle?.dispose();
-    // A delayed KILL QUERY must never reach the next borrower of this session.
-    destroyConnection ||= activeQueries.get(queryId)?.cancelSent === true;
+    // A delayed KILL QUERY must never reach the next borrower of this session, nor may unread rows.
+    destroyConnection ||= activeQuery.cancelSent === true || !activeQuery.finished;
+    // A statement still running is killed, and read to its end before the socket is closed: closed first,
+    // the server can sit blocked on a write that KILL QUERY does not interrupt.
+    if (!activeQuery.finished) {
+      void cancelQuery(connection, queryId).catch(() => undefined);
+      if (!failure && pages) {
+        await settlesWithin(pages.discard(), CANCEL_GRACE_MS);
+      }
+    }
     activeQueries.delete(queryId);
     // A discarded connection keeps the listener: it may still report errors while closing.
     if (!destroyConnection) {
       queryConnection.removeListener('error', onConnectionError);
     }
     releaseQueryConnection(queryConnection, destroyConnection);
+    if (activeQuery.cancelSent || activeQuery.cancelling) {
+      replaceDiscardedSession(state);
+    }
   }
 }
 
@@ -207,28 +149,45 @@ export async function runBoundedMySqlQuery(options: {
   readonly state: MySqlRuntimeState;
   readonly request: MySqlBoundedQueryRequest;
   readonly activeQueries: Map<string, ActiveMySqlQuery>;
+  readonly cancelQuery: (connection: DatabaseConnection, queryId: string) => Promise<void>;
 }): Promise<QueryResult> {
-  const { state, request, activeQueries } = options;
+  const { state, request, activeQueries, cancelQuery } = options;
   const queryConnection = await getPoolConnection(state.pool);
   const startedAt = Date.now();
   const queryId = randomUUID();
   const threadId = queryConnection.threadId;
   let destroyConnection = false;
+  let lifecycle: MySqlQueryLifecycle | undefined;
 
   if (!Number.isInteger(threadId)) {
     queryConnection.release();
     throw new Error('The MySQL connection did not expose a thread id for cancellation.');
   }
 
-  activeQueries.set(queryId, {
-    state,
-    queryConnection,
-    threadId,
-  });
+  const activeQuery: ActiveMySqlQuery = { state, queryConnection, threadId };
+  activeQueries.set(queryId, activeQuery);
 
   try {
-    const { promise } = startQuery(queryConnection, request);
-    const result = await promise;
+    let unresponsive: (error: Error) => void = () => undefined;
+    const silent = new Promise<never>((_resolve, reject) => {
+      unresponsive = reject;
+    });
+    lifecycle = createQueryLifecycle(
+      undefined,
+      request.timeoutSeconds,
+      async () => cancelQuery(state.connection, queryId),
+      () => {
+        destroyConnection = true;
+        queryConnection.destroy();
+        unresponsive(new Error('The MySQL server did not respond to the cancel request.'));
+      },
+    );
+    const { promise } = startQuery(queryConnection, { sql: request.sql, values: request.values });
+    const result = await Promise.race([promise, silent]);
+    activeQuery.finished = true;
+    if (lifecycle.timedOut) {
+      throw new Error('The MySQL query was stopped.');
+    }
     const rows = result.rows.slice(0, request.rowLimit);
     const stats = toQueryStats(rows.length, startedAt);
 
@@ -242,14 +201,20 @@ export async function runBoundedMySqlQuery(options: {
       stats,
     };
   } catch (error) {
-    destroyConnection = requiresConnectionDestroy(error);
+    destroyConnection ||= requiresConnectionDestroy(error);
     throw normalizeMySqlError(error, {
       timeoutSeconds: request.timeoutSeconds,
+      lifecycle,
     });
   } finally {
+    lifecycle?.dispose();
     // A delayed KILL QUERY must never reach the next borrower of this session.
-    destroyConnection ||= activeQueries.get(queryId)?.cancelSent === true;
+    destroyConnection ||= activeQuery.cancelSent === true;
+    activeQuery.finished = true;
     activeQueries.delete(queryId);
     releaseQueryConnection(queryConnection, destroyConnection);
+    if (activeQuery.cancelSent) {
+      replaceDiscardedSession(state);
+    }
   }
 }

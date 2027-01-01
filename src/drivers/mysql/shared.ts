@@ -37,11 +37,17 @@ export interface MySqlHealthCheckResult {
 
 export interface MySqlQueryLifecycle {
   readonly cancelled: boolean;
+  readonly timedOut: boolean;
+  /** The statement has ended on the server, so the timeout no longer applies. */
+  completed(): void;
   dispose(): void;
 }
 
 export interface ActiveMySqlQuery {
   cancelSent?: boolean;
+  cancelling?: Promise<void>;
+  /** The server has sent its whole answer: there is nothing left to kill. */
+  finished?: boolean;
   readonly state: MySqlRuntimeState;
   readonly queryConnection: PoolConnection;
   readonly threadId: number;
@@ -168,11 +174,20 @@ export function toColumns(fields: readonly FieldPacket[] | undefined): QueryResu
 
   return fields.map((field) => ({
     name: field.name,
-    type: field.typeName?.toLowerCase() ?? MYSQL_TYPE_NAMES.get(field.columnType ?? -1),
+    type: field.typeName?.toLowerCase() ?? typeName(field),
   }));
 }
 
-export function toQueryRow(row: unknown): QueryRow {
+/** Character set number of bytes without a character set. */
+const BINARY_CHARSET = 63;
+
+function typeName(field: FieldPacket): string | undefined {
+  const name = MYSQL_TYPE_NAMES.get(field.columnType ?? -1);
+  // The protocol sends TEXT columns under the BLOB type codes; only the character set tells them apart.
+  return name === 'blob' && field.characterSet !== undefined && field.characterSet !== BINARY_CHARSET ? 'text' : name;
+}
+
+function toQueryRow(row: unknown): QueryRow {
   if (Array.isArray(row)) {
     return [...row];
   }
@@ -218,14 +233,14 @@ export function normalizeMySqlError(
   error: unknown,
   options: {
     readonly timeoutSeconds: number | undefined;
-    readonly lifecycle?: Pick<MySqlQueryLifecycle, 'cancelled'>;
+    readonly lifecycle?: Pick<MySqlQueryLifecycle, 'cancelled' | 'timedOut'>;
   },
 ): Error {
   if (options.lifecycle?.cancelled) {
     return new Error('The MySQL query was cancelled.');
   }
 
-  if (isTimeoutError(error)) {
+  if (options.lifecycle?.timedOut || isTimeoutError(error)) {
     return new Error(formatTimeoutMessage(options.timeoutSeconds));
   }
 
@@ -300,6 +315,12 @@ export function closeSideConnection(connection: ReturnType<typeof createConnecti
   });
 }
 
+/** Reconnects ahead of the next query, which would otherwise wait for it, after a cancel cost a session. */
+export function replaceDiscardedSession(state: MySqlRuntimeState): void {
+  // An idle session is simply borrowed and returned. Failures are left for the next query to report.
+  void getPoolConnection(state.pool).then((connection) => connection.release()).catch(() => undefined);
+}
+
 export function releaseQueryConnection(connection: PoolConnection, destroyConnection: boolean): void {
   if (destroyConnection) {
     connection.destroy();
@@ -347,40 +368,20 @@ export function startQuery(
   };
 }
 
-export function createFieldsPromise(query: Query): Promise<readonly FieldPacket[]> {
-  return new Promise((resolve, reject) => {
-    let settled = false;
-
-    query.once('fields', (fields) => {
-      settled = true;
-      resolve([...fields]);
-    });
-    query.once('error', (error) => {
-      if (settled) {
-        return;
-      }
-
-      settled = true;
-      reject(error);
-    });
-    query.once('end', () => {
-      if (settled) {
-        return;
-      }
-
-      settled = true;
-      resolve([]);
-    });
-  });
-}
-
 export async function runHealthCheck(
   pool: Pool,
   config: MySqlConnectionConfig,
 ): Promise<MySqlHealthCheckResult> {
+  // The handshake authenticates and selects the database; an unknown one is rejected there.
   const connection = await getPoolConnection(pool);
 
   try {
+    // The server may report a mixed-case name in lower case, so only then is it asked.
+    const configured = trimOptional(config.settings.database);
+    if (configured && configured === configured.toLowerCase()) {
+      return { database: configured };
+    }
+
     const { promise } = startQuery(connection, {
       sql: 'SELECT DATABASE() AS database_name',
       timeoutSeconds: config.settings.timeoutSeconds,
@@ -397,12 +398,15 @@ export async function runHealthCheck(
 
 export function createQueryLifecycle(
   abortSignal: AbortSignal | undefined,
+  timeoutSeconds: number | undefined,
   cancelQuery: () => Promise<void>,
   onUnresponsive?: () => void,
 ): MySqlQueryLifecycle {
   let cancelled = abortSignal?.aborted ?? false;
   let cancelListener: (() => void) | undefined;
   let graceHandle: NodeJS.Timeout | undefined;
+  let timedOut = false;
+  let timeoutHandle: NodeJS.Timeout | undefined;
 
   const requestCancellation = () => {
     if (onUnresponsive) {
@@ -423,11 +427,27 @@ export function createQueryLifecycle(
     }
   }
 
+  // A timeout must stop the statement on the server, not only stop waiting for it.
+  const timeoutMs = toTimeoutMs(timeoutSeconds);
+  if (timeoutMs > 0) {
+    timeoutHandle = setTimeout(() => {
+      timedOut = true;
+      requestCancellation();
+    }, timeoutMs);
+  }
+
   return {
     get cancelled() {
       return cancelled;
     },
+    get timedOut() {
+      return timedOut;
+    },
+    completed() {
+      clearTimeout(timeoutHandle);
+    },
     dispose() {
+      clearTimeout(timeoutHandle);
       if (cancelListener) {
         abortSignal?.removeEventListener('abort', cancelListener);
       }

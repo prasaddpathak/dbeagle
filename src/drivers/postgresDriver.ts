@@ -139,10 +139,24 @@ export class PostgresDriver implements DatabaseDriver {
 
   async cancel(_connection: DatabaseConnection, queryId: string): Promise<void> {
     const activeQuery = this.activeQueries.get(queryId);
-    if (!activeQuery || activeQuery.cancelSent) {
+    if (!activeQuery) {
+      return;
+    }
+    // With nothing running there is nothing to interrupt, and the session stays usable.
+    if (!activeQuery.busy && !activeQuery.cancelSent) {
+      activeQuery.stopRequested = true;
       return;
     }
 
+    // The abort listener and the caller both ask; one side connection serves them.
+    activeQuery.cancelling ??= this.sendCancel(queryId, activeQuery).catch((error: unknown) => {
+      activeQuery.cancelling = undefined;
+      throw error;
+    });
+    return activeQuery.cancelling;
+  }
+
+  private async sendCancel(queryId: string, activeQuery: ActivePostgresQuery): Promise<void> {
     const cancelClient = createCancelClient(activeQuery.state.connection.config);
     // A drop after connecting is also reported as an event; unhandled, it would end the process.
     cancelClient.on('error', () => undefined);
@@ -150,6 +164,11 @@ export class PostgresDriver implements DatabaseDriver {
       await cancelClient.connect();
       // The target may have finished while the side connection was opening.
       if (this.activeQueries.get(queryId) !== activeQuery || activeQuery.cancelSent) return;
+      // The command may have ended too: a cancel sent now could hit whatever the session runs next.
+      if (!activeQuery.busy) {
+        activeQuery.stopRequested = true;
+        return;
+      }
       activeQuery.cancelSent = true;
       await cancelClient.query({
         text: 'SELECT pg_catalog.pg_cancel_backend($1)',

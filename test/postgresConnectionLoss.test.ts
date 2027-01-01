@@ -15,6 +15,7 @@ class FakeCursor extends EventEmitter {
   read(_rows: number, callback: (error: Error | undefined, rows: unknown[][], result: unknown) => void): void {
     this.client.reads += 1;
     if (this.client.silent.has('read')) {
+      this.client.answerRead = () => callback(undefined, [[1]], { fields: [{ name: 'value', dataTypeID: 23 }] });
       return;
     }
     const rows = this.client.batches.shift() ?? [];
@@ -33,6 +34,8 @@ class FakeClient extends EventEmitter {
   destroyed = false;
   checkedOut = false;
   releases: (Error | undefined)[] = [];
+  /** Answers the read that `silent` is holding back. */
+  answerRead: (() => void) | undefined;
   readonly silent: Set<Silent>;
   batches: unknown[][][];
   readonly connection = {
@@ -418,29 +421,52 @@ describe('PostgreSQL connection loss', () => {
     expect(client.releases[0]).toBeInstanceOf(Error);
   });
 
+  const activeQueryId = (driver: unknown) =>
+    (driver as { activeQueries: Map<string, unknown> }).activeQueries.keys().next().value as string;
+
   it('retires a cancelled backend and does not send duplicate cancellation requests', async () => {
     const { driver, connection } = await connected();
-    const client = new FakeClient(2);
+    const client = new FakeClient(2, { silent: ['read'] });
     planned.push(client);
     const pages = stream(driver, connection);
-    const id = (await pages.next()).value.queryId;
-    await driver.cancel(connection, id);
-    await driver.cancel(connection, id);
+    const running = track(pages.next());
+    await tick();
+    const id = activeQueryId(driver);
+    await Promise.all([driver.cancel(connection, id), driver.cancel(connection, id)]);
+    client.silent.delete('read');
+    client.answerRead!();
+    await tick();
     await pages.return?.();
+    expect(running.done).toBe(true);
     expect(client.releases[0]).toBeInstanceOf(Error);
     expect(cancelClients).toHaveLength(1);
   });
 
-  it('does not send a delayed cancel for a backend that has already returned to the pool', async () => {
+  it('cancels between pages without a server cancel, keeps the session and stops the stream', async () => {
     const { driver, connection } = await connected();
-    const client = new FakeClient(2);
+    const client = new FakeClient(2, { batches: [[[1]], [[2]], [[3]]] });
     planned.push(client);
     const pages = stream(driver, connection);
     const id = (await pages.next()).value.queryId;
+    await driver.cancel(connection, id);
+    await expect(pages.next()).rejects.toThrow('The PostgreSQL query was cancelled.');
+    expect(cancelClients).toHaveLength(0);
+    expect(client.releases).toEqual([undefined]);
+  });
+
+  it('does not send a delayed cancel for a backend that has already returned to the pool', async () => {
+    const { driver, connection } = await connected();
+    const client = new FakeClient(2, { silent: ['read'] });
+    planned.push(client);
+    const pages = stream(driver, connection);
+    const running = track(pages.next());
+    await tick();
     let resume!: () => void;
     const connect = vi.spyOn(FakeCancelClient.prototype, 'connect').mockImplementationOnce(() => new Promise<void>(resolve => { resume = resolve; }));
-    const cancellation = driver.cancel(connection, id);
-    await pages.return?.();
+    const cancellation = driver.cancel(connection, activeQueryId(driver));
+    client.drop();
+    await tick();
+    expect(running.done).toBe(true);
     resume();
     await cancellation.finally(() => connect.mockRestore());
     expect(cancelClients[0].statements).toEqual([]);
