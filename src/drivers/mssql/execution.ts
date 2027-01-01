@@ -26,6 +26,7 @@ import {
   toTimeoutMs,
 } from './shared';
 import { executeRequest } from './runtime';
+import { PAGE_BYTES, rowWeight } from '../mysql/rows';
 
 export async function* streamMssqlQuery(options: {
   readonly state: MssqlRuntimeState;
@@ -74,6 +75,7 @@ export async function* streamMssqlQuery(options: {
     let emittedRowCount = 0;
     let currentPage: QueryRow[] = [];
     let readyPage: QueryRow[] | undefined;
+    let currentBytes = 0;
     cancelActiveRequest = async () => {
       if (cancelRequested || !requestStarted || pooledConnection.closed) {
         return;
@@ -173,11 +175,14 @@ export async function* streamMssqlQuery(options: {
         return;
       }
 
-      currentPage.push(toQueryRow(row));
+      const values = toQueryRow(row);
+      currentPage.push(values);
+      currentBytes += rowWeight(values);
 
-      if (currentPage.length < request.pageSize) {
+      if (currentPage.length < request.pageSize && currentBytes < PAGE_BYTES) {
         return;
       }
+      currentBytes = 0;
 
       if (readyPage) {
         requestHandle?.pause();

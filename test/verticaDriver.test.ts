@@ -7,6 +7,7 @@ type MockField = {
 };
 
 type MockQueryPlan = {
+  readonly oneRead?: boolean;
   readonly expectedText: string | RegExp;
   readonly expectedValues?: readonly unknown[];
   readonly fields?: readonly MockField[];
@@ -113,7 +114,8 @@ class MockQuery<Row = readonly unknown[]> extends EventEmitter {
         this.nextRowIndex += 1;
         this.emit('row', row, { fields: this.fields });
 
-        if (this.isPaused?.()) {
+        // A read already received is parsed to its end, whether or not the socket is paused meanwhile.
+        if (this.isPaused?.() && !this.plan.oneRead) {
           return;
         }
       }
@@ -594,6 +596,40 @@ describe('VerticaDriver', () => {
       pageNumber: 2,
       isLast: true,
     });
+  });
+
+  it('reads no further until every page of one read has been taken', async () => {
+    clientPlans.push({
+      queries: [
+        {
+          expectedText: 'SELECT CURRENT_DATABASE() AS database_name, CURRENT_SCHEMA() AS schema_name',
+          fields: [{ name: 'database_name' }, { name: 'schema_name' }],
+          rows: [['warehouse', 'public']],
+        },
+        {
+          expectedText: 'SELECT text FROM demo.orders',
+          fields: [{ name: 'text' }],
+          streamRows: Array.from({ length: 8 }, () => ['x'.repeat(200 * 1024)]),
+          oneRead: true,
+        },
+      ],
+    });
+
+    const { VerticaDriver } = await import('../src/drivers/verticaDriver');
+    const driver = new VerticaDriver();
+    const connection = await driver.connect(createConfig({
+      settings: { host: 'vertica.example.com', port: 5433, database: 'warehouse', user: 'dbadmin', ssl: true, timeoutSeconds: 30 },
+    }));
+    const resumed: number[] = [];
+    const sizes: number[] = [];
+    for await (const page of driver.stream(connection, { kind: 'stream', sql: 'SELECT text FROM demo.orders', pageSize: 100 })) {
+      sizes.push(page.rows.length);
+      resumed.push(createdClients.reduce((sum, client) => sum + client.streamState.resumeCalls, 0));
+    }
+
+    // Two rows of 200 KB make a page; the three queued pages are all taken before the socket is read again.
+    expect(sizes).toEqual([2, 2, 2, 2]);
+    expect(resumed).toEqual([0, 0, 0, 1]);
   });
 
   it('cancels hanging streamed queries via the abort signal', async () => {
