@@ -41,12 +41,19 @@ impl ResultStoreCore {
 
         let distinct_values = counts.len();
         let mut counted = counts.into_iter().collect::<Vec<_>>();
-        counted.sort_unstable_by(|(left, left_count), (right, right_count)| {
+        let order = |(left, left_count): &(CellValue<'_>, usize),
+                     (right, right_count): &(CellValue<'_>, usize)| {
             right_count
                 .cmp(left_count)
                 .then_with(|| label(left).cmp(&label(right)))
-        });
-        counted.truncate(request.limit.clamp(1, 500));
+        };
+        // Only the values shown need to be in order.
+        let limit = request.limit.clamp(1, 500);
+        if counted.len() > limit {
+            counted.select_nth_unstable_by(limit - 1, order);
+            counted.truncate(limit);
+        }
+        counted.sort_unstable_by(order);
         let values = counted
             .into_iter()
             .map(|(value, count)| ColumnValueCount {
