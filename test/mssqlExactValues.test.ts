@@ -8,6 +8,7 @@ import { describe, expect, it } from 'vitest';
 
 import { installExactValueParsing } from '../src/drivers/mssql/exactValues';
 
+// eslint-disable-next-line @typescript-eslint/no-require-imports -- the real parser, as the driver loads it
 import StreamParser = require('tedious/lib/token/stream-parser');
 
 installExactValueParsing();
