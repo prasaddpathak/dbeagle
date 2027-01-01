@@ -26,6 +26,13 @@ import {
   toTimeoutMs,
 } from './shared';
 import { executeRequest } from './runtime';
+import { rowBytes } from '../postgres/batches';
+
+/**
+ * A page also ends at about this much row data. Wide rows in 100-row pages live long enough to swell the
+ * heap and every buffer downstream: 10 MB pages cost some 200 MB more than these.
+ */
+const PAGE_BYTES = 256 * 1024;
 
 export async function* streamMssqlQuery(options: {
   readonly state: MssqlRuntimeState;
@@ -74,6 +81,7 @@ export async function* streamMssqlQuery(options: {
     let emittedRowCount = 0;
     let currentPage: QueryRow[] = [];
     let readyPage: QueryRow[] | undefined;
+    let currentBytes = 0;
     cancelActiveRequest = async () => {
       if (cancelRequested || !requestStarted || pooledConnection.closed) {
         return;
@@ -173,11 +181,14 @@ export async function* streamMssqlQuery(options: {
         return;
       }
 
-      currentPage.push(toQueryRow(row));
+      const values = toQueryRow(row);
+      currentPage.push(values);
+      currentBytes += rowBytes(values);
 
-      if (currentPage.length < request.pageSize) {
+      if (currentPage.length < request.pageSize && currentBytes < PAGE_BYTES) {
         return;
       }
+      currentBytes = 0;
 
       if (readyPage) {
         requestHandle?.pause();

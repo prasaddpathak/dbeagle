@@ -1,6 +1,13 @@
 import type { FieldPacket, Query } from 'mysql2';
 
 import type { QueryRow } from '../interfaces';
+import { rowBytes } from '../postgres/batches';
+
+/**
+ * A page also ends at about this much row data. Wide rows in 100-row pages live long enough to swell the
+ * heap and every buffer downstream: 10 MB pages cost some 200 MB more than these.
+ */
+export const PAGE_BYTES = 256 * 1024;
 
 interface PausableConnection {
   pause(): void;
@@ -13,7 +20,11 @@ interface PausableConnection {
  */
 export class MySqlRowPages {
   fields: readonly FieldPacket[] | undefined;
+  /** Rows not yet handed over: whole pages first, then the one being filled. */
+  private full: Array<{ readonly rows: QueryRow[]; readonly bytes: number }> = [];
   private rows: QueryRow[] = [];
+  private bytes = 0;
+  private fullBytes = 0;
   private ended = false;
   private paused = false;
   private discarding = false;
@@ -23,7 +34,7 @@ export class MySqlRowPages {
   constructor(
     query: Query,
     private readonly connection: PausableConnection,
-    private readonly pageSize: number,
+    pageSize: number,
     onEnd: () => void,
   ) {
     // mysql2 declares one packet here but emits the whole list.
@@ -36,17 +47,24 @@ export class MySqlRowPages {
         return;
       }
       this.rows.push(row);
-      if (this.rows.length > pageSize) {
+      this.bytes += rowBytes(row);
+      if (this.full.length > 0) {
         this.notify();
-        if (!this.paused && this.rows.length > 2 * pageSize) {
+        if (!this.paused && (this.full.length > 1 || this.fullBytes + this.bytes > 2 * PAGE_BYTES)) {
           this.paused = true;
           connection.pause();
         }
+      }
+      if (this.rows.length >= pageSize || this.bytes >= PAGE_BYTES) {
+        this.closePage();
       }
     });
     query.on('error', (error) => this.fail(error));
     query.on('end', () => {
       this.ended = true;
+      if (this.rows.length > 0) {
+        this.closePage();
+      }
       onEnd();
       this.notify();
     });
@@ -60,6 +78,7 @@ export class MySqlRowPages {
   /** Reads on without keeping rows, until the statement ends or fails. */
   async discard(): Promise<void> {
     this.discarding = true;
+    this.full = [];
     this.rows = [];
     if (this.paused) {
       this.paused = false;
@@ -73,7 +92,7 @@ export class MySqlRowPages {
   }
 
   async take(): Promise<{ readonly rows: QueryRow[]; readonly isLast: boolean }> {
-    while (!this.failure && !this.ended && this.rows.length <= this.pageSize) {
+    while (!this.failure && !this.ended && (this.full.length === 0 || (this.full.length === 1 && this.rows.length === 0))) {
       await new Promise<void>((resolve) => {
         this.wake = resolve;
       });
@@ -82,14 +101,23 @@ export class MySqlRowPages {
       throw this.failure;
     }
 
-    const rows = this.rows.splice(0, this.pageSize);
-    if (this.paused && this.rows.length <= this.pageSize) {
+    const page = this.full.shift();
+    this.fullBytes -= page?.bytes ?? 0;
+    // Read on as soon as the next take could not be answered from what waits here.
+    if (this.paused && (this.full.length === 0 || (this.full.length === 1 && this.rows.length === 0))) {
       this.paused = false;
       // Parses what was held back at once, which may fill the queue and pause again.
       this.connection.resume();
     }
 
-    return { rows, isLast: this.ended && this.rows.length === 0 };
+    return { rows: page?.rows ?? [], isLast: this.ended && this.full.length === 0 && this.rows.length === 0 };
+  }
+
+  private closePage(): void {
+    this.full.push({ rows: this.rows, bytes: this.bytes });
+    this.fullBytes += this.bytes;
+    this.rows = [];
+    this.bytes = 0;
   }
 
   private notify(): void {

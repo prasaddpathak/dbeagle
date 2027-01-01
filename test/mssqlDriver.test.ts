@@ -492,6 +492,24 @@ describe('MssqlDriver', () => {
     });
   });
 
+  it('ends a page of wide rows by size', async () => {
+    queueHealthCheck();
+    connectionPlans[0]?.requests.push({
+      expectedSql: 'SELECT value FROM sample_wide',
+      resultSets: [{ columns: [{ name: 'value', typeName: 'NVarChar' }], rows: Array.from({ length: 7 }, () => ['x'.repeat(100 * 1024)]) }],
+    });
+
+    const { MssqlDriver } = await import('../src/drivers/mssqlDriver');
+    const driver = new MssqlDriver();
+    const connection = await driver.connect(createConnectionConfig());
+    const pages = [];
+    for await (const page of driver.stream(connection, { kind: 'stream', sql: 'SELECT value FROM sample_wide', pageSize: 100 })) {
+      pages.push([page.rows.length, page.isLast]);
+    }
+
+    expect(pages).toEqual([[3, false], [3, false], [1, true]]);
+  });
+
   it('maps schema metadata across multiple SQL Server databases', async () => {
     queueHealthCheck();
     connectionPlans[0]?.requests.push(
