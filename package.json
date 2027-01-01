@@ -2,7 +2,7 @@
   "name": "dbeagle",
   "displayName": "DBeagle",
   "description": "SQL exploration for VS Code with optional read-only mode, native-speed results, and built-in charts.",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "publisher": "prasadpathak",
   "license": "MIT",
   "preview": true,

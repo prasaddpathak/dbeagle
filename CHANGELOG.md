@@ -6,6 +6,17 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## Unreleased
 
+## [0.3.1] - 2027-01-01
+
+### Changed
+
+- results take far less memory: 100 KB rows that follow thousands of narrow ones now peak at about 90 MB instead of 860 MB on PostgreSQL, and ordinary 100,000-row results take less than half of what they did. Rows are handed over as they arrive, pages of wide rows are smaller, and stored text of 1 KB or more is compressed
+- memory goes back to the system within about two seconds after a large result is released; long-running `serve` processes restart themselves once at launch on macOS to allow this, unless `MallocLargeCache` is already set
+
+### Fixed
+
+- a Trino query whose result grows too large is now cancelled on the server instead of staying there with its memory
+
 ## [0.3.0] - 2027-01-01
 
 ### Added
