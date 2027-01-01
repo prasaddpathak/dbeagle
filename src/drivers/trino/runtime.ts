@@ -25,6 +25,9 @@ const SLOW_PAGE_MS = 40;
 // A string is matched whole, so digits inside it are never touched. A number matches only if it is an integer of 16+ digits.
 const STRING_OR_LONG_INTEGER = /"[^"\\]*(?:\\.[^"\\]*)*"|(?<![\d.eE+-])-?\d{16,}(?![\d.eE])/g;
 
+/** The length of each parsed response's text, which sizes its rows without looking at their values. */
+export const responseLengths = new WeakMap<object, number>();
+
 /** JSON numbers past 2^53 lose digits, so such integers stay as the text Trino sent. */
 export function parseTrinoResponse(body: unknown): unknown {
   if (typeof body !== 'string' || body === '') return body;
@@ -33,7 +36,9 @@ export function parseTrinoResponse(body: unknown): unknown {
     const exact = /[[,:]-?\d{16}/.test(body)
       ? body.replace(STRING_OR_LONG_INTEGER, (token) => token.startsWith('"') || Number.isSafeInteger(Number(token)) ? token : `"${token}"`)
       : body;
-    return JSON.parse(exact) as unknown;
+    const parsed = JSON.parse(exact) as unknown;
+    if (typeof parsed === 'object' && parsed) responseLengths.set(parsed, body.length);
+    return parsed;
   } catch { return body; }
 }
 
