@@ -149,7 +149,7 @@ impl ResultStoreCore {
                 };
 
                 let column_index = self.resolve_column(&filter.column)?;
-                let numeric_strings = self.numeric_column(column_index);
+                let numeric_strings = self.compares_as_number(column_index);
                 let in_values = if matches!(filter.operator, FilterOperator::In)
                     && filter.case_sensitive
                     && !numeric_strings
@@ -199,12 +199,18 @@ impl ResultStoreCore {
                 let column_index = self.resolve_column(&criterion.column)?;
                 Ok(PreparedSort {
                     column_index,
-                    numeric_strings: self.numeric_column(column_index),
+                    numeric_strings: self.compares_as_number(column_index),
                     direction: criterion.direction,
                     nulls: criterion.nulls,
                 })
             })
             .collect()
+    }
+
+    /// Numbers, and SQL Server times that carry their own offset: those are compared as instants.
+    fn compares_as_number(&self, index: usize) -> bool {
+        self.numeric_column(index)
+            || self.columns[index].column_type.as_deref() == Some("datetimeoffset")
     }
 
     pub(super) fn numeric_column(&self, index: usize) -> bool {
@@ -248,6 +254,16 @@ impl ResultStoreCore {
 
     fn matches_filter(&self, row_index: usize, filter: &PreparedFilter) -> bool {
         let value = self.get_cell_value(filter.column_index, row_index);
+
+        // As in SQL, NULL is never inside a range. Sorting ranks it, which must not leak into filters.
+        if value.is_null()
+            && matches!(
+                filter.operator,
+                FilterOperator::Gt | FilterOperator::Gte | FilterOperator::Lt | FilterOperator::Lte
+            )
+        {
+            return false;
+        }
 
         match filter.operator {
             FilterOperator::Eq => filter.value.as_ref().is_some_and(|expected| {
@@ -507,7 +523,69 @@ pub(super) fn comparison_decimal(value: &Value, numeric_strings: bool) -> Option
     if value.is_string() && !numeric_strings {
         return None;
     }
-    exact_decimal(value)
+    exact_decimal(value).or_else(|| {
+        let seconds = offset_time_seconds(value.as_str()?)?;
+        exact_decimal(&Value::String(seconds))
+    })
+}
+
+/// `2024-02-29 23:59:59.1234567 +02:00` as decimal seconds of UTC. Like the server, a missing time is
+/// midnight and a missing offset is UTC.
+fn offset_time_seconds(text: &str) -> Option<String> {
+    let text = text.trim();
+    let (date, rest) = text.split_at_checked(10)?;
+    let field = |part: &str, from: usize, to: usize| -> Option<i64> {
+        let digits = part.get(from..to)?;
+        digits
+            .bytes()
+            .all(|b| b.is_ascii_digit())
+            .then(|| digits.parse().ok())?
+    };
+    if date.as_bytes()[4] != b'-' || date.as_bytes()[7] != b'-' {
+        return None;
+    }
+    let (year, month, day) = (field(date, 0, 4)?, field(date, 5, 7)?, field(date, 8, 10)?);
+    let mut rest = rest.trim_start_matches([' ', 'T']);
+    let mut offset = 0;
+    if let Some(utc) = rest.strip_suffix('Z') {
+        rest = utc;
+    } else if let Some(at) = rest.rfind(['+', '-']) {
+        let zone = &rest[at + 1..];
+        if zone.as_bytes().get(2) != Some(&b':') || zone.len() != 5 {
+            return None;
+        }
+        offset = field(zone, 0, 2)? * 60 + field(zone, 3, 5)?;
+        if rest.as_bytes()[at] == b'-' {
+            offset = -offset;
+        }
+        rest = rest[..at].trim_end();
+    }
+    let (clock, fraction) = rest.split_once('.').unwrap_or((rest, "0"));
+    if !fraction.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    let mut seconds = 0;
+    if !clock.is_empty() {
+        let mut parts = clock.split(':');
+        for unit in [3600, 60, 1] {
+            seconds += unit
+                * parts
+                    .next()
+                    .map_or(Some(0), |part| field(part, 0, part.len()))?;
+        }
+    }
+    // Days since 0000-03-01 in the proleptic Gregorian calendar. The origin keeps every SQL date positive.
+    let (y, m) = if month > 2 {
+        (year, month - 3)
+    } else {
+        (year - 1, month + 9)
+    };
+    let days =
+        365 * y + y.div_euclid(4) - y.div_euclid(100) + y.div_euclid(400) + (153 * m + 2) / 5 + day;
+    Some(format!(
+        "{}.{fraction}",
+        days * 86_400 + seconds - offset * 60
+    ))
 }
 
 fn values_equal(left: &Value, right: &Value, case_sensitive: bool, numeric_strings: bool) -> bool {
@@ -603,6 +681,8 @@ pub(super) fn value_kind_rank(value: &Value) -> u8 {
 pub(super) fn value_to_f64(value: &Value) -> Option<f64> {
     match value {
         Value::Number(number) => number.as_f64(),
+        // Drivers deliver exact decimals and 64-bit integers as text.
+        Value::String(text) => text.parse::<f64>().ok().filter(|number| number.is_finite()),
         _ => None,
     }
 }

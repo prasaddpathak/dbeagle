@@ -578,3 +578,89 @@ fn disposing_waits_for_a_call_in_progress() {
         assert!(finished.load(Ordering::SeqCst), "rows freed while in use");
     });
 }
+
+fn single_column(kind: &str, values: Vec<serde_json::Value>) -> ResultStoreCore {
+    let mut store = ResultStoreCore::new();
+    store
+        .append_page(IngestPage {
+            columns: vec![ColumnDefinition {
+                name: "v".into(),
+                column_type: Some(kind.into()),
+            }],
+            rows: values.into_iter().map(|value| vec![value]).collect(),
+        })
+        .unwrap();
+    store
+}
+
+fn range(operator: FilterOperator, value: &str) -> ViewOptions {
+    ViewOptions {
+        filters: vec![FilterCriterion {
+            column: ColumnSelector::Index(0),
+            operator,
+            value: Some(json!(value)),
+            case_sensitive: false,
+        }],
+        ..ViewOptions::default()
+    }
+}
+
+#[test]
+fn null_is_never_inside_a_range() {
+    for kind in ["numeric", "text"] {
+        let store = single_column(kind, vec![json!("1"), json!(null), json!("3")]);
+        for (operator, expected) in [
+            (FilterOperator::Gt, 1),
+            (FilterOperator::Gte, 2),
+            (FilterOperator::Lt, 0),
+            (FilterOperator::Lte, 1),
+        ] {
+            assert_eq!(
+                store.count_rows(&range(operator, "1")).unwrap(),
+                expected,
+                "{kind} {operator:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn offset_times_compare_as_instants() {
+    let early = json!("2024-03-01 01:30:00.0000001 +02:00"); // 23:30 UTC on 29 February
+    let late = json!("2024-02-29 23:45:00.0000000 +00:00");
+    let last = json!("9999-12-31 23:59:59.9999999 -05:00");
+    let store = single_column(
+        "datetimeoffset",
+        vec![last.clone(), late.clone(), json!(null), early.clone()],
+    );
+    let page = store
+        .get_page(
+            0,
+            10,
+            &ViewOptions {
+                sort: vec![SortCriterion {
+                    column: ColumnSelector::Index(0),
+                    direction: SortDirection::Asc,
+                    nulls: NullsPosition::Last,
+                }],
+                ..ViewOptions::default()
+            },
+        )
+        .unwrap();
+    assert_eq!(
+        page.rows,
+        vec![vec![early], vec![late], vec![last], vec![json!(null)]]
+    );
+    assert_eq!(
+        store
+            .count_rows(&range(FilterOperator::Gte, "2024-02-29 23:45"))
+            .unwrap(),
+        2
+    );
+    assert_eq!(
+        store
+            .count_rows(&range(FilterOperator::Lt, "2024-03-01"))
+            .unwrap(),
+        2
+    );
+}
