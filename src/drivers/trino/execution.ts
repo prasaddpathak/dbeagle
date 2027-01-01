@@ -1,3 +1,5 @@
+import { setImmediate as nextEventLoopTurn } from 'node:timers/promises';
+
 import type { QueryResult as TrinoQueryResult } from 'trino-client';
 
 import type {
@@ -18,7 +20,9 @@ import {
 } from './shared';
 import {
   captureQueryId,
+  compressIfSlow,
   createQueryLifecycle,
+  negotiateEncoding,
   throwIfCancelledOrTimedOut,
   withClientTimeout,
   withClientTimeoutStream,
@@ -99,7 +103,9 @@ export async function* streamTrinoQuery(options: {
   const connection = requireTrinoDatabaseConnection(options.connection);
   const timeoutSeconds = options.request.timeoutSeconds ?? connection.config.settings.timeoutSeconds;
   const streamPages = async function* (): AsyncGenerator<QueryResultPage> {
+    const submittedAt = performance.now();
     const iterator = await options.state.client.query(buildQuery(connection.config, options.request.sql));
+    negotiateEncoding(options.state, performance.now() - submittedAt);
     const lifecycle = createQueryLifecycle(options.request.abortSignal, timeoutSeconds);
     const submittedId = (iterator as unknown as { iter?: { queryResult?: { id?: string } } }).iter?.queryResult?.id;
     const cancelSubmitted = () => {
@@ -113,10 +119,13 @@ export async function* streamTrinoQuery(options: {
     let producedPage = false;
     let pendingFullPage: QueryResultPage | undefined;
     let lastResult: TrinoQueryResult | undefined;
+    let prefetched: ReturnType<typeof iterator.next> | undefined;
+    let receivedRows = 0;
 
     try {
       while (true) {
-        const nextResult = await iterator.next();
+        const nextResult = await (prefetched ?? iterator.next());
+        prefetched = undefined;
         const result = nextResult.value;
         if (!result) {
           break;
@@ -128,6 +137,15 @@ export async function* streamTrinoQuery(options: {
         lastResult = result;
 
         const rows = toRows(result);
+        receivedRows += rows.length;
+        // Ask for one page ahead while this one is processed, unless this one already ends the result for the caller.
+        const pastLimit = receivedRows > (options.request.maxRows ?? Infinity);
+        if (!nextResult.done && !pastLimit && !lifecycle.cancelled && !lifecycle.timedOut) {
+          prefetched = iterator.next();
+          prefetched.catch(() => undefined); // Awaited above, unless the caller stops early.
+          if (rows.length > 0) compressIfSlow(options.state, prefetched);
+        }
+
         if (pendingFullPage && rows.length > 0) {
           yield pendingFullPage;
           producedPage = true;
@@ -140,6 +158,8 @@ export async function* streamTrinoQuery(options: {
             continue;
           }
 
+          // Pages are consumed without leaving the microtask queue; a turn lets the request go out and data arrive.
+          if (prefetched) await nextEventLoopTurn();
           const pageRows = bufferedRows.splice(0, bufferedRows.length);
           const page = toPage(pageNumber, columns, pageRows, false, result);
           const hasMoreRowsInCurrentBatch = rowIndex < rows.length - 1;

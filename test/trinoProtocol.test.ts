@@ -1,0 +1,88 @@
+import { describe, expect, it, vi } from 'vitest';
+
+import { streamTrinoQuery } from '../src/drivers/trino/execution';
+import { compressIfSlow, negotiateEncoding, parseTrinoResponse } from '../src/drivers/trino/runtime';
+import { stripTrailingSemicolon, type TrinoRuntimeState } from '../src/drivers/trino/shared';
+
+const connection = { id: 'c', driver: 'trino' as const, connectedAt: '', config: { id: 'c', name: 'c', driver: 'trino' as const, settings: { host: 'h', port: 1, user: 'u', ssl: false } } };
+
+function fakeState(batches: number[][][], loopback = false) {
+  let requested = 0;
+  const next = vi.fn(async () => {
+    const data = batches[requested++];
+    return { done: data === undefined, value: { id: 'q', columns: [{ name: 'v', type: 'integer' }], data: data ?? [] } };
+  });
+  const clientConfig: { headers?: Record<string, string> } = { headers: { 'X-Trino-User': 'u' } };
+  const state = { loopback, client: { query: async () => ({ next }), client: { clientConfig } } } as unknown as TrinoRuntimeState;
+  return { state, next, clientConfig };
+}
+
+const stream = (state: TrinoRuntimeState, maxRows: number) => streamTrinoQuery({
+  state, connection, cancelQuery: async () => undefined, request: { kind: 'stream', sql: 'SELECT v', pageSize: 2, maxRows },
+});
+
+describe('Trino statement protocol', () => {
+  it('asks for one result ahead of the rows being consumed, never two', async () => {
+    const { state, next } = fakeState([[[1], [2], [3], [4]], [[5]], [[6]]]);
+    const pages = stream(state, 100);
+    await pages.next();
+    expect(next).toHaveBeenCalledTimes(2);
+    const rows = [];
+    for await (const page of pages) rows.push(...page.rows);
+    expect(rows).toEqual([[3], [4], [5], [6]]);
+  });
+
+  it('does not ask ahead once the row limit is exceeded', async () => {
+    const { state, next } = fakeState([[[1], [2], [3], [4]], [[5]]]);
+    const pages = stream(state, 3);
+    await pages.next();
+    expect(next).toHaveBeenCalledTimes(1);
+    await pages.return(undefined);
+  });
+
+  it('turns compression off only for a loopback server that answers like a local one', () => {
+    const remote = fakeState([]);
+    negotiateEncoding(remote.state, 1);
+    const tunnel = fakeState([], true);
+    negotiateEncoding(tunnel.state, 40);
+    const local = fakeState([], true);
+    negotiateEncoding(local.state, 1);
+    expect(remote.clientConfig.headers).not.toHaveProperty('Accept-Encoding');
+    expect(tunnel.clientConfig.headers).not.toHaveProperty('Accept-Encoding');
+    expect(local.clientConfig.headers).toEqual({ 'X-Trino-User': 'u', 'Accept-Encoding': 'identity' });
+  });
+
+  it('goes back to compression when a page arrives slowly', async () => {
+    const local = fakeState([], true);
+    negotiateEncoding(local.state, 1);
+    compressIfSlow(local.state, Promise.resolve());
+    await Promise.resolve();
+    expect(local.clientConfig.headers).toHaveProperty('Accept-Encoding');
+    const slow = new Promise((resolve) => setTimeout(resolve, 60));
+    compressIfSlow(local.state, slow);
+    await slow;
+    expect(local.clientConfig.headers).toEqual({ 'X-Trino-User': 'u' });
+  });
+
+  it('keeps long integers exact without touching strings or fractions', () => {
+    expect(parseTrinoResponse(String.raw`{"data":[[-9223372036854775808,0.1234567890123456,1.234567890123456E-19,"a \" ,9223372036854775807",[1234567890123456,18446744073709551615]]]}`))
+      .toEqual({ data: [['-9223372036854775808', 0.1234567890123456, 1.234567890123456e-19, 'a " ,9223372036854775807', [1234567890123456, '18446744073709551615']]] });
+  });
+
+  it('removes one trailing statement terminator and nothing inside strings or comments', () => {
+    const cases: [string, string][] = [
+      ['SELECT 1;', 'SELECT 1'],
+      ['SELECT 1 ; \n', 'SELECT 1'],
+      ['SELECT 1; -- done;', 'SELECT 1 -- done;'],
+      ["SELECT ';' /* ; */;", "SELECT ';' /* ; */"],
+      ['SELECT 1 -- ;', 'SELECT 1 -- ;'],
+      ['SELECT 1 /* ; */', 'SELECT 1 /* ; */'],
+      ["SELECT 'it''s;'", "SELECT 'it''s;'"],
+      ['SELECT ";" FROM t', 'SELECT ";" FROM t'],
+      ["SELECT ';", "SELECT ';"],
+      ['SELECT 1;;', 'SELECT 1;'],
+      ['SELECT 1; SELECT 2', 'SELECT 1; SELECT 2'],
+    ];
+    for (const [sql, expected] of cases) expect(stripTrailingSemicolon(sql)).toBe(expected);
+  });
+});

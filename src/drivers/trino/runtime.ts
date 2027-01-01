@@ -18,14 +18,22 @@ import {
 } from './shared';
 import { requireTrinoConnectionConfig } from './config';
 
+const LOCAL_ROUND_TRIP_MS = 5;
+/** A page (about 1 MB) that takes longer than this crosses a link on which compression pays off. */
+const SLOW_PAGE_MS = 40;
+
+// A string is matched whole, so digits inside it are never touched. A number matches only if it is an integer of 16+ digits.
+const STRING_OR_LONG_INTEGER = /"[^"\\]*(?:\\.[^"\\]*)*"|(?<![\d.eE+-])-?\d{16,}(?![\d.eE])/g;
+
 /** JSON numbers past 2^53 lose digits, so such integers stay as the text Trino sent. */
 export function parseTrinoResponse(body: unknown): unknown {
   if (typeof body !== 'string' || body === '') return body;
   try {
-    if (!/\d{16}/.test(body)) return JSON.parse(body) as unknown;
-    const exact = (_key: string, value: unknown, context?: { source?: string }) =>
-      typeof value === 'number' && !Number.isSafeInteger(value) && /^-?\d+$/.test(context?.source ?? '') ? context!.source : value;
-    return JSON.parse(body, exact as (key: string, value: unknown) => unknown) as unknown;
+    // Quoting the few long integers in the text is several times cheaper than a JSON.parse reviver.
+    const exact = /[[,:]-?\d{16}/.test(body)
+      ? body.replace(STRING_OR_LONG_INTEGER, (token) => token.startsWith('"') || Number.isSafeInteger(Number(token)) ? token : `"${token}"`)
+      : body;
+    return JSON.parse(exact) as unknown;
   } catch { return body; }
 }
 
@@ -57,6 +65,7 @@ export function createRuntimeState(config: ConnectionConfig, driverId: 'trino'):
 
   return {
     client,
+    loopback: /^(localhost|127(\.\d+){3}|\[?::1\]?)$/i.test(trinoConfig.settings.host.trim()),
     httpAgent,
     httpsAgent,
     connection: {
@@ -66,6 +75,32 @@ export function createRuntimeState(config: ConnectionConfig, driverId: 'trino'):
       connectedAt: new Date().toISOString(),
     },
   };
+}
+
+/**
+ * Gzip costs the server and the client more time than it saves on a local server. A loopback address alone may be
+ * a tunnel to a far server, so the submit request must have answered quickly and later pages must arrive quickly.
+ */
+export function negotiateEncoding(state: TrinoRuntimeState, submitMs: number): void {
+  setPlainResponses(state, submitMs < LOCAL_ROUND_TRIP_MS);
+}
+
+/** Call with a page requested while rows were already flowing, so its duration is transfer and not query work. */
+export function compressIfSlow(state: TrinoRuntimeState, page: Promise<unknown>): void {
+  const askedAt = performance.now();
+  page.then(() => {
+    if (performance.now() - askedAt > SLOW_PAGE_MS) setPlainResponses(state, false);
+  }, () => undefined); // The caller awaits the page and sees its error.
+}
+
+/** Only a loopback server is ever asked for uncompressed responses; others keep the HTTP client's default. */
+function setPlainResponses(state: TrinoRuntimeState, plain: boolean): void {
+  if (!state.loopback) return;
+  const clientConfig = state.client.client.clientConfig;
+  const headers = { ...clientConfig.headers };
+  if (plain) headers['Accept-Encoding'] = 'identity';
+  else delete headers['Accept-Encoding'];
+  clientConfig.headers = headers;
 }
 
 export function disposeRuntimeState(state: TrinoRuntimeState): void {

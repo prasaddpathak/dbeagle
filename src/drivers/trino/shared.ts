@@ -20,6 +20,7 @@ export interface InternalTrinoClientConfig {
   timeout?: number;
   httpAgent?: http.Agent;
   httpsAgent?: https.Agent;
+  headers?: Record<string, string>;
 }
 
 export type TrinoWithInternals = Pick<Trino, 'query' | 'cancel'> & {
@@ -31,6 +32,7 @@ export type TrinoWithInternals = Pick<Trino, 'query' | 'cancel'> & {
 export interface TrinoRuntimeState {
   readonly client: TrinoWithInternals;
   readonly connection: DatabaseConnection;
+  readonly loopback: boolean;
   readonly httpAgent: http.Agent;
   readonly httpsAgent: https.Agent;
 }
@@ -179,7 +181,7 @@ export function toColumns(result: TrinoQueryResult) {
 }
 
 export function toRows(result: TrinoQueryResult): readonly (readonly unknown[])[] {
-  return (result.data ?? []).map((row) => [...row]);
+  return result.data ?? [];
 }
 
 export function toPage(
@@ -199,10 +201,25 @@ export function toPage(
   };
 }
 
+/**
+ * The statement API takes one statement without a terminator. Removes one final `;` that is SQL code:
+ * strings, quoted identifiers and comments are consumed whole, and anything after the `;` stays.
+ */
+export function stripTrailingSemicolon(sql: string): string {
+  let last: RegExpExecArray | undefined;
+  const tokens = /'[^']*'?|"[^"]*"?|--[^\n\r]*|\/\*[\s\S]*?(?:\*\/|$)|\s+|[^'"\s/-]+|./g;
+  for (let token = tokens.exec(sql); token; token = tokens.exec(sql)) {
+    if (!/^(\s|--|\/\*)/.test(token[0])) last = token;
+  }
+  if (!last || /^['"]/.test(last[0]) || !last[0].endsWith(';')) return sql;
+  const at = last.index + last[0].length - 1;
+  return (sql.slice(0, at) + sql.slice(at + 1)).trimEnd();
+}
+
 export function buildQuery(config: ConnectionConfig, sql: string): TrinoQuery {
   const trinoConfig = requireTrinoConnectionConfig(config);
   return {
-    query: sql,
+    query: stripTrailingSemicolon(sql),
     catalog: trimOptional(trinoConfig.settings.catalog),
     schema: trimOptional(trinoConfig.settings.schema),
     user: trimOptional(trinoConfig.settings.user),
