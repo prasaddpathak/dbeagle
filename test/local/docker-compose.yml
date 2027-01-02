@@ -50,6 +50,12 @@ services:
     container_name: dbeagle-local-vertica
     image: opentext/vertica-k8s:23.4.0-0-minimal
     platform: linux/amd64
+    # Linux dockerd defaults containers to nofile=1024; create_db needs 65536
+    # (Docker Desktop sets it high by default, which is why this is implicit on macOS).
+    ulimits:
+      nofile:
+        soft: 65536
+        hard: 65536
     ports:
       - "5433:5433"
     healthcheck:
