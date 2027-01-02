@@ -199,6 +199,12 @@ export async function* streamVerticaQuery(options: {
       text: request.sql,
       rowMode: 'array',
     });
+    // For COPY FROM STDIN the library reads a stream that it was not given, which would end the process.
+    Object.assign(query, {
+      handleCopyInResponse: (connection: { sendCopyFail(reason: string): void }) => {
+        connection.sendCopyFail('COPY from the client is not supported.');
+      },
+    });
 
     query.on('row', (row, result) => {
       // A cancelled statement keeps sending rows until the server has stopped it.

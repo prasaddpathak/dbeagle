@@ -68,9 +68,18 @@ const stream = join(
 const expected = CELLS.map((cell) => cell[2]);
 
 describe('large SQL Server text', () => {
+  // First, because installing is for the whole process.
+  it('leaves tedious as it is if its reader looks different', async () => {
+    for (const changed of [{}, { PLPReader: {} }, { PLPReader: { prototype: {} } }]) {
+      expect(installLargeTextParsing(changed)).toBe(false);
+    }
+    expect(await parseRows(stream, 4096)).toEqual([expected, expected]);
+  });
+
   it('reads as tedious itself does, and the same after the replacement, however the bytes arrive', async () => {
     expect(await parseRows(stream, 4096)).toEqual([expected, expected]);
-    installLargeTextParsing();
+    expect(installLargeTextParsing()).toBe(true);
+    expect(installLargeTextParsing()).toBe(true);
     for (const chunkSize of [1, 7, 4096, stream.length]) {
       expect(await parseRows(stream, chunkSize)).toEqual([expected, expected]);
     }

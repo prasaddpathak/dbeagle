@@ -138,10 +138,13 @@ describe.sequential('wide and large results on the local databases', () => {
     await invoke('result.release', { queryId });
   }, 120_000);
 
-  it('postgres: refuses COPY without losing the runtime', async () => {
-    for (const sql of ['COPY demo.categories TO STDOUT', 'COPY demo.categories FROM STDIN']) {
-      expect(await run('postgres', sql, { allowWrites: true })).toMatchObject({ status: 'failed', error: expect.stringContaining('COPY') });
-      expect(await run('postgres', 'SELECT 42 AS n')).toMatchObject({ status: 'completed', rowCount: 1 });
+  it('refuses to copy through the client without losing the runtime', async () => {
+    for (const [driver, sql] of [
+      ['postgres', 'COPY demo.categories TO STDOUT'], ['postgres', 'COPY demo.categories FROM STDIN'],
+      ['vertica', 'COPY demo.categories FROM STDIN'], ['mysql', "LOAD DATA LOCAL INFILE '/nowhere.csv' INTO TABLE dbeagle.categories"],
+    ] as const) {
+      expect(await run(driver, sql, { allowWrites: true, timeoutSeconds: 10 })).toMatchObject({ status: 'failed', error: expect.not.stringContaining('timed out') });
+      expect(await run(driver, 'SELECT 42 AS n')).toMatchObject({ status: 'completed', rowCount: 1 });
     }
   }, 60_000);
 });

@@ -312,5 +312,14 @@ fn an_export_replaces_the_file_only_when_it_is_complete() {
         assert_eq!(std::fs::read_to_string(&other).unwrap(), "id,body\n1,a\n");
         let mode = std::fs::metadata(&other).unwrap().permissions().mode();
         assert_eq!(mode & 0o777, 0o640);
+
+        std::fs::write(&other, "protected").unwrap();
+        std::fs::set_permissions(&other, std::fs::Permissions::from_mode(0o440)).unwrap();
+        let refused = store.export_csv(other.to_str().unwrap(), &ViewOptions::default());
+        assert!(refused
+            .unwrap_err()
+            .to_string()
+            .contains("Failed to create CSV file"));
+        assert_eq!(std::fs::read_to_string(&other).unwrap(), "protected");
     }
 }

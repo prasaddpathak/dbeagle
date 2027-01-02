@@ -6,7 +6,7 @@ import { readFileSync } from 'node:fs';
 
 import { describe, expect, it } from 'vitest';
 
-import { installExactValueParsing } from '../src/drivers/mssql/exactValues';
+import { exactnessCheck, installExactValueParsing } from '../src/drivers/mssql/exactValues';
 
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- the real parser, as the driver loads it
 import StreamParser = require('tedious/lib/token/stream-parser');
@@ -208,5 +208,18 @@ describe('exact SQL Server values', () => {
     expect(parsed.map((row) => row[0])).toEqual(
       days.map((number) => new Date(origin.getTime() + number * 86_400_000).toISOString().slice(0, 10)),
     );
+  });
+
+  it('fails the query if the replacement were ever bypassed, whichever row shows it first', () => {
+    const columns = [{ name: 'id', type: 'int' }, { name: 'price', type: 'decimal' }, { name: 'at', type: 'datetime2' }];
+    const exact = exactnessCheck(columns);
+    exact([1, null, '2024-01-01 00:00:00']);
+    exact([2, '12345678901234567890.1', null]);
+    exact([3, 1.5, null]); // Checked once per column: the parser does not change within a result.
+
+    const rounded = exactnessCheck(columns);
+    rounded([1, null, null]);
+    expect(() => rounded([2, 12345678901234567000, null])).toThrow('"price" could not be read exactly');
+    expect(() => exactnessCheck(columns)([1, '1', new Date()])).toThrow('"at"');
   });
 });

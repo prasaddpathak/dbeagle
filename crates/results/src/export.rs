@@ -1,5 +1,5 @@
 use std::collections::BTreeMap;
-use std::fs::File;
+use std::fs::{File, OpenOptions};
 use std::io::{BufWriter, Write};
 use std::path::PathBuf;
 
@@ -27,6 +27,13 @@ impl Output {
         // Follows a link, so that the file it points to is replaced and not the link.
         let target = std::fs::canonicalize(path).unwrap_or_else(|_| PathBuf::from(path));
         let replaceable = std::fs::metadata(&target).map_or(true, |found| found.is_file());
+        if replaceable && target.exists() {
+            // Renaming over a file asks nobody whether it may be written. This does, and changes nothing.
+            OpenOptions::new()
+                .write(true)
+                .open(&target)
+                .map_err(failed)?;
+        }
         let folder = target.parent().filter(|folder| folder.is_dir());
         if let (true, Some(folder)) = (replaceable, folder) {
             let mut builder = tempfile::Builder::new();
