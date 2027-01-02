@@ -104,10 +104,6 @@ export class DriverManager implements Disposable {
     return this.requireDriverById(connection.driver);
   }
 
-  hasDriver(driverId: DriverId): boolean {
-    return this.registry.has(driverId);
-  }
-
   getDriverDisplayName(driverId: DriverId): string {
     return getDriverDisplayName(driverId);
   }
