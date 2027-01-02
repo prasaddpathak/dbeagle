@@ -66,6 +66,7 @@ Current thresholds:
 - strict inbound webview message validation for connection, parameter, and result views
 - exact module-loader behavior for native binaries and the SQL parser
 - extension activation and contributed command/view wiring inside a real VS Code Extension Development Host
+- wide and large results on all five Docker databases: bounded pages, values over one message, results on disk, and `COPY` (`test/largeResults.integration.ts`)
 - Docker-backed driver integration for connect, metadata browse, query, streaming, cancellation, and disconnect flows
 
 ### Rust / Cargo

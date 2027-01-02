@@ -221,6 +221,31 @@ concurrency, and supervised shutdown. VS Code and compatible clients use this se
 private child process. A 10-second protocol handshake is enforced by the
 runtime client. Streamable HTTP is deferred.
 
+#### Wide pages and large results
+
+`system.info` lists `result.boundedPages` when the following are available.
+
+- `result.page` takes `maxBytes`. The reply then stays below it: it has as many
+  of the requested rows as fit, `more` is true if some are missing (ask again
+  from the row after the last), and `clipped` lists the cells that hold only the
+  first 1 KB of a long value: {row (in this page), column, bytes, source}.
+  Without `maxBytes` nothing is shortened, and a reply over 8 MiB is an error.
+- `result.cell` {queryId, column, row, start?} returns {text, bytes, next?}: a
+  part of at most 1 MiB of one value. `row` is the `source` of a clipped cell
+  (arrival order, whatever the sort), `start` is 0 and then `next`. Nested values
+  are their JSON text.
+- `result.columnProfile` takes `clip: true` to shorten long values the same way,
+  with `bytes` and `source`. A filter can name such a value by its row:
+  {operator: "in", value: [], sameAs: [source]}.
+
+The results of one process may take 4 GiB, counted as JSON. About 128 MiB of
+that stays in memory and the rest goes to unnamed temporary files, which vanish
+with the result or the process and always leave 2 GiB of the disk free.
+`DBEAGLE_RESULT_MEMORY_MB` and `DBEAGLE_RESULT_DISK_MB` change the two limits;
+with a disk limit of 0, results stay in memory and are limited to 256 MiB.
+`result.stats` reports `memoryBytes`, `diskBytes` and `storage`. Files are made
+in `TMPDIR`, readable by the user only, and are not encrypted.
+
 #### SQL suggestions (private service only)
 
 `system.info` lists the `sql.suggest` capability when the SQL parser bundle has

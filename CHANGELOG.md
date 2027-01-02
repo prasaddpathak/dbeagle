@@ -6,6 +6,29 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## Unreleased
 
+## [0.4.0] - 2027-01-02
+
+### Added
+
+- results can now be as large as 4 GB instead of 256 MB. About 128 MB stays in memory; the rest goes to temporary files that no other user can open, that disappear with the result or the process, and that always leave 2 GB of the disk free. This also applies to the VS Code extension. `DBEAGLE_RESULT_MEMORY_MB` and `DBEAGLE_RESULT_DISK_MB` change the limits
+- `result.page` takes `maxBytes` and then always fits in one message, however wide the rows are; `result.cell` reads a long value in parts, and column profiles and filters can refer to one by its row
+
+### Changed
+
+- sorting long text is up to five times faster and no longer needs memory for the whole column; profiling a column of long text is two to five times faster
+- exports, column profiles and bounded pages run on a worker thread, so other queries carry on and can be cancelled meanwhile
+- the first query on a new Trino connection no longer waits for a complete health check, which saves four or more network round trips
+- PostgreSQL rows are read by a small cursor of our own on `pg`'s public interface, which replaces `pg-cursor` and the use of its internals. The SQL Server text reader falls back to the library's own if that changes, and a query fails rather than return a rounded number or date
+
+### Fixed
+
+- `COPY ... TO STDOUT` and `COPY ... FROM STDIN` on PostgreSQL ended the whole runtime; they now return an error
+- an export that runs out of disk space reports it and leaves an existing file as it was, instead of leaving part of the rows in a file that looked complete
+
+### Security
+
+- updated the test, packaging and VS Code smoke-test tools, which clears 87 of 91 known vulnerabilities in them. None were in shipped packages
+
 ## [0.3.1] - 2027-01-01
 
 ### Changed
