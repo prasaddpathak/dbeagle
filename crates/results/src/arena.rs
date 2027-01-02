@@ -8,6 +8,9 @@ use crate::{Error, Result};
 
 const FIRST_SLAB: usize = 64 << 10;
 const LAST_SLAB: usize = 8 << 20;
+/// What a result may always keep in memory. Without it, one that used everything up and failed would stop
+/// even a query of one row until it is released.
+const ALWAYS_ALLOWED: u64 = 8 << 20;
 
 #[derive(Clone, Copy)]
 pub(super) struct Span {
@@ -128,6 +131,7 @@ impl Arena {
             }
             // An unusable disk does not fail results that fit in memory.
             Err(_) if self.storage.memory_bytes() <= limits.memory_without_disk => Ok(()),
+            Err(_) if self.usage().0 <= ALWAYS_ALLOWED => Ok(()),
             Err(error) => Err(Error::from_reason(format!(
                 "{} Results in memory are limited to {} without it. Release other results, or select fewer rows or columns.",
                 error.reason,

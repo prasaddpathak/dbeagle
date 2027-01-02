@@ -180,6 +180,24 @@ fn without_a_usable_directory_memory_has_its_own_limit() {
 }
 
 #[test]
+fn a_small_result_has_room_while_another_holds_all_of_it() {
+    let storage = Storage::new(StorageLimits {
+        disk: 0,
+        ..limits()
+    });
+    let (large, error) = fill(&storage, 10_000);
+    assert!(error.is_some());
+    let (small, error) = fill(&storage, 30);
+    assert_eq!(error, None, "3 MB");
+    check_rows(&small);
+    let (_, error) = fill(&storage, 300);
+    assert!(error.is_some(), "30 MB");
+    drop((large, small));
+    let (_, error) = fill(&storage, 100);
+    assert_eq!(error, None, "10 MB once there is room");
+}
+
+#[test]
 fn one_huge_value_is_shown_and_read_in_parts() {
     let storage = Storage::new(limits());
     let mut store = ResultStoreCore::with_storage(storage);
