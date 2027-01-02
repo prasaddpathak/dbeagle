@@ -21,6 +21,7 @@ import { buildHealthCheckSuccessMessage, type TrinoRuntimeState } from './trino/
 import {
   createRuntimeState,
   disposeRuntimeState,
+  runConnectCheck,
   runHealthCheck,
 } from './trino/runtime';
 
@@ -159,7 +160,7 @@ export class TrinoDriver implements DatabaseDriver {
     const state = createRuntimeState(trinoConfig, this.id);
 
     try {
-      await runHealthCheck(state, trinoConfig.settings.timeoutSeconds);
+      await runConnectCheck(state, trinoConfig.settings.timeoutSeconds);
     } catch (error) {
       disposeRuntimeState(state);
       throw error;

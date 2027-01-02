@@ -32,6 +32,7 @@ const YIELD_MS = 10;
  * temporary files, as far as the disk has room.
  */
 const MAX_RESULT_BYTES = 4 * 1024 * 1024 * 1024;
+const AGENT_PAGE_BYTES = 2 * 1024 * 1024;
 /** One part of a cell. JSON makes text at most six times longer, which still fits in a message. */
 const CELL_PART_BYTES = 1024 * 1024;
 /** JSON bytes of rows stored or released since the last trim that make another one worth its pause. */
@@ -439,9 +440,9 @@ export class DBeagleRuntime {
         const offset = integer(p.offset, 0, 0, 1_000_000);
         const limit = integer(p.limit, DEFAULT_PAGE_SIZE, 1, this.options.mode === 'agent' ? 1000 : 10000);
         const options = p.options as NativeViewOptions | undefined;
-        if (p.maxBytes !== undefined && q.store.boundedPage) return q.store.boundedPage(offset, limit, integer(p.maxBytes, 0, 1, MAX_RPC_BYTES), options);
+        if (p.maxBytes !== undefined && q.store.boundedPage) return q.store.boundedPage(offset, limit, integer(p.maxBytes, 0, 1, this.options.mode === 'agent' ? AGENT_PAGE_BYTES : MAX_RPC_BYTES), options);
         const page = q.store.getPage(offset, limit, options);
-        if (this.options.mode === 'agent' && Buffer.byteLength(JSON.stringify(page)) > 2 * 1024 * 1024) throw new Error('Page exceeds agent response limit. Request fewer rows.');
+        if (this.options.mode === 'agent' && Buffer.byteLength(JSON.stringify(page)) > AGENT_PAGE_BYTES) throw new Error('Page exceeds agent response limit. Request fewer rows.');
         return page;
       }
       case 'result.cell': {

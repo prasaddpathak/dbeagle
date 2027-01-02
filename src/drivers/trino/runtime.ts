@@ -113,26 +113,48 @@ export function disposeRuntimeState(state: TrinoRuntimeState): void {
   state.httpsAgent.destroy();
 }
 
-export async function runHealthCheck(
-  state: TrinoRuntimeState,
-  timeoutSeconds: number | undefined,
-): Promise<void> {
-  await withTimeoutGuard(
-    withClientTimeout(state, timeoutSeconds, async () => {
-      const iterator = await state.client.query(
-        buildQuery(state.connection.config, 'SELECT 1 AS dbeagle_healthcheck'),
-      );
-      const result = await iterator.next();
-      if (result.value) {
-        throwIfQueryFailed(result.value);
-      }
-    }),
+const HEALTH_CHECK_SQL = 'SELECT 1 AS dbeagle_healthcheck';
+
+function checkServer<T>(state: TrinoRuntimeState, timeoutSeconds: number | undefined, check: () => Promise<T>): Promise<T> {
+  return withTimeoutGuard(
+    withClientTimeout(state, timeoutSeconds, check),
     timeoutSeconds,
     () => {
       state.httpAgent.destroy();
       state.httpsAgent.destroy();
     },
   );
+}
+
+/** Runs a statement to its end. */
+export async function runHealthCheck(
+  state: TrinoRuntimeState,
+  timeoutSeconds: number | undefined,
+): Promise<void> {
+  await checkServer(state, timeoutSeconds, async () => {
+    const iterator = await state.client.query(buildQuery(state.connection.config, HEALTH_CHECK_SQL));
+    const result = await iterator.next();
+    if (result.value) {
+      throwIfQueryFailed(result.value);
+    }
+  });
+}
+
+/**
+ * Settles as soon as the server takes a statement, which proves the address and the credentials. Reading its
+ * result takes four or more further round trips, and the first query of a connection would wait for all of
+ * them. Whatever could go wrong there, that query reports itself.
+ */
+export async function runConnectCheck(
+  state: TrinoRuntimeState,
+  timeoutSeconds: number | undefined,
+): Promise<void> {
+  const iterator = await checkServer(state, timeoutSeconds, () =>
+    state.client.query(buildQuery(state.connection.config, HEALTH_CHECK_SQL)));
+  // Read to the end all the same, or the server would keep the query until it times out.
+  void (async () => {
+    while (!(await iterator.next()).done);
+  })().catch(() => undefined);
 }
 
 export async function withClientTimeout<T>(

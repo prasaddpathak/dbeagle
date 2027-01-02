@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 
 import { streamTrinoQuery } from '../src/drivers/trino/execution';
-import { compressIfSlow, negotiateEncoding, parseTrinoResponse } from '../src/drivers/trino/runtime';
+import { compressIfSlow, negotiateEncoding, parseTrinoResponse, runConnectCheck, runHealthCheck } from '../src/drivers/trino/runtime';
 import { stripTrailingSemicolon, type TrinoRuntimeState } from '../src/drivers/trino/shared';
 
 const connection = { id: 'c', driver: 'trino' as const, connectedAt: '', config: { id: 'c', name: 'c', driver: 'trino' as const, settings: { host: 'h', port: 1, user: 'u', ssl: false } } };
@@ -22,6 +22,27 @@ const stream = (state: TrinoRuntimeState, maxRows: number) => streamTrinoQuery({
 });
 
 describe('Trino statement protocol', () => {
+  it('connects once the server has taken a statement, and reads its result without being waited for', async () => {
+    const agents = { httpAgent: { destroy: vi.fn() }, httpsAgent: { destroy: vi.fn() } };
+    let answer!: (result: unknown) => void;
+    const next = vi.fn().mockImplementationOnce(() => new Promise((resolve) => { answer = resolve; })).mockResolvedValueOnce({ done: true, value: { id: 'q' } });
+    const query = vi.fn(async () => ({ next }));
+    const state = { ...agents, connection, client: { query, client: { clientConfig: {} } } } as unknown as TrinoRuntimeState;
+    await runConnectCheck(state, 5);
+    expect(next).toHaveBeenCalledTimes(1);
+    answer({ done: false, value: { id: 'q' } });
+    await vi.waitFor(() => expect(next).toHaveBeenCalledTimes(2));
+
+    // A result that cannot be read does not surface here, and testing a connection still waits for it.
+    next.mockRejectedValueOnce(new Error('gone'));
+    await runConnectCheck(state, 5);
+    next.mockRejectedValueOnce(new Error('gone'));
+    await expect(runHealthCheck(state, 5)).rejects.toThrow('gone');
+
+    query.mockRejectedValueOnce(new Error('Request failed with status code 401'));
+    await expect(runConnectCheck(state, 5)).rejects.toThrow('401');
+  });
+
   it('asks for one result ahead of the rows being consumed, never two', async () => {
     const { state, next } = fakeState([[[1], [2], [3], [4]], [[5]], [[6]]]);
     const pages = stream(state, 100);
