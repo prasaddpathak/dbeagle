@@ -101,6 +101,18 @@ describe('the PostgreSQL cursor', () => {
     expect(await read(client.query(new PostgresCursor('SELECT')), 5)).toMatchObject({ rows: [] });
   });
 
+  it('keeps a value verbatim when its type parser throws instead of dying', async () => {
+    await connect((type, _body, socket) => {
+      if (type === 'D') socket.write(Buffer.concat([message('1'), message('2'),
+        message('T', int(1, 2), Buffer.concat([text('j'), int(0, 4), int(0, 2), int(114, 4), int(-1, 2), int(-1, 4), int(0, 2)]))]));
+      if (type === 'E') socket.write(Buffer.concat([row('not json'), message('C', text('SELECT 1'))]));
+      if (type === 'S') socket.write(READY);
+    });
+    const cursor = client.query(new PostgresCursor('SELECT'));
+    expect(await read(cursor, 5)).toEqual({ rows: [['not json']], fields: ['j'] });
+    expect(await read(cursor, 5)).toEqual({ rows: [], fields: ['j'] });
+  });
+
   it('hands rows to a listener and keeps none of them', async () => {
     await connect(portal(3));
     const cursor = client.query(new PostgresCursor('SELECT'));

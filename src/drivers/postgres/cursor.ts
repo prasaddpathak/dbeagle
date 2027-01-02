@@ -109,7 +109,19 @@ export class PostgresCursor extends EventEmitter<{ row: [row: Row, result: Curso
     const row: Row = new Array(fields.length);
     for (let index = 0; index < fields.length; index += 1) {
       const value = fields[index];
-      row[index] = value === null ? null : this.parsers[index]!(value);
+      if (value === null) {
+        row[index] = null;
+        continue;
+      }
+      try {
+        row[index] = this.parsers[index]!(value);
+      } catch {
+        // This callback runs on the socket event path: a parser that throws
+        // here (malformed JSON in a json column, an exotic timestamp) escapes
+        // every promise guard and terminates the whole runtime. Keep the raw
+        // text — it is exactly what the wire carried.
+        row[index] = value;
+      }
     }
     if (!this.emit('row', row, this.result)) {
       this.rows.push(row);
