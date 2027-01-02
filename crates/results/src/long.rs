@@ -115,9 +115,25 @@ impl<'a> LongCell<'a> {
         })
     }
 
+    /// The first block, which is all of the value unless it is longer than `BLOCK_BYTES`.
+    pub(super) fn with_start<T>(&self, work: impl FnOnce(&[u8]) -> T) -> T {
+        self.with_block(0, work)
+    }
+
+    fn block(&self, block: usize) -> Cow<'a, [u8]> {
+        let stored = self.stored(block);
+        if stored.len() == self.block_length(block) {
+            return Cow::Borrowed(stored);
+        }
+        Cow::Owned(
+            lz4_flex::block::decompress(stored, self.block_length(block))
+                .expect("the store compressed these bytes itself"),
+        )
+    }
+
     pub(super) fn read(&self) -> Cow<'a, [u8]> {
-        if self.length <= BLOCK_BYTES && self.stored(0).len() == self.length {
-            return Cow::Borrowed(self.stored(0));
+        if self.length <= BLOCK_BYTES {
+            return self.block(0);
         }
         let mut bytes = vec![0; self.length];
         for (block, part) in bytes.chunks_mut(BLOCK_BYTES).enumerate() {
@@ -149,8 +165,8 @@ impl<'a> LongCell<'a> {
             if same_length && self.stored(block) == other.stored(block) {
                 continue;
             }
-            // Copied first: `with_block` lends out the thread's only buffer.
-            let right = other.range(block * BLOCK_BYTES, BLOCK_BYTES);
+            // Unpacked first: `with_block` lends out the thread's only buffer.
+            let right = other.block(block);
             let ordering = self.with_block(block, |left| left.cmp(&right));
             if ordering != Ordering::Equal {
                 return ordering;
@@ -163,6 +179,12 @@ impl<'a> LongCell<'a> {
     pub(super) fn compare_short(&self, short: &[u8]) -> Ordering {
         debug_assert!(short.len() < LONG_BYTES);
         self.with_block(0, |start| start.cmp(short))
+    }
+}
+
+impl std::fmt::Debug for LongCell<'_> {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(formatter, "LongCell({} bytes)", self.length)
     }
 }
 

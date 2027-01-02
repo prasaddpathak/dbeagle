@@ -78,7 +78,8 @@ struct Column {
 #[derive(Default)]
 pub(super) struct Table {
     columns: Vec<Column>,
-    chunk_rows: usize,
+    /// Chunks have two to the power of this many rows: cells are looked up too often for a division.
+    chunk_bits: u32,
     rows: usize,
     arena: Arena,
     /// Reused while compressing; released when the result is complete.
@@ -88,7 +89,9 @@ pub(super) struct Table {
 impl Table {
     pub(super) fn new(width: usize, storage: Arc<Storage>) -> Self {
         Self {
-            chunk_rows: (CHUNK_ROWS * FULL_CHUNK_COLUMNS / width.max(1)).clamp(16, CHUNK_ROWS),
+            chunk_bits: (CHUNK_ROWS * FULL_CHUNK_COLUMNS / width.max(1))
+                .clamp(16, CHUNK_ROWS)
+                .ilog2(),
             arena: Arena::new(storage),
             columns: std::iter::repeat_with(Column::default)
                 .take(width)
@@ -125,7 +128,7 @@ impl Table {
 
     fn push(&mut self, column: usize, value: CellValue<'_>) -> Result<()> {
         let column = &mut self.columns[column];
-        if column.slots.len() == self.chunk_rows * SLOT_BYTES {
+        if column.slots.len() == SLOT_BYTES << self.chunk_bits {
             column
                 .full
                 .push(self.arena.push(&[&column.slots, &column.bytes])?);
@@ -185,12 +188,12 @@ impl Table {
 
     fn slot(&self, column: usize, row: usize) -> (u32, &[u8]) {
         let column = &self.columns[column];
-        let (chunk, index) = (row / self.chunk_rows, row % self.chunk_rows);
+        let (chunk, index) = (row >> self.chunk_bits, row & ((1 << self.chunk_bits) - 1));
         let chunk = match column.full.get(chunk) {
             Some(&span) => {
                 let stored = self.arena.get(span);
                 // Only the last chunk, moved by `seal`, can have fewer rows.
-                let rows = (self.rows - chunk * self.chunk_rows).min(self.chunk_rows);
+                let rows = (self.rows - (chunk << self.chunk_bits)).min(1 << self.chunk_bits);
                 let (slots, bytes) = stored.split_at(rows * SLOT_BYTES);
                 Chunk { slots, bytes }
             }
