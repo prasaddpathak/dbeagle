@@ -23,6 +23,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ### Fixed
 
 - `COPY ... TO STDOUT` and `COPY ... FROM STDIN` on PostgreSQL, and `COPY ... FROM STDIN` on Vertica, ended the whole runtime; they now return an error
+- a Trino query whose connection drops is now cancelled on the server even when the first attempt goes out on a dead connection
 - an export that runs out of disk space reports it and leaves an existing file as it was, instead of leaving part of the rows in a file that looked complete
 
 ### Security

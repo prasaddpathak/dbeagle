@@ -113,6 +113,29 @@ export function disposeRuntimeState(state: TrinoRuntimeState): void {
   state.httpsAgent.destroy();
 }
 
+/** Waits before asking again. */
+const CANCEL_RETRY_MS = [0, 250, 1_000];
+
+/**
+ * Asks the server to stop a query, again if no answer comes back. After a dropped connection the HTTP agent can
+ * hand out another idle socket that is just as dead, and the server would keep the query for minutes.
+ */
+export async function cancelTrinoQuery(state: TrinoRuntimeState, queryId: string): Promise<void> {
+  for (const wait of CANCEL_RETRY_MS) {
+    try {
+      await state.client.cancel(queryId);
+      return;
+    } catch (error) {
+      // The server answered, so asking again changes nothing.
+      if ((error as { readonly response?: unknown }).response) {
+        throw error;
+      }
+      await new Promise((resolve) => setTimeout(resolve, wait));
+    }
+  }
+  await state.client.cancel(queryId);
+}
+
 const HEALTH_CHECK_SQL = 'SELECT 1 AS dbeagle_healthcheck';
 
 function checkServer<T>(state: TrinoRuntimeState, timeoutSeconds: number | undefined, check: () => Promise<T>): Promise<T> {

@@ -19,6 +19,7 @@ import { requireTrinoConnectionConfig } from './trino/config';
 import { loadCatalogs, loadColumns, loadSchemaColumns, loadSchemas, loadTables } from './trino/metadata';
 import { buildHealthCheckSuccessMessage, type TrinoRuntimeState } from './trino/shared';
 import {
+  cancelTrinoQuery,
   createRuntimeState,
   disposeRuntimeState,
   runConnectCheck,
@@ -108,8 +109,7 @@ export class TrinoDriver implements DatabaseDriver {
   }
 
   async cancel(connection: DatabaseConnection, queryId: string): Promise<void> {
-    const state = this.requireRuntimeState(connection);
-    await state.client.cancel(queryId);
+    await cancelTrinoQuery(this.requireRuntimeState(connection), queryId);
   }
 
   async getCatalogs(connection: DatabaseConnection): Promise<readonly CatalogInfo[]> {

@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 
 import { streamTrinoQuery } from '../src/drivers/trino/execution';
-import { compressIfSlow, negotiateEncoding, parseTrinoResponse, runConnectCheck, runHealthCheck } from '../src/drivers/trino/runtime';
+import { cancelTrinoQuery, compressIfSlow, negotiateEncoding, parseTrinoResponse, runConnectCheck, runHealthCheck } from '../src/drivers/trino/runtime';
 import { stripTrailingSemicolon, type TrinoRuntimeState } from '../src/drivers/trino/shared';
 
 const connection = { id: 'c', driver: 'trino' as const, connectedAt: '', config: { id: 'c', name: 'c', driver: 'trino' as const, settings: { host: 'h', port: 1, user: 'u', ssl: false } } };
@@ -22,6 +22,30 @@ const stream = (state: TrinoRuntimeState, maxRows: number) => streamTrinoQuery({
 });
 
 describe('Trino statement protocol', () => {
+  it('asks again to cancel when the connection fails, but not when the server answers', async () => {
+    vi.useFakeTimers();
+    try {
+      const cancel = vi.fn(async () => ({ id: 'q' })).mockRejectedValueOnce(new Error('socket hang up')).mockRejectedValueOnce(new Error('read ECONNRESET'));
+      const state = { client: { cancel } } as unknown as TrinoRuntimeState;
+      const cancelled = cancelTrinoQuery(state, 'q');
+      await vi.runAllTimersAsync();
+      await cancelled;
+      expect(cancel).toHaveBeenCalledTimes(3);
+
+      cancel.mockClear().mockRejectedValueOnce(Object.assign(new Error('403'), { response: { status: 403 } }));
+      await expect(cancelTrinoQuery(state, 'q')).rejects.toThrow('403');
+      expect(cancel).toHaveBeenCalledTimes(1);
+
+      cancel.mockReset().mockRejectedValue(new Error('connect ECONNREFUSED'));
+      const refused = expect(cancelTrinoQuery(state, 'q')).rejects.toThrow('ECONNREFUSED');
+      await vi.runAllTimersAsync();
+      await refused;
+      expect(cancel).toHaveBeenCalledTimes(4);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('connects once the server has taken a statement, and reads its result without being waited for', async () => {
     const agents = { httpAgent: { destroy: vi.fn() }, httpsAgent: { destroy: vi.fn() } };
     let answer!: (result: unknown) => void;
