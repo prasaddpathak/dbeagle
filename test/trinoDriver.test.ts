@@ -17,9 +17,13 @@ type MockQueryResult = {
   };
 };
 
+type WireResponse = MockQueryResult & { readonly continues: boolean };
+
 type QueryPlan = {
   readonly expectedSql: string;
-  readonly steps: Array<IteratorResult<MockQueryResult>>;
+  readonly steps?: Array<IteratorResult<MockQueryResult>>;
+  /** Wire responses in arrival order, starting with the POST /v1/statement answer. */
+  readonly wire?: readonly WireResponse[];
 };
 
 const createdClients: Array<{ options: Record<string, unknown>; client: Record<string, unknown> }> = [];
@@ -32,7 +36,26 @@ const queryMock = vi.fn(async (query: { query: string }) => {
 
   expect(query.query).toContain(plan.expectedSql);
 
-  const steps = [...plan.steps];
+  if (plan.wire) {
+    // Mirrors trino-client 0.2.9 exactly: the submission response sits on
+    // `iter.queryResult` and is never yielded; each continuation is yielded
+    // once with done: false; the final response is then returned a second
+    // time, unchanged, with done: true.
+    let current: WireResponse = plan.wire[0]!;
+    let index = 0;
+    const iterator: { iter: { queryResult: WireResponse }; next: () => Promise<IteratorResult<WireResponse>> } = {
+      iter: { queryResult: current },
+      next: async () => {
+        if (!current.continues) return { value: current, done: true };
+        index += 1;
+        current = plan.wire![index]!;
+        if ((current.data?.length ?? 0) === 0 && current.continues) return iterator.next();
+        return { value: current, done: false };
+      },
+    };
+    return iterator;
+  }
+  const steps = [...(plan.steps ?? [])];
   return {
     next: vi.fn(async () => steps.shift() ?? { done: true, value: undefined }),
   };
@@ -274,6 +297,54 @@ describe('TrinoDriver', () => {
     expect(pages[0]?.isLast).toBe(false);
     expect(pages[1]?.rows).toEqual([[3], [4]]);
     expect(pages[1]?.isLast).toBe(true);
+  });
+
+  it('keeps the rows of the submission response instead of dropping them', async () => {
+    queueHealthCheck();
+    queryPlans.push({
+      expectedSql: 'SELECT value FROM sample_wire',
+      wire: [
+        { ...createResult('query-wire-1', [[1], [2]]), continues: true },
+        { ...createResult('query-wire-1', [[3]]), continues: false },
+      ],
+    });
+
+    const { TrinoDriver } = await import('../src/drivers/trinoDriver');
+    const driver = new TrinoDriver();
+    const connection = await driver.connect(createConnectionConfig());
+    const rows: unknown[][] = [];
+    for await (const page of driver.stream(connection, {
+      kind: 'stream',
+      sql: 'SELECT value FROM sample_wire',
+      pageSize: 100,
+    })) {
+      rows.push(...page.rows);
+    }
+    expect(rows).toEqual([[1], [2], [3]]);
+  });
+
+  it('reads the final Trino response once although trino-client returns it twice', async () => {
+    queueHealthCheck();
+    queryPlans.push({
+      expectedSql: 'SELECT value FROM sample_double',
+      wire: [
+        { ...createResult('query-wire-2', [[1]]), continues: true },
+        { ...createResult('query-wire-2', [[2]]), continues: false },
+      ],
+    });
+
+    const { TrinoDriver } = await import('../src/drivers/trinoDriver');
+    const driver = new TrinoDriver();
+    const connection = await driver.connect(createConnectionConfig());
+    const rows: unknown[][] = [];
+    for await (const page of driver.stream(connection, {
+      kind: 'stream',
+      sql: 'SELECT value FROM sample_double',
+      pageSize: 100,
+    })) {
+      rows.push(...page.rows);
+    }
+    expect(rows).toEqual([[1], [2]]);
   });
 
   it('keeps terminal execution stats on the last streamed page when the final Trino payload has no rows', async () => {

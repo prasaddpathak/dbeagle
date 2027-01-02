@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## Unreleased
 
+### Fixed
+
+- Trino results no longer drop the rows that arrive with the submission response, and the final batch is no longer read twice — both because `trino-client` never yields the first response and returns the last one again at the end
+
 ## [0.4.0] - 2027-01-02
 
 ### Added

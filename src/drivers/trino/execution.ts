@@ -48,10 +48,16 @@ export async function executeTrinoQuery(options: {
     let columns = columnsFallback;
     let lastResult: TrinoQueryResult | undefined;
     let truncated = false;
+    // trino-client 0.2.9 never yields the submission response: the first
+    // next() call already fetches the continuation. Its rows would be lost,
+    // so feed it to the loop first.
+    const submitted = (iterator as unknown as { iter?: { queryResult?: TrinoQueryResult } }).iter?.queryResult;
+    let seeded: IteratorResult<TrinoQueryResult> | undefined = submitted ? { value: submitted, done: false } : undefined;
 
     try {
       while (true) {
-        const nextResult = await iterator.next();
+        const nextResult = seeded ?? (await iterator.next());
+        seeded = undefined;
         const result = nextResult.value;
         if (!result) {
           break;
@@ -59,6 +65,11 @@ export async function executeTrinoQuery(options: {
 
         captureQueryId(lifecycle, result, options.cancelQuery);
         throwIfQueryFailed(result);
+        // The final response then comes back once more with done: true, the
+        // same object — reading it again would duplicate its rows.
+        if (nextResult.done && result === lastResult) {
+          break;
+        }
         columns = toColumns(result) ?? columns;
         lastResult = result;
 
@@ -121,7 +132,13 @@ export async function* streamTrinoQuery(options: {
     let producedPage = false;
     let pendingFullPage: QueryResultPage | undefined;
     let lastResult: TrinoQueryResult | undefined;
-    let prefetched: ReturnType<typeof iterator.next> | undefined;
+    // trino-client 0.2.9 never yields the submission response: the first
+    // next() call already fetches the continuation. Its rows would be lost,
+    // so feed it to the loop first.
+    const submitted = (iterator as unknown as { iter?: { queryResult?: TrinoQueryResult } }).iter?.queryResult;
+    let prefetched: ReturnType<typeof iterator.next> | undefined = submitted
+      ? Promise.resolve({ value: submitted, done: false })
+      : undefined;
     let receivedRows = 0;
     let bufferedLength = 0;
     let ended = false;
@@ -138,6 +155,11 @@ export async function* streamTrinoQuery(options: {
 
         captureQueryId(lifecycle, result, options.cancelQuery);
         throwIfQueryFailed(result);
+        // The final response then comes back once more with done: true, the
+        // same object — reading it again would duplicate its rows.
+        if (nextResult.done && result === lastResult) {
+          break;
+        }
         columns = toColumns(result) ?? columns;
         lastResult = result;
 
