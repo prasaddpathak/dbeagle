@@ -78,6 +78,10 @@ pub struct FilterCriterion {
     pub operator: FilterOperator,
     #[serde(default)]
     pub value: Option<Value>,
+    /// For `In`: rows, in the order they arrived, whose cell in this column also counts as a listed
+    /// value. This is how a value too long to send back is named.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub same_as: Vec<usize>,
     #[serde(default)]
     pub case_sensitive: bool,
 }
@@ -111,6 +115,9 @@ pub struct ColumnProfileRequest {
     pub options: ViewOptions,
     #[serde(default = "default_profile_limit")]
     pub limit: usize,
+    /// Return only the start of long values, with their size and a row that holds them.
+    #[serde(default)]
+    pub clip: bool,
 }
 
 fn default_profile_limit() -> usize {
@@ -123,6 +130,12 @@ pub struct ColumnValueCount {
     pub value: Value,
     pub label: String,
     pub count: usize,
+    /// Set if `value` and `label` are only the start of a longer value: its size, and for
+    /// `FilterCriterion::same_as` a row that holds it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bytes: Option<usize>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<usize>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
@@ -161,6 +174,53 @@ pub struct PageView<'a> {
     pub total_rows: usize,
     pub visible_rows: usize,
     pub finalized: bool,
+}
+
+/// See `ResultStoreCore::bounded_page`.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BoundedPageView<'a> {
+    pub columns: &'a [ColumnDefinition],
+    pub rows: Vec<Vec<CellValue<'a>>>,
+    /// Cells of `rows` that hold only the start of their value.
+    pub clipped: Vec<ClippedCell>,
+    /// Rows that were asked for and exist did not fit. They start after the last one here.
+    pub more: bool,
+    pub offset: usize,
+    pub limit: usize,
+    pub total_rows: usize,
+    pub visible_rows: usize,
+    pub finalized: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ClippedCell {
+    /// Index in the page.
+    pub row: usize,
+    pub column: usize,
+    /// Length of the whole value as UTF-8.
+    pub bytes: usize,
+    /// The row in the order the rows arrived, whatever the view.
+    pub source: usize,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CellText {
+    pub text: String,
+    pub bytes: usize,
+    /// Where the next part starts, unless this was the last.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub next: Option<usize>,
+}
+
+/// What a result takes up as it is stored.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StorageUsage {
+    pub memory_bytes: u64,
+    pub disk_bytes: u64,
 }
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize)]

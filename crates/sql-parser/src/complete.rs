@@ -181,11 +181,7 @@ const POSTGRES_FUNCTIONS: &[(&str, &str, &str)] = &[
         "make_interval(years => 0, months => 0, ...)",
         "Construct an interval from named fields.",
     ),
-    (
-        "now",
-        "now()",
-        "Return the current transaction timestamp.",
-    ),
+    ("now", "now()", "Return the current transaction timestamp."),
     (
         "nullif",
         "nullif(value1, value2)",
@@ -767,7 +763,9 @@ fn add_function_items(
     }
 }
 
-fn functions_for_dialect(dialect: SqlDialectName) -> &'static [(&'static str, &'static str, &'static str)] {
+fn functions_for_dialect(
+    dialect: SqlDialectName,
+) -> &'static [(&'static str, &'static str, &'static str)] {
     match dialect {
         SqlDialectName::Ansi => &[],
         SqlDialectName::Mysql => &[],

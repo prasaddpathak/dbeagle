@@ -159,7 +159,7 @@ vi.mock('pg', () => ({
   DatabaseError: FakeDatabaseError,
   types: { builtins: { INT4: 23 } },
 }));
-vi.mock('pg-cursor', () => ({ default: FakeCursor }));
+vi.mock('../src/drivers/postgres/cursor', () => ({ PostgresCursor: FakeCursor }));
 
 const LOST = 'The connection to PostgreSQL was lost before the query finished';
 

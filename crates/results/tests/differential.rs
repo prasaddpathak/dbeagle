@@ -4,6 +4,7 @@
 #[allow(dead_code)]
 mod reference;
 
+use dbeagle_results::storage::{Storage, StorageLimits};
 use dbeagle_results::types::{
     ChartRequest, ChartType, ColumnDefinition, ColumnProfileRequest, ColumnProfileResponse,
     ColumnSelector, FilterCriterion, FilterOperator, IngestPage, NullsPosition, SearchQuery,
@@ -305,6 +306,7 @@ fn view(random: &mut Random, columns: &[ColumnDefinition], rows: &[Vec<Value>]) 
                         _ => Some(operand(random, rows)),
                     };
                 FilterCriterion {
+                    same_as: Vec::new(),
                     column: selector(random, columns),
                     operator,
                     value,
@@ -365,6 +367,22 @@ fn settle(
     bytes(profile)
 }
 
+/// A whole cell through `cell_text`, in parts of about `part` bytes.
+fn read_cell(store: &ResultStoreCore, column: usize, row: usize, part: usize) -> String {
+    let mut text = String::new();
+    loop {
+        let read = store.cell_text(column, row, text.len(), part).unwrap();
+        text.push_str(&read.text);
+        match read.next {
+            Some(next) => assert_eq!(next, text.len()),
+            None => {
+                assert_eq!(read.bytes, text.len());
+                return text;
+            }
+        }
+    }
+}
+
 struct Pair {
     store: ResultStoreCore,
     reference: reference::ResultStoreCore,
@@ -382,6 +400,51 @@ impl Pair {
             self.reference.append_page(page)
         );
         assert_eq!(self.store.row_count(), self.reference.row_count());
+    }
+
+    /// Bounded pages put together are the ordinary pages, except for what they list as clipped.
+    fn compare_bounded(&self, random: &mut Random, options: &ViewOptions) {
+        let Ok(all) = self.reference.get_page(0, usize::MAX, options) else {
+            return assert!(self.store.bounded_page(0, 10, options, 1 << 20).is_err());
+        };
+        let limit = 1 + random.below(300);
+        let max_bytes = *random.pick(&[0, 100_000, 1 << 20, 4 << 20]);
+        let mut offset = random.below(all.rows.len() + 1);
+        for _ in 0..3 {
+            let page = self
+                .store
+                .bounded_page(offset, limit, options, max_bytes)
+                .unwrap();
+            let length = serde_json::to_vec(&page).unwrap().len();
+            assert!(length <= max_bytes.max(200_000), "{length} > {max_bytes}");
+            let wanted = &all.rows[offset..(offset + limit).min(all.rows.len())];
+            assert_eq!(page.visible_rows, all.visible_rows);
+            assert_eq!(page.more, page.rows.len() < wanted.len());
+            assert!(!page.rows.is_empty() || wanted.is_empty());
+            let mut clipped = page.clipped.iter().peekable();
+            for (row, (cells, expected)) in page.rows.iter().zip(wanted).enumerate() {
+                for (column, (cell, expected)) in cells.iter().zip(expected).enumerate() {
+                    let cut = clipped.next_if(|cut| (cut.row, cut.column) == (row, column));
+                    let Some(cut) = cut else {
+                        assert!(cell.clone().into_value() == *expected, "{row}/{column}");
+                        continue;
+                    };
+                    let expected = match expected {
+                        Value::String(text) => text.clone(),
+                        other => other.to_string(),
+                    };
+                    let preview = cell.as_str().unwrap();
+                    assert!(expected.starts_with(preview) && preview.len() < expected.len());
+                    assert_eq!(cut.bytes, expected.len());
+                    let part = 7 + random.below(100_000);
+                    if part > 500 || expected.len() < 5000 {
+                        assert!(read_cell(&self.store, column, cut.source, part) == expected);
+                    }
+                }
+            }
+            assert!(clipped.next().is_none());
+            offset += page.rows.len();
+        }
     }
 
     fn compare(&self, random: &mut Random, rows: &[Vec<Value>], columns: &[ColumnDefinition]) {
@@ -410,7 +473,10 @@ impl Pair {
             );
         }
 
+        self.compare_bounded(random, &options);
+
         let profile = ColumnProfileRequest {
+            clip: false,
             column: selector(random, columns),
             options: options.clone(),
             limit: *random.pick(&[0, 1, 3, 100, 500]),
@@ -422,6 +488,35 @@ impl Pair {
             profile.column,
             context()
         );
+
+        // Filtering by a row that holds a value is filtering by the value.
+        let clipped = self.store.column_profile(ColumnProfileRequest {
+            clip: true,
+            ..profile.clone()
+        });
+        if let Ok(clipped) = clipped {
+            for value in clipped
+                .values
+                .iter()
+                .filter(|value| value.bytes.is_some())
+                .take(3)
+            {
+                let source = value.source.unwrap();
+                let whole = read_cell(&self.store, clipped.column_index, source, 50_000);
+                assert!(whole.starts_with(&value.label) && whole.len() == value.bytes.unwrap());
+                let mut options = options.clone();
+                // A profile ignores the order, even one by a column that does not exist.
+                options.sort.clear();
+                options.filters.push(FilterCriterion {
+                    column: ColumnSelector::Index(clipped.column_index),
+                    operator: FilterOperator::In,
+                    value: None,
+                    same_as: vec![source],
+                    case_sensitive: true,
+                });
+                assert_eq!(self.store.count_rows(&options).unwrap(), value.count);
+            }
+        }
 
         let chart = ChartRequest {
             chart_type: *random.pick(&[
@@ -493,7 +588,15 @@ fn run(seed: u64) {
     let sparse = total > 600;
 
     let mut pair = Pair {
-        store: ResultStoreCore::new(),
+        // Half of the results are kept on disk as far as possible.
+        store: match seed % 2 {
+            0 => ResultStoreCore::new(),
+            _ => ResultStoreCore::with_storage(Storage::new(StorageLimits {
+                memory: 0,
+                disk_reserve: 0,
+                ..StorageLimits::default()
+            })),
+        },
         reference: reference::ResultStoreCore::new(),
         directory: tempfile::tempdir().unwrap(),
     };
@@ -532,7 +635,7 @@ fn run(seed: u64) {
     for _ in 0..4 {
         pair.compare(random, &rows, &columns);
     }
-    pair.store.finalize();
+    pair.store.finalize().unwrap();
     pair.reference.finalize();
     for _ in 0..if sparse { 4 } else { 12 } {
         pair.compare(random, &rows, &columns);
@@ -557,10 +660,20 @@ fn matches_the_previous_store() {
         .ok()
         .and_then(|text| text.parse().ok())
         .unwrap_or(if cfg!(debug_assertions) { 5 } else { 100 });
-    for seed in 0..seeds {
-        let outcome = std::panic::catch_unwind(|| run(seed));
-        assert!(outcome.is_ok(), "seed {seed}");
-    }
+    let next = std::sync::atomic::AtomicU64::new(0);
+    let threads = std::thread::available_parallelism().map_or(1, |count| count.get().min(8));
+    std::thread::scope(|scope| {
+        for _ in 0..threads {
+            scope.spawn(|| loop {
+                let seed = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                if seed >= seeds {
+                    return;
+                }
+                let outcome = std::panic::catch_unwind(|| run(seed));
+                assert!(outcome.is_ok(), "seed {seed}");
+            });
+        }
+    });
 }
 
 /// A page the previous store rejects is rejected the same way and adds nothing.
@@ -592,7 +705,7 @@ fn rejects_what_the_previous_store_rejects() {
     pair.append(page(&[], vec![vec![json!(3), json!(4)], vec![json!(5)]]));
     pair.append(page(&[], vec![vec![json!(6), json!(7)]]));
     pair.compare_everything(&vec![Vec::new(); 2]);
-    pair.store.finalize();
+    pair.store.finalize().unwrap();
     pair.reference.finalize();
     pair.append(page(&[], vec![vec![json!(8), json!(9)]]));
 }

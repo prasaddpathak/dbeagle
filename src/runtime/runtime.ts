@@ -10,7 +10,7 @@ import { VerticaDriver } from '../drivers/verticaDriver';
 import { TrinoDriver } from '../drivers/trinoDriver';
 import type { ConnectionConfig, DatabaseConnection, DatabaseDriver } from '../drivers/interfaces';
 import { isConnectionDriverId } from '../types/connections';
-import type { NativeBinding, NativeResultStoreApi, NativeViewOptions } from '../native/types';
+import type { NativeBinding, NativeResultStoreApi, NativeStorageLimits, NativeViewOptions } from '../native/types';
 import { encodePage, trimEncodeBuffer } from '../native/pageEncoder';
 import type { SqlDialect } from '../sql/types';
 import { SuggestionService } from './suggestions';
@@ -19,6 +19,7 @@ import { DEFAULT_MAX_ROWS, DEFAULT_PAGE_SIZE, RUNTIME_PROTOCOL_VERSION, type Con
 import { SystemSecretProvider } from './secrets';
 import { settlesWithin } from '../drivers/deadlines';
 import { collectGarbage } from './memory';
+import { MAX_RPC_BYTES } from './protocol';
 
 /** How long query.cancel waits for the driver before answering; the cancel carries on behind it. */
 const CANCEL_WAIT_MS = 1_000;
@@ -26,7 +27,13 @@ const CANCEL_WAIT_MS = 1_000;
 const ABANDON_MS = 4_000;
 /** Longest a query stores pages before it lets other requests run. */
 const YIELD_MS = 10;
-const MAX_RESULT_BYTES = 256 * 1024 * 1024;
+/**
+ * JSON bytes of all results kept at once. Of these, the store holds about 128 MB in memory and the rest in
+ * temporary files, as far as the disk has room.
+ */
+const MAX_RESULT_BYTES = 4 * 1024 * 1024 * 1024;
+/** One part of a cell. JSON makes text at most six times longer, which still fits in a message. */
+const CELL_PART_BYTES = 1024 * 1024;
 /** JSON bytes of rows stored or released since the last trim that make another one worth its pause. */
 const TRIM_AFTER_BYTES = 32 * 1024 * 1024;
 /** How long no request or query may have run before a trim. */
@@ -36,13 +43,15 @@ export interface RuntimeOptions {
   root?: string; rootPath?: string; dataDir?: string; mode?: 'human' | 'agent'; registry?: DriverRegistry;
   native?: NativeBinding; parser?: RuntimeParser; secrets?: SecretProvider;
   resultTtlMs?: number; shutdownTimeoutMs?: number; maxConcurrentQueries?: number; maxRetainedResults?: number; maxResultBytes?: number;
+  /** What the results of this process may take as they are stored. */
+  resultStorage?: NativeStorageLimits;
   /** Frees memory the process no longer needs. Only called while idle. */
   trimMemory?: () => void;
 }
 interface QueryState {
   status: QueryStatus; store: NativeResultStoreApi; abort: AbortController;
   bytes: number; active: boolean; task?: Promise<void>; driverQueryId?: string; connection?: DatabaseConnection;
-  accessedAt?: number;
+  accessedAt?: number; columnCount: number; finalized: boolean;
 }
 /**
  * `wait` settles like `work`, or rejects `ms` after `signal` aborts, so a driver that cannot notice cannot
@@ -83,6 +92,21 @@ function integer(value: unknown, fallback: number, min: number, max: number): nu
   if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < min || value > max) throw new Error(`Expected an integer between ${min} and ${max}.`);
   return value;
 }
+function sizeText(bytes: number): string {
+  return bytes >= 1024 ** 3 ? `${Number((bytes / 1024 ** 3).toFixed(1))} GB` : `${Math.round(bytes / 1024 ** 2)} MB`;
+}
+/** `DBEAGLE_RESULT_MEMORY_MB` and `DBEAGLE_RESULT_DISK_MB` change what results may take. */
+export function storageFromEnvironment(environment: NodeJS.ProcessEnv): NativeStorageLimits | undefined {
+  const megabytes = (name: string) => {
+    const text = environment[name]?.trim();
+    if (!text) return undefined;
+    const value = Number(text);
+    if (!Number.isSafeInteger(value) || value < 0 || value > 1024 * 1024) throw new Error(`${name} must be a whole number of megabytes.`);
+    return value * 1024 * 1024;
+  };
+  const memoryBytes = megabytes('DBEAGLE_RESULT_MEMORY_MB'); const diskBytes = megabytes('DBEAGLE_RESULT_DISK_MB');
+  return memoryBytes === undefined && diskBytes === undefined ? undefined : { memoryBytes, diskBytes };
+}
 function secretRef(value: unknown): SecretReference | undefined {
   if (value === undefined) return undefined;
   const ref = object(value);
@@ -120,7 +144,16 @@ export class DBeagleRuntime {
     this.native = options.native; this.parser = options.parser;
   }
   private getParser(): RuntimeParser { return this.parser ??= loadRuntimeParser(this.root); }
-  private getNative(): NativeBinding { return this.native ??= loadRuntimeNative(this.root); }
+  private getNative(): NativeBinding {
+    if (!this.native) {
+      this.native = loadRuntimeNative(this.root);
+      const limits = this.storageLimits;
+      if (limits) this.native.configureResultStorage?.(limits);
+    }
+    return this.native;
+  }
+  private get storageLimits(): NativeStorageLimits | undefined { return this.options.resultStorage ?? storageFromEnvironment(process.env); }
+  private get maxResultBytes(): number { return this.options.maxResultBytes ?? MAX_RESULT_BYTES; }
   private async loadProfiles(): Promise<ConnectionProfile[]> {
     try {
       const raw: unknown = JSON.parse(await readFile(path.join(this.dataDir, 'connections.json'), 'utf8'));
@@ -318,7 +351,7 @@ export class DBeagleRuntime {
     if (this.options.mode === 'agent' && ['connections.save', 'connections.remove', 'connections.session', 'connections.disconnect', 'result.export'].includes(method)) throw new Error('This operation requires a human session.');
     if (this.options.mode === 'agent' && (method === 'sql.suggest' || method === 'metadata.invalidate')) throw new Error('This operation requires a human session.');
     switch (method) {
-      case 'system.info': return { protocolVersion: RUNTIME_PROTOCOL_VERSION, mode: this.options.mode ?? 'human', drivers: this.registry.list().map(d => d.id), defaultPageSize: DEFAULT_PAGE_SIZE, maxRows: DEFAULT_MAX_ROWS, capabilities: ['filter.in', 'result.columnProfile', ...(this.options.mode !== 'agent' && this.suggestions.supported() ? ['sql.suggest'] : [])] };
+      case 'system.info': return { protocolVersion: RUNTIME_PROTOCOL_VERSION, mode: this.options.mode ?? 'human', drivers: this.registry.list().map(d => d.id), defaultPageSize: DEFAULT_PAGE_SIZE, maxRows: DEFAULT_MAX_ROWS, capabilities: ['filter.in', 'result.columnProfile', 'result.boundedPages', ...(this.options.mode !== 'agent' && this.suggestions.supported() ? ['sql.suggest'] : [])] };
       case 'connections.session': {
         const profile = this.validateProfile(p.profile);
         if (p.password !== undefined && typeof p.password !== 'string') throw new Error('Password must be a string.');
@@ -393,7 +426,7 @@ export class DBeagleRuntime {
         const pageSize = integer(p.pageSize, DEFAULT_PAGE_SIZE, 1, this.options.mode === 'agent' ? 1000 : 10000);
         const maxRows = integer(p.maxRows, this.options.mode === 'agent' ? 100 : DEFAULT_MAX_ROWS, 1, this.options.mode === 'agent' ? 1000 : 1_000_000);
         const timeoutSeconds = integer(p.timeoutSeconds, this.options.mode === 'agent' ? 30 : (profile.settings.timeoutSeconds ?? 300), this.options.mode === 'agent' ? 1 : 0, this.options.mode === 'agent' ? 60 : Number.MAX_SAFE_INTEGER);
-        const state: QueryState = { status: { queryId: randomUUID(), connectionId: profile.id, status: 'running', rowCount: 0, truncated: false, startedAt: new Date().toISOString() }, store: this.getNative().createResultStore(), abort: new AbortController(), bytes: 0, active: true };
+        const state: QueryState = { status: { queryId: randomUUID(), connectionId: profile.id, status: 'running', rowCount: 0, truncated: false, startedAt: new Date().toISOString() }, store: this.getNative().createResultStore(), abort: new AbortController(), bytes: 0, active: true, columnCount: 0, finalized: false };
         this.queries.set(state.status.queryId, state);
         this.startExpiryTimer();
         state.task = this.runQuery(state, profile, sql, pageSize, maxRows, timeoutSeconds);
@@ -403,33 +436,49 @@ export class DBeagleRuntime {
       case 'query.cancel': { const q = this.query(p.queryId); await this.cancel(q); return { ...q.status }; }
       case 'result.page': {
         const q = this.read(p.queryId);
-        const page = q.store.getPage(integer(p.offset, 0, 0, 1_000_000), integer(p.limit, DEFAULT_PAGE_SIZE, 1, this.options.mode === 'agent' ? 1000 : 10000), p.options as NativeViewOptions | undefined);
+        const offset = integer(p.offset, 0, 0, 1_000_000);
+        const limit = integer(p.limit, DEFAULT_PAGE_SIZE, 1, this.options.mode === 'agent' ? 1000 : 10000);
+        const options = p.options as NativeViewOptions | undefined;
+        if (p.maxBytes !== undefined && q.store.boundedPage) return q.store.boundedPage(offset, limit, integer(p.maxBytes, 0, 1, MAX_RPC_BYTES), options);
+        const page = q.store.getPage(offset, limit, options);
         if (this.options.mode === 'agent' && Buffer.byteLength(JSON.stringify(page)) > 2 * 1024 * 1024) throw new Error('Page exceeds agent response limit. Request fewer rows.');
         return page;
       }
+      case 'result.cell': {
+        const q = this.read(p.queryId);
+        if (!q.store.cellText) throw new Error('This runtime cannot read a cell in parts.');
+        const index = (value: unknown, label: string) => { if (value === undefined) throw new Error(`${label} is required.`); return integer(value, 0, 0, 0xffffffff); };
+        return q.store.cellText(index(p.column, 'column'), index(p.row, 'row'), integer(p.start, 0, 0, 0xffffffff), this.options.mode === 'agent' ? CELL_PART_BYTES / 16 : CELL_PART_BYTES);
+      }
       case 'result.stats': {
         const q = this.read(p.queryId);
-        const page = q.store.getPage(0, 1);
+        const usage = q.store.usage?.();
         const completedAt = q.status.completedAt ? Date.parse(q.status.completedAt) : Date.now();
         return {
           queryId: q.status.queryId,
           elapsedMs: Math.max(0, completedAt - Date.parse(q.status.startedAt)),
           rowCount: q.status.rowCount,
-          columnCount: page.columns.length,
+          columnCount: q.columnCount,
           retainedBytes: q.bytes,
-          diskBytes: 0,
-          storage: 'memory',
+          memoryBytes: usage?.memoryBytes ?? q.bytes,
+          diskBytes: usage?.diskBytes ?? 0,
+          storage: usage?.diskBytes ? 'disk' : 'memory',
           finalized: q.store.isFinalized(),
         };
       }
       case 'result.chart': return this.read(p.queryId).store.chart(p.request as import('../native/types').NativeChartRequest);
-      case 'result.columnProfile': return this.read(p.queryId).store.columnProfile(p.request as import('../native/types').NativeColumnProfileRequest);
+      case 'result.columnProfile': {
+        const { store } = this.read(p.queryId);
+        const request = p.request as import('../native/types').NativeColumnProfileRequest;
+        return store.columnProfileAsync ? store.columnProfileAsync(request) : store.columnProfile(request);
+      }
       case 'result.release': { const q = this.query(p.queryId); await this.cancel(q); await q.task; this.discard(q); return { released: true }; }
       case 'result.export': {
         const q = this.read(p.queryId); if (q.status.status === 'running') throw new Error('Wait for query completion before exporting.');
         const output = path.resolve(string(p.path, 'Export path'));
         if (p.format !== 'csv' && p.format !== 'json') throw new Error('Export format must be csv or json.');
-        const rows = p.format === 'csv' ? q.store.exportCsv(output, p.options as NativeViewOptions) : q.store.exportJson(output, p.options as NativeViewOptions);
+        const options = p.options as NativeViewOptions;
+        const rows = q.store.exportAsync ? await q.store.exportAsync(output, p.format, options) : p.format === 'csv' ? q.store.exportCsv(output, options) : q.store.exportJson(output, options);
         return { path: output, rowCount: rows };
       }
       case 'sql.format': return formatSql(this.getParser(), string(p.sql, 'SQL'), (p.dialect ?? 'ansi') as SqlDialect);
@@ -482,7 +531,7 @@ export class DBeagleRuntime {
       state.connection = await connecting.wait(this.connect(profile));
       connecting.dispose();
       if (state.abort.signal.aborted) return;
-      const maxBytes = this.options.maxResultBytes ?? MAX_RESULT_BYTES;
+      const maxBytes = this.maxResultBytes;
       const pages = this.driver(profile).stream(state.connection, { kind: 'stream', sql, pageSize, timeoutSeconds, abortSignal: state.abort.signal, maxRows, maxBytes })[Symbol.asyncIterator]();
       let pending = false;
       let yieldedAt = performance.now();
@@ -501,9 +550,10 @@ export class DBeagleRuntime {
             ?? { jsonBytes: encodePage(input).jsonBytes, append: () => state.store.appendPage(input) };
           const bytes = prepared.jsonBytes;
           const totalBytes = [...this.queries.values()].reduce((sum, q) => sum + q.bytes, 0);
-          if (totalBytes + bytes > maxBytes) throw new Error('Result memory quota reached. Release results or reduce maxRows.');
+          if (totalBytes + bytes > maxBytes) throw new Error(`Result size limit reached: results are limited to ${sizeText(maxBytes)} together. Release other results, or select fewer rows or columns.`);
           if (page.columns.length > 0 || rows.length > 0) prepared.append();
           state.bytes += bytes;
+          state.columnCount ||= page.columns.length;
           this.untrimmedBytes += bytes;
           state.status = { ...state.status, rowCount: state.store.rowCount(), stats: page.stats ?? state.status.stats };
           if (rows.length < page.rows.length || (state.store.rowCount() >= maxRows && !page.isLast)) {
@@ -523,6 +573,9 @@ export class DBeagleRuntime {
         const closing = Promise.resolve(pages.return?.());
         if (pending) closing.catch(() => undefined); else await waitBriefly(closing, ABANDON_MS);
       }
+      // The last rows may still have to go to disk, and a result without them must not look complete.
+      state.finalized = true;
+      state.store.finalize();
       if (state.status.status === 'running') state.status = { ...state.status, status: state.status.cancellationRequested ? 'cancelled' : 'completed', completedAt: new Date().toISOString() };
     } catch (error) {
       let message = state.connection && error instanceof Error ? error.message : 'Could not connect to the database. Check connection settings and credentials.';
@@ -537,7 +590,8 @@ export class DBeagleRuntime {
       if (state.status.status === 'running') state.status = { ...state.status, status: state.status.cancellationRequested ? 'cancelled' : 'failed', error: message, completedAt: new Date().toISOString() };
     } finally {
       if (state.status.cancellationRequested) state.status = { ...state.status, status: 'cancelled', completedAt: new Date().toISOString(), error: state.status.cancelReason === 'timeout' ? 'Query timed out. Cancellation was requested; transaction rollback is not guaranteed.' : 'Query cancelled. Transaction rollback is not guaranteed.' };
-      state.active = false; clearTimeout(timer); connecting.dispose(); stalled.dispose(); state.store.finalize();
+      state.active = false; clearTimeout(timer); connecting.dispose(); stalled.dispose();
+      if (!state.finalized) { try { state.store.finalize(); } catch { /* The error that ended the query is the one to report. */ } }
       trimEncodeBuffer(); this.scheduleTrim();
     }
   }

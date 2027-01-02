@@ -31,6 +31,8 @@ export interface NativeFilterCriterion {
     | 'isNull'
     | 'isNotNull';
   readonly value?: unknown;
+  /** For `in`: rows, in arrival order, whose cell counts as a listed value. Names values too long to send. */
+  readonly sameAs?: readonly number[];
   readonly caseSensitive?: boolean;
 }
 
@@ -56,16 +58,51 @@ export interface NativePageResponse {
   readonly finalized: boolean;
 }
 
+/** A page that fits in `maxBytes` of JSON whatever its rows hold. */
+export interface NativeBoundedPageResponse extends NativePageResponse {
+  /** Cells that hold only the start of their value. `source` is the row to ask `cellText` for. */
+  readonly clipped: readonly { readonly row: number; readonly column: number; readonly bytes: number; readonly source: number }[];
+  /** Rows that were asked for and exist did not fit; they start after the last one here. */
+  readonly more: boolean;
+}
+
+export interface NativeCellText {
+  readonly text: string;
+  /** UTF-8 length of the whole value. */
+  readonly bytes: number;
+  /** Where the next part starts; missing after the last one. */
+  readonly next?: number;
+}
+
+export interface NativeStorageUsage {
+  readonly memoryBytes: number;
+  readonly diskBytes: number;
+}
+
+/** Shared by all results of the process. */
+export interface NativeStorageLimits {
+  readonly memoryBytes?: number;
+  readonly memoryWithoutDiskBytes?: number;
+  readonly diskBytes?: number;
+  readonly diskReserveBytes?: number;
+  readonly directory?: string;
+}
+
 export interface NativeColumnProfileRequest {
   readonly column: number | string;
   readonly options?: NativeViewOptions;
   readonly limit?: number;
+  /** Return only the start of long values. */
+  readonly clip?: boolean;
 }
 
 export interface NativeColumnValueCount {
   readonly value: unknown;
   readonly label: string;
   readonly count: number;
+  /** Set when `value` is only the start: the whole size, and a row for `sameAs` and `cellText`. */
+  readonly bytes?: number;
+  readonly source?: number;
 }
 
 export interface NativeColumnProfileResponse {
@@ -114,6 +151,7 @@ export interface NativeChartResponse {
 
 export interface NativeBinding {
   trimMemory?(): void;
+  configureResultStorage?(limits: NativeStorageLimits): void;
   readonly createResultStore: () => NativeResultStoreApi;
 }
 
@@ -128,6 +166,11 @@ export interface NativeResultStoreBinding {
   columnProfile(payload: Buffer): Buffer;
   exportCsv(path: string, options?: Buffer): number;
   exportJson(path: string, options?: Buffer): number;
+  boundedPage(offset: number, limit: number, maxBytes: number, options?: Buffer): Promise<Buffer>;
+  cellText(column: number, row: number, start: number, maxBytes: number): Buffer;
+  usage(): Buffer;
+  columnProfileAsync(payload: Buffer): Promise<Buffer>;
+  exportAsync(path: string, json: boolean, options?: Buffer): Promise<number>;
   /** Frees the rows at once; later calls throw. Older native modules lack it. */
   dispose?(): void;
 }
@@ -136,6 +179,7 @@ export interface NativeModule {
   configureNativeThreads(threadCount?: number): void;
   /** Missing from older native modules. */
   trimMemory?(): void;
+  configureResultStorage(limits: NativeStorageLimits): void;
   ResultStore: new () => NativeResultStoreBinding;
 }
 
@@ -155,6 +199,15 @@ export interface NativeResultStoreApi {
   columnProfile(request: NativeColumnProfileRequest): NativeColumnProfileResponse;
   exportCsv(filePath: string, options?: NativeViewOptions): number;
   exportJson(filePath: string, options?: NativeViewOptions): number;
+  /**
+   * These run on a worker thread, as a first look at a large result can take a second. The runtime's
+   * own binding has them all.
+   */
+  boundedPage?(offset: number, limit: number, maxBytes: number, options?: NativeViewOptions): Promise<NativeBoundedPageResponse>;
+  columnProfileAsync?(request: NativeColumnProfileRequest): Promise<NativeColumnProfileResponse>;
+  exportAsync?(filePath: string, format: 'csv' | 'json', options?: NativeViewOptions): Promise<number>;
+  cellText?(column: number, row: number, start: number, maxBytes: number): NativeCellText;
+  usage?(): NativeStorageUsage;
   /** Frees the rows at once where the native module supports it. */
   dispose?(): void;
 }

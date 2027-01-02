@@ -11,7 +11,7 @@ pub use error::{Error, Result};
 pub use handle::DisposableStore;
 use types::{
     ChartRequest, ColumnDefinition, ColumnProfileRequest, ColumnProfileResponse, FilterOperator,
-    IngestPage, NullsPosition, PageResponse, PageView, SortDirection, ViewOptions,
+    IngestPage, NullsPosition, PageResponse, PageView, SortDirection, StorageUsage, ViewOptions,
 };
 mod arena;
 mod cell;
@@ -19,16 +19,27 @@ mod chart;
 mod column;
 mod export;
 mod handle;
+mod long;
+mod page;
 mod profile;
 mod sort;
+pub mod storage;
 mod view;
-#[derive(Default)]
 pub struct ResultStoreCore {
+    storage: Arc<storage::Storage>,
     columns: Vec<ColumnDefinition>,
     data: column::Table,
+    /// Why rows are missing, if storing them failed. Those before can be read, but no more are taken.
+    failed: Option<Error>,
     finalized: bool,
     /// Most recently used first; see `VIEW_CACHE_ENTRIES`.
     view_cache: std::sync::Mutex<Vec<(String, Arc<Vec<usize>>)>>,
+}
+
+impl Default for ResultStoreCore {
+    fn default() -> Self {
+        Self::with_storage(storage::Storage::shared())
+    }
 }
 
 #[derive(Clone)]
@@ -38,6 +49,7 @@ struct PreparedFilter {
     operator: FilterOperator,
     value: Option<Value>,
     in_values: Option<HashSet<CellValue<'static>>>,
+    same_as: Vec<usize>,
     regex: Option<Regex>,
     case_sensitive: bool,
 }
@@ -61,9 +73,34 @@ impl ResultStoreCore {
     pub fn new() -> Self {
         Self::default()
     }
-    pub fn finalize(&mut self) {
-        self.data.seal();
+    /// A store that counts against `storage` instead of what the process shares.
+    pub fn with_storage(storage: Arc<storage::Storage>) -> Self {
+        Self {
+            data: column::Table::new(0, storage.clone()),
+            storage,
+            columns: Vec::new(),
+            failed: None,
+            finalized: false,
+            view_cache: std::sync::Mutex::default(),
+        }
+    }
+    /// Ends the result. It can be read afterwards even if this fails.
+    pub fn finalize(&mut self) -> Result<()> {
+        if self.finalized {
+            return Ok(());
+        }
         self.finalized = true;
+        if self.failed.is_some() {
+            return Ok(());
+        }
+        self.data.seal()
+    }
+    pub fn usage(&self) -> StorageUsage {
+        let (memory_bytes, disk_bytes) = self.data.usage();
+        StorageUsage {
+            memory_bytes,
+            disk_bytes,
+        }
     }
     pub fn is_finalized(&self) -> bool {
         self.finalized
@@ -123,6 +160,10 @@ impl ResultStoreCore {
             ));
         }
 
+        if let Some(error) = &self.failed {
+            return Err(error.clone());
+        }
+
         let width = if self.columns.is_empty() {
             page.columns.len()
         } else {
@@ -143,7 +184,7 @@ impl ResultStoreCore {
             }
 
             self.columns = page.columns;
-            self.data = column::Table::new(self.columns.len());
+            self.data = column::Table::new(self.columns.len(), self.storage.clone());
         } else {
             self.validate_columns(&page.columns)?;
         }
@@ -154,7 +195,10 @@ impl ResultStoreCore {
             .map_err(|_| Error::from_reason("ResultStore view cache lock poisoned"))? = Vec::new();
 
         for row in page.rows {
-            self.data.push_row(row.into_iter().map(Into::into));
+            if let Err(error) = self.data.push_row(row.into_iter().map(Into::into)) {
+                self.failed = Some(error.clone());
+                return Err(error);
+            }
         }
 
         Ok(())

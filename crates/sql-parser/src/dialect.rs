@@ -1,5 +1,7 @@
 use serde::Serialize;
-use sqlparser::dialect::{AnsiDialect, Dialect, GenericDialect, MsSqlDialect, MySqlDialect, PostgreSqlDialect};
+use sqlparser::dialect::{
+    AnsiDialect, Dialect, GenericDialect, MsSqlDialect, MySqlDialect, PostgreSqlDialect,
+};
 
 use crate::error::{ParserResult, SqlParserError};
 

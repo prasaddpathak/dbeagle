@@ -1,5 +1,5 @@
 import { PAGE_BYTES, TARGET_BATCH_BYTES } from './batches';
-import type { PostgresClientGuard } from './guard';
+import type { PostgresCursor } from './cursor';
 import type { toColumns } from './shared';
 
 /** Once a page is ready, this many bytes of waiting rows leave the socket unread. */
@@ -30,7 +30,7 @@ export class RowQueue {
 
   constructor(
     private readonly pageSize: number,
-    private readonly socket: Pick<PostgresClientGuard, 'pause' | 'resume'>,
+    private readonly socket: Pick<PostgresCursor, 'pause' | 'resume'>,
   ) {
     this.overrun = new Promise((resolve) => {
       this.reportOverrun = resolve;

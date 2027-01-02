@@ -962,7 +962,10 @@ fn keywords_follow_the_position() {
             "SELECT * FROM orders WHERE total IS |",
             &["NULL", "NOT NULL"],
         );
-        has("SELECT * FROM orders WHERE total IS NO|", &["NOT", "NOT NULL"]);
+        has(
+            "SELECT * FROM orders WHERE total IS NO|",
+            &["NOT", "NOT NULL"],
+        );
         has("SELECT * FROM orders WHERE total IS NOT |", &["NULL"]);
         has("SELECT * FROM orders ORDER BY total |", &["ASC", "DESC"]);
         has("SELECT * FROM orders GROUP BY total |", &["HAVING"]);

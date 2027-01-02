@@ -2,12 +2,24 @@ import { DatabaseError } from 'pg';
 
 import type { PostgresPoolClient } from './shared';
 
-interface DestroyableClient {
-  readonly connection?: { readonly stream?: { destroy(): void; pause?(): void; resume?(): void } };
+interface ClientInternals {
+  readonly connection?: { readonly stream?: { destroy?(): void } };
+  end?(): unknown;
 }
 
+/**
+ * Ends a connection without waiting for the server. `pg` only documents `end`, which asks the server first and
+ * so never finishes if that is silent; `connection.stream` is not public. Should it go away, `end` still makes
+ * the client unusable. test/postgresCursor.test.ts checks that it is there.
+ */
 export function destroyPostgresSocket(client: unknown): void {
-  (client as DestroyableClient).connection?.stream?.destroy();
+  const internals = client as ClientInternals;
+  const stream = internals.connection?.stream;
+  if (typeof stream?.destroy === 'function') {
+    stream.destroy();
+  } else {
+    void Promise.resolve(internals.end?.()).catch(() => undefined);
+  }
 }
 
 function connectionLostError(cause?: Error): Error {
@@ -74,15 +86,6 @@ export class PostgresClientGuard {
     this.abandoned ||= !this.failure;
     this.fail(reason);
     destroyPostgresSocket(this.client);
-  }
-
-  /** Stops reading the socket; bytes already read are still delivered. */
-  pause(): void {
-    (this.client as DestroyableClient).connection?.stream?.pause?.();
-  }
-
-  resume(): void {
-    (this.client as DestroyableClient).connection?.stream?.resume?.();
   }
 
   /** Returns a healthy client to the pool; a broken one is released with the error so the pool discards it. */

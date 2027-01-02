@@ -3,18 +3,23 @@
 //! A column's rows are grouped into chunks of `CHUNK_ROWS`. A cell costs a four
 //! byte slot plus its bytes. The chunk being filled is in ordinary buffers that
 //! are reused; a full one moves into the arena. Text or nested values of
-//! `LONG_BYTES` or more go into the arena on their own, LZ4 compressed when that
-//! saves at least an eighth, so a chunk stays small.
+//! `LONG_BYTES` or more go into the arena on their own (see `long`), so a chunk
+//! stays small.
 use std::borrow::Cow;
+use std::sync::Arc;
 
 use serde_json::{Number, Value};
 
 use crate::arena::{Arena, Span};
-use crate::CellValue;
+use crate::long::{self, LongCell, LONG_BYTES};
+use crate::storage::Storage;
+use crate::{CellValue, Result};
 
 const CHUNK_ROWS: usize = 1024;
+/// Up to this many columns have chunks of `CHUNK_ROWS`. Wider tables have shorter ones, which bounds the
+/// buffers being filled to about this many MB.
+const FULL_CHUNK_COLUMNS: usize = 32;
 const SLOT_BYTES: usize = 4;
-pub(super) const LONG_BYTES: usize = 1024;
 
 // The low bits of a slot; the rest is where the cell's bytes end in the chunk.
 const KIND_BITS: u32 = 4;
@@ -30,6 +35,7 @@ const TEXT: u32 = 6;
 /// An array or object as MessagePack.
 const NESTED: u32 = 7;
 const LONG_TEXT: u32 = 8;
+/// As JSON text, which is what a preview, search or export of it needs.
 const LONG_NESTED: u32 = 9;
 
 /// Borrowed view of one chunk: a little-endian slot per row, then their bytes.
@@ -72,6 +78,7 @@ struct Column {
 #[derive(Default)]
 pub(super) struct Table {
     columns: Vec<Column>,
+    chunk_rows: usize,
     rows: usize,
     arena: Arena,
     /// Reused while compressing; released when the result is complete.
@@ -79,8 +86,10 @@ pub(super) struct Table {
 }
 
 impl Table {
-    pub(super) fn new(width: usize) -> Self {
+    pub(super) fn new(width: usize, storage: Arc<Storage>) -> Self {
         Self {
+            chunk_rows: (CHUNK_ROWS * FULL_CHUNK_COLUMNS / width.max(1)).clamp(16, CHUNK_ROWS),
+            arena: Arena::new(storage),
             columns: std::iter::repeat_with(Column::default)
                 .take(width)
                 .collect(),
@@ -92,84 +101,96 @@ impl Table {
         self.columns.len()
     }
 
-    /// Appends a row of `width` values.
-    pub(super) fn push_row<'a>(&mut self, row: impl IntoIterator<Item = CellValue<'a>>) {
+    /// Appends a row of `width` values. If that fails, the rows before it can still be read, but no more
+    /// may be added.
+    pub(super) fn push_row<'a>(
+        &mut self,
+        row: impl IntoIterator<Item = CellValue<'a>>,
+    ) -> Result<()> {
         for (column, value) in row.into_iter().enumerate() {
-            self.push(column, value);
+            self.push(column, value)?;
         }
         self.rows += 1;
+        Ok(())
+    }
+
+    /// Bytes in memory and bytes on disk.
+    pub(super) fn usage(&self) -> (u64, u64) {
+        self.arena.usage()
     }
 
     pub(super) fn rows(&self) -> usize {
         self.rows
     }
 
-    fn push(&mut self, column: usize, value: CellValue<'_>) {
+    fn push(&mut self, column: usize, value: CellValue<'_>) -> Result<()> {
         let column = &mut self.columns[column];
-        if column.slots.len() == CHUNK_ROWS * SLOT_BYTES {
+        if column.slots.len() == self.chunk_rows * SLOT_BYTES {
             column
                 .full
-                .push(self.arena.push(&[&column.slots, &column.bytes]));
+                .push(self.arena.push(&[&column.slots, &column.bytes])?);
             column.slots.clear();
             column.bytes.clear();
         }
-        let arena = &mut self.arena;
-        let scratch = &mut self.scratch;
-        let mut long = |column: &mut Column, bytes: &[u8], short_kind, long_kind| {
-            if bytes.len() < LONG_BYTES {
-                column.bytes.extend_from_slice(bytes);
-                return short_kind;
-            }
-            scratch.resize(lz4_flex::block::get_maximum_output_size(bytes.len()), 0);
-            let packed = lz4_flex::block::compress_into(bytes, scratch)
-                .ok()
-                .filter(|&size| size <= bytes.len() - bytes.len() / 8)
-                .map_or(bytes, |size| &scratch[..size]);
-            let span = arena.push(&[packed]);
-            let raw = u32::try_from(bytes.len()).expect("a value stays below the result quota");
-            column.bytes.extend_from_slice(&span.to_bytes());
-            column.bytes.extend_from_slice(&raw.to_le_bytes());
-            long_kind
-        };
         let kind = match value {
             CellValue::Null => NULL,
             CellValue::Bool(false) => FALSE,
             CellValue::Bool(true) => TRUE,
             CellValue::Number(number) => push_number(&mut column.bytes, &number),
-            CellValue::Text(text) => long(column, text.as_bytes(), TEXT, LONG_TEXT),
+            CellValue::Text(text) if text.len() < LONG_BYTES => {
+                column.bytes.extend_from_slice(text.as_bytes());
+                TEXT
+            }
+            CellValue::Text(text) => {
+                let reference = long::store(&mut self.arena, &mut self.scratch, text.as_bytes())?;
+                column.bytes.extend_from_slice(&reference);
+                LONG_TEXT
+            }
             CellValue::Nested(value) => {
-                let packed = rmp_serde::to_vec(&value).expect("a JSON value always encodes");
-                long(column, &packed, NESTED, LONG_NESTED)
+                let text = value.to_string();
+                if text.len() < LONG_BYTES {
+                    // Never longer than the JSON text, except for floats, which add a few bytes each.
+                    let packed = rmp_serde::to_vec(&value).expect("a JSON value always encodes");
+                    column.bytes.extend_from_slice(&packed);
+                    NESTED
+                } else {
+                    let reference =
+                        long::store(&mut self.arena, &mut self.scratch, text.as_bytes())?;
+                    column.bytes.extend_from_slice(&reference);
+                    LONG_NESTED
+                }
             }
         };
-        // At most `CHUNK_ROWS` values shorter than `LONG_BYTES`, so the end fits.
+        // At most `CHUNK_ROWS` values of a few KB, so the end fits.
         let slot = (column.bytes.len() as u32) << KIND_BITS | kind;
         column.slots.extend_from_slice(&slot.to_le_bytes());
+        Ok(())
     }
 
     /// Moves the chunks still being filled into the arena and releases their buffers.
     /// No more values may be pushed.
-    pub(super) fn seal(&mut self) {
+    pub(super) fn seal(&mut self) -> Result<()> {
         for column in &mut self.columns {
             if !column.slots.is_empty() {
                 column
                     .full
-                    .push(self.arena.push(&[&column.slots, &column.bytes]));
+                    .push(self.arena.push(&[&column.slots, &column.bytes])?);
                 column.slots = Vec::new();
                 column.bytes = Vec::new();
             }
         }
         self.scratch = Vec::new();
+        self.arena.settle_last()
     }
 
     fn slot(&self, column: usize, row: usize) -> (u32, &[u8]) {
         let column = &self.columns[column];
-        let (chunk, index) = (row / CHUNK_ROWS, row % CHUNK_ROWS);
+        let (chunk, index) = (row / self.chunk_rows, row % self.chunk_rows);
         let chunk = match column.full.get(chunk) {
             Some(&span) => {
                 let stored = self.arena.get(span);
                 // Only the last chunk, moved by `seal`, can have fewer rows.
-                let rows = (self.rows - row / CHUNK_ROWS * CHUNK_ROWS).min(CHUNK_ROWS);
+                let rows = (self.rows - chunk * self.chunk_rows).min(self.chunk_rows);
                 let (slots, bytes) = stored.split_at(rows * SLOT_BYTES);
                 Chunk { slots, bytes }
             }
@@ -181,18 +202,11 @@ impl Table {
         chunk.cell(index)
     }
 
-    fn long_bytes(&self, reference: &[u8]) -> Cow<'_, [u8]> {
-        let (span, raw) = reference.split_at(Span::BYTES);
-        let stored = self.arena.get(Span::from_bytes(span));
-        let raw = u32::from_le_bytes(raw.try_into().expect("four bytes")) as usize;
-        if stored.len() == raw {
-            Cow::Borrowed(stored)
-        } else {
-            Cow::Owned(
-                lz4_flex::block::decompress(stored, raw)
-                    .expect("the store compressed these bytes itself"),
-            )
-        }
+    /// The value, unread, if it is a long one.
+    pub(super) fn long(&self, column: usize, row: usize) -> Option<LongCell<'_>> {
+        let (kind, bytes) = self.slot(column, row);
+        matches!(kind, LONG_TEXT | LONG_NESTED)
+            .then(|| LongCell::new(&self.arena, bytes, kind == LONG_NESTED))
     }
 
     pub(super) fn is_null(&self, column: usize, row: usize) -> bool {
@@ -220,13 +234,16 @@ impl Table {
             ),
             TEXT => CellValue::Text(Cow::Borrowed(text(bytes))),
             NESTED => CellValue::Nested(nested(bytes)),
-            LONG_TEXT => CellValue::Text(match self.long_bytes(bytes) {
+            LONG_TEXT => CellValue::Text(match LongCell::new(&self.arena, bytes, false).read() {
                 Cow::Borrowed(bytes) => Cow::Borrowed(text(bytes)),
                 Cow::Owned(bytes) => {
                     Cow::Owned(String::from_utf8(bytes).expect("the store holds valid UTF-8"))
                 }
             }),
-            LONG_NESTED => CellValue::Nested(nested(&self.long_bytes(bytes))),
+            LONG_NESTED => CellValue::Nested(
+                serde_json::from_slice(&LongCell::new(&self.arena, bytes, true).read())
+                    .expect("the store encoded this value itself"),
+            ),
             _ => unreachable!("unknown cell kind {kind}"),
         }
     }
@@ -277,7 +294,14 @@ fn nested(bytes: &[u8]) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::long::BLOCK_BYTES;
     use serde_json::json;
+
+    fn noise(length: u32) -> String {
+        (0..length)
+            .map(|index| char::from(b'!' + (index.wrapping_mul(2_654_435_761) >> 25) as u8 % 90))
+            .collect()
+    }
 
     #[test]
     fn returns_every_value_across_chunk_and_length_boundaries() {
@@ -298,10 +322,19 @@ mod tests {
             json!(f64::MIN_POSITIVE),
             json!({"b": [1, -2.5, "x", null], "a": {"c": u64::MAX}}),
         ]);
-        let noise: String = (0..5000u32)
-            .map(|index| char::from(b'!' + (index.wrapping_mul(2_654_435_761) >> 25) as u8 % 90))
-            .collect();
-        for length in [0, 1, LONG_BYTES - 1, LONG_BYTES, LONG_BYTES + 1, 5000] {
+        let noise = noise(3 * BLOCK_BYTES as u32);
+        for length in [
+            0,
+            1,
+            LONG_BYTES - 1,
+            LONG_BYTES,
+            LONG_BYTES + 1,
+            5000,
+            BLOCK_BYTES - 1,
+            BLOCK_BYTES,
+            BLOCK_BYTES + 1,
+            2 * BLOCK_BYTES + 5,
+        ] {
             values.push(json!("é".repeat(length / 2) + &"a".repeat(length % 2)));
             values.push(json!(noise[..length]));
             values.push(json!([noise[..length], "a".repeat(length)]));
@@ -310,7 +343,7 @@ mod tests {
 
         // Two columns, so that their chunks interleave in the arena, and a partial last chunk.
         for rows in [7, CHUNK_ROWS, CHUNK_ROWS * 3 + 7] {
-            let mut table = Table::new(2);
+            let mut table = Table::new(2, Storage::shared());
             let check = |table: &Table| {
                 for row in 0..table.rows() {
                     for column in 0..2 {
@@ -325,12 +358,12 @@ mod tests {
                 }
             };
             for row in 0..rows {
-                table.push_row(
-                    [row, row + 11].map(|at| CellValue::from(&values[at % values.len()])),
-                );
+                table
+                    .push_row([row, row + 11].map(|at| CellValue::from(&values[at % values.len()])))
+                    .unwrap();
             }
             check(&table);
-            table.seal();
+            table.seal().unwrap();
             check(&table);
         }
     }

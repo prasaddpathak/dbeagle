@@ -43,8 +43,10 @@ export interface QueryStats {
   readonly rowCount: number;
   readonly columnCount: number;
   readonly retainedBytes: number;
-  readonly diskBytes: 0;
-  readonly storage: 'memory';
+  /** What the rows take as they are stored, which is less than `retainedBytes` where they compress. */
+  readonly memoryBytes: number;
+  readonly diskBytes: number;
+  readonly storage: 'memory' | 'disk';
   readonly finalized: boolean;
 }
 export interface ResultPageParams {
@@ -52,7 +54,20 @@ export interface ResultPageParams {
   readonly offset?: number;
   readonly limit?: number;
   readonly options?: NativeViewOptions;
+  /**
+   * Keeps the response below this many bytes: it then holds as many of the rows as fit, `more` says whether
+   * any are missing, and values listed in `clipped` are only the start of what `result.cell` returns.
+   */
+  readonly maxBytes?: number;
+}
+export interface ResultCellParams {
+  readonly queryId: string;
+  /** In the order the rows arrived: `clipped[].source` of a page. */
+  readonly row: number;
+  readonly column: number;
+  /** UTF-8 offset: 0, then `next` of the part before. */
+  readonly start?: number;
 }
 export type RuntimeMethod = 'system.info' | 'connections.list' | 'connections.save' | 'connections.remove' | 'connections.test' | 'connections.connect' |
   'metadata.catalogs' | 'metadata.schemas' | 'metadata.tables' | 'metadata.columns' | 'metadata.schemaColumns' | 'metadata.search' |
-  'query.start' | 'query.status' | 'query.cancel' | 'result.page' | 'result.stats' | 'result.chart' | 'result.columnProfile' | 'result.export' | 'result.release' | 'sql.complete' | 'sql.format' | 'sql.statements' | 'sql.suggest' | 'metadata.invalidate';
+  'query.start' | 'query.status' | 'query.cancel' | 'result.page' | 'result.cell' | 'result.stats' | 'result.chart' | 'result.columnProfile' | 'result.export' | 'result.release' | 'sql.complete' | 'sql.format' | 'sql.statements' | 'sql.suggest' | 'metadata.invalidate';

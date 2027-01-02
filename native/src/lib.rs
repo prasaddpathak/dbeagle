@@ -7,7 +7,9 @@ use napi::bindgen_prelude::Result;
 use napi::Error;
 #[cfg(feature = "node-api")]
 use napi_derive::napi;
-pub use result_store::{BenchmarkStore, ResultStore};
+pub use result_store::{
+    configure_result_storage, BenchmarkStore, ResultStorageLimits, ResultStore,
+};
 
 static RAYON_POOL: OnceLock<Result<()>> = OnceLock::new();
 static CONFIGURED_THREADS: AtomicU32 = AtomicU32::new(0);

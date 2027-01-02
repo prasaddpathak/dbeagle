@@ -259,8 +259,8 @@ vi.mock('pg', () => ({
   },
 }));
 
-vi.mock('pg-cursor', () => ({
-  default: MockCursor,
+vi.mock('../src/drivers/postgres/cursor', () => ({
+  PostgresCursor: MockCursor,
 }));
 
 function createConnectionConfig(

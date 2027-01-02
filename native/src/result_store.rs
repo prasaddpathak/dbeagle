@@ -1,11 +1,14 @@
 #![cfg_attr(not(feature = "node-api"), allow(dead_code))]
 
-use napi::bindgen_prelude::{Buffer, Result};
-use napi::Error;
+use std::sync::Arc;
+
+use napi::bindgen_prelude::{AsyncTask, Buffer, Result};
+use napi::{Env, Error, Task};
 #[cfg(feature = "node-api")]
 use napi_derive::napi;
 use serde::Serialize;
 
+use dbeagle_results::storage::{Storage, StorageLimits};
 use dbeagle_results::types::{ChartRequest, ColumnProfileRequest, IngestPage, ViewOptions};
 use dbeagle_results::{CellValue, DisposableStore, ResultStoreCore};
 
@@ -15,7 +18,91 @@ fn native_error(error: dbeagle_results::Error) -> Error {
 
 #[cfg_attr(feature = "node-api", napi)]
 pub struct ResultStore {
-    inner: DisposableStore,
+    inner: Arc<DisposableStore>,
+}
+
+/// Changes what all results of this process may take. Anything left out keeps its value.
+#[cfg_attr(feature = "node-api", napi(object))]
+pub struct ResultStorageLimits {
+    pub memory_bytes: Option<f64>,
+    pub memory_without_disk_bytes: Option<f64>,
+    pub disk_bytes: Option<f64>,
+    pub disk_reserve_bytes: Option<f64>,
+    pub directory: Option<String>,
+}
+
+#[cfg_attr(feature = "node-api", napi)]
+pub fn configure_result_storage(limits: ResultStorageLimits) {
+    let storage = Storage::shared();
+    let current = storage.limits();
+    let bytes = |given: Option<f64>, current: u64| given.map_or(current, |bytes| bytes as u64);
+    storage.set_limits(StorageLimits {
+        memory: bytes(limits.memory_bytes, current.memory),
+        memory_without_disk: bytes(
+            limits.memory_without_disk_bytes,
+            current.memory_without_disk,
+        ),
+        disk: bytes(limits.disk_bytes, current.disk),
+        disk_reserve: bytes(limits.disk_reserve_bytes, current.disk_reserve),
+        directory: limits.directory.map(Into::into).or(current.directory),
+    });
+}
+
+/// Work on a store that can take long, such as the first look at a new sort or an export. It runs on
+/// a worker thread, so that meanwhile other queries go on and can be cancelled.
+pub struct StoreTask<T> {
+    store: Arc<DisposableStore>,
+    work: Work<T>,
+}
+
+/// The outer error is the store's, the inner one from encoding the answer.
+type Work<T> = Box<dyn Fn(&ResultStoreCore) -> dbeagle_results::Result<Result<T>> + Send>;
+
+impl<T: Send + 'static> StoreTask<T> {
+    fn start(
+        store: &ResultStore,
+        work: impl Fn(&ResultStoreCore) -> dbeagle_results::Result<Result<T>> + Send + 'static,
+    ) -> AsyncTask<Self>
+    where
+        Self: Task,
+    {
+        AsyncTask::new(Self {
+            store: store.inner.clone(),
+            work: Box::new(work),
+        })
+    }
+
+    fn run(&self) -> Result<T> {
+        self.store
+            .read(|store| (self.work)(store))
+            .map_err(native_error)?
+    }
+}
+
+impl Task for StoreTask<Vec<u8>> {
+    type Output = Vec<u8>;
+    type JsValue = Buffer;
+
+    fn compute(&mut self) -> Result<Vec<u8>> {
+        self.run()
+    }
+
+    fn resolve(&mut self, _: Env, bytes: Vec<u8>) -> Result<Buffer> {
+        Ok(bytes.into())
+    }
+}
+
+impl Task for StoreTask<u32> {
+    type Output = u32;
+    type JsValue = u32;
+
+    fn compute(&mut self) -> Result<u32> {
+        self.run()
+    }
+
+    fn resolve(&mut self, _: Env, count: u32) -> Result<u32> {
+        Ok(count)
+    }
 }
 
 pub struct BenchmarkStore {
@@ -25,7 +112,7 @@ pub struct BenchmarkStore {
 impl ResultStore {
     fn create() -> Self {
         Self {
-            inner: DisposableStore::default(),
+            inner: Arc::default(),
         }
     }
 
@@ -41,10 +128,7 @@ impl ResultStore {
 
     fn finalize_store_impl(&self) -> Result<()> {
         self.inner
-            .write(|store| {
-                store.finalize();
-                Ok(())
-            })
+            .write(ResultStoreCore::finalize)
             .map_err(native_error)
     }
 
@@ -96,6 +180,41 @@ impl ResultStore {
         encode_payload(&response)
     }
 
+    fn bounded_page_impl(
+        &self,
+        offset: u32,
+        limit: u32,
+        max_bytes: u32,
+        options: Option<Buffer>,
+    ) -> Result<AsyncTask<StoreTask<Vec<u8>>>> {
+        let options = self.decode_view_options(options)?;
+        Ok(StoreTask::start(self, move |store| {
+            let (offset, limit) = (offset as usize, limit as usize);
+            let page = store.bounded_page(offset, limit, &options, max_bytes as usize)?;
+            Ok(encode_payload_bytes(&page))
+        }))
+    }
+
+    fn cell_text_impl(&self, column: u32, row: u32, start: u32, max_bytes: u32) -> Result<Buffer> {
+        self.inner
+            .read(|store| {
+                let text = store.cell_text(
+                    column as usize,
+                    row as usize,
+                    start as usize,
+                    max_bytes as usize,
+                )?;
+                Ok(encode_payload(&text))
+            })
+            .map_err(native_error)?
+    }
+
+    fn usage_impl(&self) -> Result<Buffer> {
+        self.inner
+            .read(|store| Ok(encode_payload(&store.usage())))
+            .map_err(native_error)?
+    }
+
     fn export_csv_impl(&self, path: String, options: Option<Buffer>) -> Result<u32> {
         let view_options = self.decode_view_options(options)?;
         self.inner
@@ -112,13 +231,13 @@ impl ResultStore {
 
     /// Frees the rows now instead of when V8 collects the handle. Safe to repeat.
     fn dispose_impl(&self) {
-        if let Some(store) = self.inner.take() {
-            // Freeing millions of cells would stall the event loop, so it happens
-            // on its own thread. If none can start, the closure is dropped here.
-            let _ = std::thread::Builder::new()
-                .name("dbeagle-free".into())
-                .spawn(move || drop(store));
-        }
+        // Waiting for an export still reading the store, and freeing it, would stall the event loop,
+        // so both happen on their own thread. If none can start, V8 frees the store with its handle.
+        self.inner.close();
+        let store = self.inner.clone();
+        let _ = std::thread::Builder::new()
+            .name("dbeagle-free".into())
+            .spawn(move || drop(store.take()));
     }
 }
 
@@ -180,6 +299,54 @@ impl ResultStore {
         self.export_json_impl(path, options)
     }
 
+    #[napi(ts_return_type = "Promise<Buffer>")]
+    pub fn bounded_page(
+        &self,
+        offset: u32,
+        limit: u32,
+        max_bytes: u32,
+        options: Option<Buffer>,
+    ) -> Result<AsyncTask<StoreTask<Vec<u8>>>> {
+        self.bounded_page_impl(offset, limit, max_bytes, options)
+    }
+
+    #[napi]
+    pub fn cell_text(&self, column: u32, row: u32, start: u32, max_bytes: u32) -> Result<Buffer> {
+        self.cell_text_impl(column, row, start, max_bytes)
+    }
+
+    #[napi]
+    pub fn usage(&self) -> Result<Buffer> {
+        self.usage_impl()
+    }
+
+    #[napi(ts_return_type = "Promise<Buffer>")]
+    pub fn column_profile_async(&self, payload: Buffer) -> Result<AsyncTask<StoreTask<Vec<u8>>>> {
+        let request: ColumnProfileRequest = decode_payload(payload, "column profile payload")?;
+        Ok(StoreTask::start(self, move |store| {
+            Ok(encode_payload_bytes(
+                &store.column_profile(request.clone())?,
+            ))
+        }))
+    }
+
+    #[napi(ts_return_type = "Promise<number>")]
+    pub fn export_async(
+        &self,
+        path: String,
+        json: bool,
+        options: Option<Buffer>,
+    ) -> Result<AsyncTask<StoreTask<u32>>> {
+        let options = self.decode_view_options(options)?;
+        Ok(StoreTask::start(self, move |store| {
+            let rows = match json {
+                true => store.export_json(&path, &options)?,
+                false => store.export_csv(&path, &options)?,
+            };
+            Ok(Ok(rows as u32))
+        }))
+    }
+
     #[napi]
     pub fn dispose(&self) {
         self.dispose_impl()
@@ -200,7 +367,7 @@ impl BenchmarkStore {
     }
 
     pub fn finalize(&mut self) {
-        self.inner.finalize();
+        self.inner.finalize().expect("the result is stored");
     }
 
     pub fn count_rows(&self, options: Option<&[u8]>) -> Result<u32> {

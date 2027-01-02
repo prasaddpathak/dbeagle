@@ -123,7 +123,7 @@ describe('sql.suggest capability', () => {
     expect(await runtime.invoke('system.info')).toMatchObject({ capabilities: expect.arrayContaining(['sql.suggest']) });
     const older = { ...fakeEngine().parser, suggest: undefined };
     const old = await setup({ parser: older });
-    expect((await old.runtime.invoke('system.info') as { capabilities: string[] }).capabilities).toEqual(['filter.in', 'result.columnProfile']);
+    expect((await old.runtime.invoke('system.info') as { capabilities: string[] }).capabilities).toEqual(['filter.in', 'result.columnProfile', 'result.boundedPages']);
     await expect(old.suggest('tables')).rejects.toThrow('unsupported');
     expect(await old.runtime.invoke('metadata.invalidate', { connectionId: 'pg' })).toEqual({ invalidated: true });
     expect(await old.runtime.invoke('sql.complete', { connectionId: 'pg', sql: 'select ' })).toEqual({ items: [] });

@@ -45,6 +45,8 @@ impl ResultStoreCore {
         let mut values = counts
             .into_iter()
             .map(|(value, count)| ColumnValueCount {
+                bytes: None,
+                source: None,
                 label: if value.is_null() {
                     "NULL".to_owned()
                 } else {

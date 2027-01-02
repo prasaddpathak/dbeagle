@@ -9,7 +9,7 @@ import {
   DEFAULT_MSSQL_TRUST_SERVER_CERTIFICATE,
 } from '../../types/connections';
 import { CANCEL_GRACE_MS } from '../deadlines';
-import { installExactValueParsing } from './exactValues';
+import { exactnessCheck, installExactValueParsing } from './exactValues';
 import { installLargeTextParsing } from './largeText';
 import type {
   QueryResult,
@@ -318,7 +318,16 @@ export async function executeRequest(
     });
 
     request.on('row', (row) => {
-      rows.push(toQueryRow(row));
+      const values = toQueryRow(row);
+      try {
+        if (rows.length === 0) {
+          exactnessCheck(columns)(values);
+        }
+        rows.push(values);
+      } catch (error) {
+        finishError(error);
+        request.cancel();
+      }
     });
 
     request.on('error', (error) => {

@@ -167,12 +167,31 @@ impl ResultStoreCore {
                     numeric_strings,
                     operator: filter.operator,
                     value: filter.value.clone(),
+                    same_as: self.existing_rows(&filter.same_as)?,
                     in_values,
                     regex,
                     case_sensitive: filter.case_sensitive,
                 })
             })
             .collect()
+    }
+
+    fn existing_rows(&self, rows: &[usize]) -> Result<Vec<usize>> {
+        if rows.iter().any(|&row| row >= self.row_count()) {
+            return Err(Error::from_reason(
+                "A filter names a row that does not exist.",
+            ));
+        }
+        Ok(rows.to_vec())
+    }
+
+    /// Whether two cells of a column hold the same value. Long ones are compared without unpacking them.
+    fn same_cell(&self, column: usize, left: usize, right: usize) -> bool {
+        match (self.data.long(column, left), self.data.long(column, right)) {
+            (Some(left), Some(right)) => left == right,
+            (None, None) => self.data.get(column, left) == self.data.get(column, right),
+            _ => false,
+        }
     }
 
     fn prepare_search(&self, search: &SearchQuery) -> Result<PreparedSearch> {
@@ -257,6 +276,14 @@ impl ResultStoreCore {
         match filter.operator {
             FilterOperator::IsNull => return self.data.is_null(filter.column_index, row_index),
             FilterOperator::IsNotNull => return !self.data.is_null(filter.column_index, row_index),
+            FilterOperator::In
+                if filter
+                    .same_as
+                    .iter()
+                    .any(|&row| self.same_cell(filter.column_index, row_index, row)) =>
+            {
+                return true;
+            }
             _ => {}
         }
         let value = &self.get_cell_value(filter.column_index, row_index);
@@ -354,6 +381,17 @@ impl ResultStoreCore {
         sort: &[PreparedSort],
     ) -> Ordering {
         for criterion in sort {
+            if let Some(ordering) = self.compare_long(left, right, criterion) {
+                match ordering {
+                    Ordering::Equal => continue,
+                    ordering => {
+                        return match criterion.direction {
+                            SortDirection::Asc => ordering,
+                            SortDirection::Desc => ordering.reverse(),
+                        }
+                    }
+                }
+            }
             let left_value = self.get_cell_value(criterion.column_index, left);
             let right_value = self.get_cell_value(criterion.column_index, right);
             let ordering = compare_values(

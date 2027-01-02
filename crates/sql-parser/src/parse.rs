@@ -177,7 +177,9 @@ mod tests {
         assert_eq!(parsed.statement_count, 1);
         assert_eq!(parsed.statements[0].statement_type, "query");
         assert!(parsed.statements[0].normalized_sql.contains("TOP 5"));
-        assert!(parsed.statements[0].normalized_sql.contains("[demo].[customers]"));
+        assert!(parsed.statements[0]
+            .normalized_sql
+            .contains("[demo].[customers]"));
     }
 
     #[test]

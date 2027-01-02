@@ -4,7 +4,7 @@ import path from 'node:path';
 import { encode, decode } from '@msgpack/msgpack';
 import { encodePage } from '../native/pageEncoder';
 import { normalizeNativePayload } from '../native/serialization';
-import type { NativeBinding, NativeModule } from '../native/types';
+import type { NativeBinding, NativeBoundedPageResponse, NativeCellText, NativeColumnProfileResponse, NativeModule, NativeStorageUsage } from '../native/types';
 import type { ReadOnlyCheckResult, FormatSqlResult, SqlDialect, SqlCompletionResult, SqlSplitStatement } from '../sql/types';
 const requireNative = createRequire(__filename);
 export interface RuntimeParser {
@@ -42,7 +42,7 @@ export function loadRuntimeNative(root: string): NativeBinding {
   const native = requireNative(file) as NativeModule;
   native.configureNativeThreads();
   const pack = (value: unknown): Buffer => Buffer.from(encode(normalizeNativePayload(value)));
-  return { trimMemory: () => native.trimMemory?.(), createResultStore: () => {
+  return { trimMemory: () => native.trimMemory?.(), configureResultStorage: limits => native.configureResultStorage(limits), createResultStore: () => {
     const store = new native.ResultStore();
     return {
       appendPage: page => store.appendPage(encodePage(page).payload),
@@ -55,6 +55,11 @@ export function loadRuntimeNative(root: string): NativeBinding {
       columnProfile: request => decode(store.columnProfile(pack(request))) as ReturnType<import('../native/types').NativeResultStoreApi['columnProfile']>,
       exportCsv: (filePath, options) => store.exportCsv(filePath, options ? pack(options) : undefined),
       exportJson: (filePath, options) => store.exportJson(filePath, options ? pack(options) : undefined),
+      boundedPage: async (offset, limit, maxBytes, options) => decode(await store.boundedPage(offset, limit, maxBytes, options ? pack(options) : undefined)) as NativeBoundedPageResponse,
+      columnProfileAsync: async request => decode(await store.columnProfileAsync(pack(request))) as NativeColumnProfileResponse,
+      exportAsync: (filePath, format, options) => store.exportAsync(filePath, format === 'json', options ? pack(options) : undefined),
+      cellText: (column, row, start, maxBytes) => decode(store.cellText(column, row, start, maxBytes)) as NativeCellText,
+      usage: () => decode(store.usage()) as NativeStorageUsage,
       dispose: () => store.dispose?.(),
     };
   } };

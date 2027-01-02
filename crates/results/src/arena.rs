@@ -1,6 +1,10 @@
-//! Append-only memory for stored values. Nothing in it moves or is reallocated,
-//! and on macOS dropping it returns the pages to the system at once; memory
-//! freed to the system allocator there stays in the process's footprint.
+//! Append-only storage for values. On macOS dropping a slab returns its pages to
+//! the system at once; memory freed to the system allocator there stays in the
+//! process's footprint. Slabs that fill up once memory is short go to disk.
+use std::sync::Arc;
+
+use crate::storage::{size, Charge, DiskSlab, SpillFile, Storage};
+use crate::{Error, Result};
 
 const FIRST_SLAB: usize = 64 << 10;
 const LAST_SLAB: usize = 8 << 20;
@@ -37,40 +41,114 @@ impl Span {
     }
 }
 
-#[derive(Default)]
+enum Stored {
+    Memory { slab: Slab, _charge: Charge },
+    Disk(DiskSlab),
+}
+
+impl Stored {
+    fn bytes(&self) -> &[u8] {
+        match self {
+            Stored::Memory { slab, .. } => slab.used(),
+            Stored::Disk(slab) => slab.bytes(),
+        }
+    }
+}
+
 pub(super) struct Arena {
-    slabs: Vec<Slab>,
+    slabs: Vec<Stored>,
+    storage: Arc<Storage>,
+    // After `slabs`, so that the mappings go before the file they map.
+    file: Option<SpillFile>,
+}
+
+impl Default for Arena {
+    fn default() -> Self {
+        Self::new(Storage::shared())
+    }
 }
 
 impl Arena {
-    /// Stores the parts next to each other.
-    pub(super) fn push(&mut self, parts: &[&[u8]]) -> Span {
+    pub(super) fn new(storage: Arc<Storage>) -> Self {
+        Self {
+            slabs: Vec::new(),
+            storage,
+            file: None,
+        }
+    }
+
+    /// Stores the parts next to each other. After an error everything stored before is still there.
+    pub(super) fn push(&mut self, parts: &[&[u8]]) -> Result<Span> {
         let length: usize = parts.iter().map(|part| part.len()).sum();
-        if self.slabs.last().is_none_or(|slab| slab.free() < length) {
-            let next = self
-                .slabs
-                .last()
-                .map_or(FIRST_SLAB, |slab| (slab.capacity() * 2).min(LAST_SLAB));
-            self.slabs.push(Slab::new(next.max(length)));
+        let next = match self.slabs.last() {
+            Some(Stored::Memory { slab, .. }) if slab.free() >= length => None,
+            Some(Stored::Memory { slab, .. }) => Some((slab.capacity() * 2).min(LAST_SLAB)),
+            Some(Stored::Disk(_)) => Some(LAST_SLAB),
+            None => Some(FIRST_SLAB),
+        };
+        if let Some(next) = next {
+            self.settle_last()?;
+            let capacity = next.max(length);
+            self.slabs.push(Stored::Memory {
+                slab: Slab::new(capacity),
+                _charge: self.storage.charge_memory(capacity),
+            });
         }
         let index = self.slabs.len() - 1;
-        let slab = &mut self.slabs[index];
+        let Some(Stored::Memory { slab, .. }) = self.slabs.last_mut() else {
+            unreachable!("the last slab was just found or made in memory")
+        };
         let start = slab.used().len();
         for part in parts {
             slab.append(part);
         }
-        // A result is limited to far less than 4 GB.
-        let narrow = |number: usize| u32::try_from(number).expect("the arena stays below 4 GB");
-        Span {
-            slab: narrow(index),
-            start: narrow(start),
-            length: narrow(length),
+        let narrow = |number: usize| {
+            u32::try_from(number).map_err(|_| Error::from_reason("A value is larger than 4 GB."))
+        };
+        Ok(Span {
+            slab: narrow(index)?,
+            start: narrow(start)?,
+            length: narrow(length)?,
+        })
+    }
+
+    /// Moves the last slab to disk if memory is short. Nothing more may be added to it.
+    pub(super) fn settle_last(&mut self) -> Result<()> {
+        let limits = self.storage.limits();
+        let Some(Stored::Memory { slab, .. }) = self.slabs.last() else {
+            return Ok(());
+        };
+        if self.storage.memory_bytes() <= limits.memory || slab.used().is_empty() {
+            return Ok(());
+        }
+        match SpillFile::append(&mut self.file, &self.storage, slab.used()) {
+            Ok(slab) => {
+                *self.slabs.last_mut().expect("checked above") = Stored::Disk(slab);
+                Ok(())
+            }
+            // An unusable disk does not fail results that fit in memory.
+            Err(_) if self.storage.memory_bytes() <= limits.memory_without_disk => Ok(()),
+            Err(error) => Err(Error::from_reason(format!(
+                "{} Results in memory are limited to {} without it. Release other results, or select fewer rows or columns.",
+                error.reason,
+                size(limits.memory_without_disk)
+            ))),
         }
     }
 
     pub(super) fn get(&self, span: Span) -> &[u8] {
         let start = span.start as usize;
-        &self.slabs[span.slab as usize].used()[start..start + span.length as usize]
+        &self.slabs[span.slab as usize].bytes()[start..start + span.length as usize]
+    }
+
+    /// Bytes in memory and bytes on disk.
+    pub(super) fn usage(&self) -> (u64, u64) {
+        self.slabs
+            .iter()
+            .fold((0, 0), |(memory, disk), slab| match slab {
+                Stored::Memory { slab, .. } => (memory + slab.used().len() as u64, disk),
+                Stored::Disk(slab) => (memory, disk + slab.charge.bytes()),
+            })
     }
 }
 

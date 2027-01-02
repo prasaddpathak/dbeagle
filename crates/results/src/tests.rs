@@ -102,6 +102,7 @@ fn filters_and_sorts_rows() {
     let store = build_store();
     let options = ViewOptions {
         filters: vec![FilterCriterion {
+            same_as: Vec::new(),
             column: ColumnSelector::Name("name".to_string()),
             operator: FilterOperator::Contains,
             value: Some(json!("a")),
@@ -131,6 +132,7 @@ fn profiles_complete_filtered_sets_and_supports_multi_select() {
     let store = build_store();
     let profile = store
         .column_profile(ColumnProfileRequest {
+            clip: false,
             column: ColumnSelector::Name("name".to_owned()),
             options: ViewOptions::default(),
             limit: 2,
@@ -144,6 +146,7 @@ fn profiles_complete_filtered_sets_and_supports_multi_select() {
 
     let selected = ViewOptions {
         filters: vec![FilterCriterion {
+            same_as: Vec::new(),
             column: ColumnSelector::Name("name".to_owned()),
             operator: FilterOperator::In,
             value: Some(json!(["Alice", "Carla"])),
@@ -155,6 +158,7 @@ fn profiles_complete_filtered_sets_and_supports_multi_select() {
 
     let numeric = store
         .column_profile(ColumnProfileRequest {
+            clip: false,
             column: ColumnSelector::Name("score".to_owned()),
             options: ViewOptions::default(),
             limit: 100,
@@ -250,6 +254,7 @@ fn text_codes_remain_distinct_while_numeric_strings_compare_exactly() {
             .unwrap();
         let options = ViewOptions {
             filters: vec![FilterCriterion {
+                same_as: Vec::new(),
                 column: ColumnSelector::Index(0),
                 operator: FilterOperator::Eq,
                 value: Some(json!("001")),
@@ -469,6 +474,7 @@ fn min_and_max_keep_the_first_of_equal_values() {
         .unwrap();
     let profile = store
         .column_profile(ColumnProfileRequest {
+            clip: false,
             column: ColumnSelector::Index(0),
             options: ViewOptions::default(),
             limit: 10,
@@ -550,7 +556,7 @@ fn a_disposed_store_frees_its_rows_and_rejects_every_later_call() {
             .unwrap_err(),
         store
             .write(|core| {
-                core.finalize();
+                core.finalize()?;
                 Ok(0)
             })
             .unwrap_err(),
@@ -604,6 +610,7 @@ fn single_column(kind: &str, values: Vec<serde_json::Value>) -> ResultStoreCore 
 fn range(operator: FilterOperator, value: &str) -> ViewOptions {
     ViewOptions {
         filters: vec![FilterCriterion {
+            same_as: Vec::new(),
             column: ColumnSelector::Index(0),
             operator,
             value: Some(json!(value)),

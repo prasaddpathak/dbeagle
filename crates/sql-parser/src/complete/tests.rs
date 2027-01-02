@@ -198,5 +198,8 @@ fn uses_postgres_style_functions_for_vertica_completion() {
     .unwrap();
 
     assert!(result.items.iter().any(|item| item.label == "current_date"));
-    assert!(result.items.iter().any(|item| item.label == "current_schema"));
+    assert!(result
+        .items
+        .iter()
+        .any(|item| item.label == "current_schema"));
 }

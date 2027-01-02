@@ -11,14 +11,16 @@ use serde_json::Value;
 
 use crate::types::{NullsPosition, SortDirection};
 
+use crate::long::{LongCell, LONG_BYTES};
 use crate::CellValue;
 
 use super::view::{comparison_decimal, value_kind_rank, value_to_string, ExactDecimal};
 use super::{PreparedSort, ResultStoreCore};
 
 const HEAD_DIGITS: usize = 38;
+/// What the starts of long values in the keys of one sort may take together.
+const PREFIX_BYTES: usize = 64 << 20;
 
-#[derive(Debug)]
 pub(super) enum SortKey<'a> {
     Null,
     Bool(bool),
@@ -34,6 +36,9 @@ pub(super) enum SortKey<'a> {
     Text(Cow<'a, str>),
     /// Arrays and objects, ordered by kind and then by their JSON text.
     Json(u8, Box<str>),
+    /// A long text, array or object: its rank, its start, and where the rest is. Unpacking whole values
+    /// would take as much memory as the result has text.
+    Long(u8, Box<[u8]>, LongCell<'a>),
 }
 
 fn number_key<'a>(decimal: ExactDecimal) -> SortKey<'a> {
@@ -71,13 +76,28 @@ impl<'a> SortKey<'a> {
         }
     }
 
+    fn long(cell: LongCell<'a>, prefix: usize) -> Self {
+        let start = cell.range(0, prefix.max(1));
+        SortKey::Long(long_rank(&cell, start[0]), start.into(), cell)
+    }
+
+    /// Text, and the whole value if that is only the start of it.
+    fn text(&self) -> Option<(&[u8], Option<&LongCell<'a>>)> {
+        match self {
+            SortKey::Text(text) => Some((text.as_bytes(), None)),
+            SortKey::Json(_, text) => Some((text.as_bytes(), None)),
+            SortKey::Long(_, start, cell) => Some((start, Some(cell))),
+            _ => None,
+        }
+    }
+
     fn rank(&self) -> u8 {
         match self {
             SortKey::Null => 0,
             SortKey::Bool(_) => 1,
             SortKey::Number { .. } => 2,
             SortKey::Text(_) => 3,
-            SortKey::Json(rank, _) => *rank,
+            SortKey::Json(rank, _) | SortKey::Long(rank, ..) => *rank,
         }
     }
 
@@ -112,27 +132,73 @@ impl<'a> SortKey<'a> {
             }),
             (SortKey::Bool(left), SortKey::Bool(right)) => left.cmp(right),
             (SortKey::Text(left), SortKey::Text(right)) => left.cmp(right),
-            (SortKey::Json(rank, left), SortKey::Json(other_rank, right)) => {
-                rank.cmp(other_rank).then_with(|| left.cmp(right))
-            }
-            _ => self.rank().cmp(&other.rank()),
+            _ => self.rank().cmp(&other.rank()).then_with(|| {
+                let (Some((left, left_cell)), Some((right, right_cell))) =
+                    (self.text(), other.text())
+                else {
+                    return Ordering::Equal;
+                };
+                let shared = left.len().min(right.len());
+                left[..shared]
+                    .cmp(&right[..shared])
+                    .then_with(|| match (left_cell, right_cell) {
+                        (None, None) => left.len().cmp(&right.len()),
+                        (Some(cell), None) => cell.compare_short(right),
+                        (None, Some(cell)) => cell.compare_short(left).reverse(),
+                        (Some(left), Some(right)) => left.compare(right),
+                    })
+            }),
         }
     }
 }
 
+fn long_rank(cell: &LongCell<'_>, first: u8) -> u8 {
+    match (cell.nested, first) {
+        (false, _) => 3,
+        (true, b'{') => 5,
+        (true, _) => 4,
+    }
+}
+
 impl ResultStoreCore {
+    /// The order of two long cells that are compared as text, read only as far as they are alike.
+    pub(super) fn compare_long(
+        &self,
+        left: usize,
+        right: usize,
+        sort: &PreparedSort,
+    ) -> Option<Ordering> {
+        if sort.numeric_strings {
+            return None;
+        }
+        let left = self.data.long(sort.column_index, left)?;
+        let right = self.data.long(sort.column_index, right)?;
+        let rank = |cell: &LongCell<'_>| long_rank(cell, cell.range(0, 1)[0]);
+        Some(match (left.nested, right.nested) {
+            (false, false) => left.compare(&right),
+            _ => rank(&left)
+                .cmp(&rank(&right))
+                .then_with(|| left.compare(&right)),
+        })
+    }
+
+    fn sort_key(&self, column: usize, row: usize, numeric: bool, prefix: usize) -> SortKey<'_> {
+        match self.data.long(column, row) {
+            Some(cell) if !numeric => SortKey::long(cell, prefix),
+            _ => SortKey::new(self.get_cell_value(column, row), numeric),
+        }
+    }
+
     /// Same order as `par_sort_by(compare_rows)`. `compare_rows` ends on the
     /// row index, so the order is total and an unstable sort is safe.
     pub(super) fn sort_indices(&self, indices: &mut [usize], sort: &[PreparedSort]) {
         let (first, rest) = (&sort[0], &sort[1..]);
+        let prefix = (PREFIX_BYTES / indices.len().max(1)).clamp(16, LONG_BYTES);
         let mut keyed = indices
             .par_iter()
             .map(|&row| {
                 (
-                    SortKey::new(
-                        self.get_cell_value(first.column_index, row),
-                        first.numeric_strings,
-                    ),
+                    self.sort_key(first.column_index, row, first.numeric_strings, prefix),
                     row,
                 )
             })

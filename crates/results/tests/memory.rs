@@ -116,7 +116,7 @@ fn measure(
             })
             .unwrap();
     }
-    store.finalize();
+    store.finalize().unwrap();
     let held = LIVE.load(Relaxed) - live;
     let taken = footprint().saturating_sub(before);
     let mb = |bytes: usize| bytes as f64 / (1 << 20) as f64;

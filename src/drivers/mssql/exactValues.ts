@@ -240,6 +240,29 @@ export function exactReadValue(tedious: ReadValue): ReadValue {
   };
 }
 
+const EXACT_TYPES = new Set(['decimal', 'numeric', 'money', 'smallmoney', 'datetime', 'smalldatetime', 'date', 'time', 'datetime2', 'datetimeoffset']);
+
+/**
+ * Checks the first value of every column that has to be exact. If tedious ever stops looking up the function
+ * replaced below, numbers would lose digits without a sign of it: then the query fails instead.
+ */
+export function exactnessCheck(columns: readonly { readonly name: string; readonly type?: string }[]): (row: readonly unknown[]) => void {
+  let unchecked = columns.flatMap((column, index) => (EXACT_TYPES.has(column.type ?? '') ? [index] : []));
+  return (row) => {
+    if (unchecked.length === 0) {
+      return;
+    }
+
+    unchecked = unchecked.filter((index) => {
+      const value = row[index];
+      if (typeof value === 'number' || value instanceof Date) {
+        throw new Error(`The SQL Server column "${columns[index]!.name}" could not be read exactly. Convert it to text in the query, for example CAST(... AS varchar(50)).`);
+      }
+      return value === null || value === undefined;
+    });
+  };
+}
+
 let installed = false;
 
 /** Process-wide and idempotent: tedious offers no per-connection hook. */

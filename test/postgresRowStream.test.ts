@@ -1,24 +1,16 @@
 import { EventEmitter } from 'node:events';
 
-import type Cursor from 'pg-cursor';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
+import type { PostgresCursor } from '../src/drivers/postgres/cursor';
 import { MAX_QUEUED_BYTES } from '../src/drivers/postgres/rows';
 
 /**
- * Drives the real pg-cursor from a fake server that sends a row per turn of the event loop and, like a
+ * Drives the real cursor from a fake server that sends a row per turn of the event loop and, like a
  * socket, sends nothing while paused.
  */
 class FakeServer extends EventEmitter {
-  cursor!: Cursor<unknown[]> & {
-    readonly _rows: unknown[];
-    submit(connection: unknown): void;
-    handleRowDescription(message: object): void;
-    handleDataRow(message: object): void;
-    handlePortalSuspended(): void;
-    handleCommandComplete(message: object): void;
-    handleReadyForQuery(): void;
-  };
+  cursor!: PostgresCursor;
   sent = 0;
   paused = false;
   private resumed: (() => void) | undefined;
@@ -35,27 +27,26 @@ class FakeServer extends EventEmitter {
   flush(): void {}
   close(): void {}
 
-  execute({ rows }: { rows: number }): void {
-    void this.send(rows);
+  execute({ rows }: { rows: string }): void {
+    void this.send(Number(rows));
   }
 
   sync(): void {
-    setImmediate(() => this.emit('readyForQuery'));
+    setImmediate(() => this.cursor.handleReadyForQuery());
   }
 
   private async send(rows: number): Promise<void> {
-    if (this.sent === 0) this.cursor.handleRowDescription({ fields: [{ name: 'v', dataTypeID: 25 }] });
+    if (this.sent === 0) this.cursor.handleRowDescription({ fields: [{ name: 'v', dataTypeID: 25 }] as never });
     for (let i = 0; i < rows && this.sent < total; i += 1) {
       await new Promise((resolve) => setImmediate(resolve));
       if (this.paused) await new Promise<void>((resolve) => { this.resumed = resolve; });
       this.cursor.handleDataRow({ fields: [this.sent < narrow ? `${this.sent++}:` : `${this.sent++}:${value}`] });
-      held = Math.max(held, this.cursor._rows.length);
+      held = Math.max(held, (this.cursor as unknown as { rows: unknown[] }).rows.length);
     }
     if (this.sent < total) {
       this.cursor.handlePortalSuspended();
     } else {
-      this.cursor.handleCommandComplete({ text: 'SELECT' });
-      this.cursor.handleReadyForQuery();
+      this.cursor.handleCommandComplete();
     }
   }
 }
@@ -73,7 +64,7 @@ class FakeClient extends EventEmitter {
   query(query: unknown): unknown {
     if (typeof query === 'object' && query !== null && 'submit' in query) {
       server.cursor = query as FakeServer['cursor'];
-      server.cursor.submit(server);
+      server.cursor.submit(server as never);
       return query;
     }
     const text = typeof query === 'string' ? query : (query as { text: string }).text;
@@ -150,8 +141,8 @@ describe('PostgreSQL rows handed over while they arrive', () => {
     }
     expect(ids).toEqual([...Array(6_000).keys()].map(String));
     expect(server.paused).toBe(false);
-    // pg-cursor would otherwise keep every row of a read until the read ends.
-    expect(held).toBe(1);
+    // The cursor must not keep the rows of a read until the read ends.
+    expect(held).toBe(0);
   });
 
   it('names the columns when wide rows fill a page before the first read has ended', async () => {

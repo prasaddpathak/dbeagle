@@ -1,4 +1,3 @@
-import Cursor from 'pg-cursor';
 import {
   Client,
   DatabaseError,
@@ -8,7 +7,6 @@ import {
   type FieldDef,
   type PoolConfig,
   type PoolClient,
-  type QueryArrayResult,
 } from 'pg';
 
 import type {
@@ -18,7 +16,11 @@ import type {
   QueryResult,
 } from '../interfaces';
 import { CANCEL_GRACE_MS } from '../deadlines';
+import type { CursorResult, PostgresCursor } from './cursor';
 import { PostgresClientGuard } from './guard';
+import { POSTGRES_TYPES } from './types';
+
+export { POSTGRES_TYPES };
 
 export type PostgresConnectionConfig = Extract<ConnectionConfig, { readonly driver: 'postgres' }>;
 export type PostgresDatabaseConnection = DatabaseConnection & {
@@ -65,7 +67,7 @@ export interface ActivePostgresQuery {
 
 export interface CursorReadResult {
   readonly rows: readonly (readonly unknown[])[];
-  readonly result: QueryArrayResult<unknown[]>;
+  readonly result: CursorResult;
 }
 
 export interface PostgresBoundedQueryRequest extends BoundedQueryRequest {
@@ -78,24 +80,6 @@ const POSTGRES_TYPE_NAMES = new Map<number, string>(
     name.startsWith('_') ? `${name.slice(1).toLowerCase()}[]` : name.toLowerCase(),
   ]),
 );
-
-// vertica-nodejs overwrites parsers in the pg-types registry it shares with pg, under its own type ids.
-// Two of them are PostgreSQL's bool (16) and bytea (17), so PostgreSQL clients bring their own.
-const OWN_TEXT_PARSERS = new Map<number, (value: string) => unknown>([
-  [pgTypes.builtins.BOOL, (value) => value === 't'],
-  // Kept as the server's \x hex text: a Buffer would reach results as base64.
-  [pgTypes.builtins.BYTEA, (value) => value],
-  // A Date shifts days and drops microseconds; keep the server's text.
-  [pgTypes.builtins.DATE, (value) => value],
-  [pgTypes.builtins.TIMESTAMP, (value) => value],
-  [pgTypes.builtins.TIMESTAMPTZ, (value) => value],
-]);
-
-export const POSTGRES_TYPES: NonNullable<ClientConfig['types']> = {
-  getTypeParser: ((oid: number, format?: 'text' | 'binary') =>
-    (format === 'binary' ? undefined : OWN_TEXT_PARSERS.get(oid))
-      ?? pgTypes.getTypeParser(oid, format as 'text')) as NonNullable<ClientConfig['types']>['getTypeParser'],
-};
 
 export function requirePostgresConnectionConfig(config: ConnectionConfig): PostgresConnectionConfig {
   if (config.driver !== 'postgres') {
@@ -288,7 +272,7 @@ export function normalizePostgresError(
   return error instanceof Error ? error : new Error('The PostgreSQL query failed.');
 }
 
-export async function safeCloseCursor(cursor: Cursor<unknown[]> | undefined): Promise<void> {
+export async function safeCloseCursor(cursor: PostgresCursor | undefined): Promise<void> {
   if (!cursor) {
     return;
   }
@@ -301,21 +285,16 @@ export async function safeCloseCursor(cursor: Cursor<unknown[]> | undefined): Pr
 }
 
 export function readCursor(
-  cursor: Cursor<unknown[]>,
+  cursor: PostgresCursor,
   maxRows: number,
 ): Promise<CursorReadResult> {
   return new Promise((resolve, reject) => {
     cursor.read(maxRows, (error, rows, result) => {
       if (error) {
         reject(error);
-        return;
+      } else {
+        resolve({ rows, result });
       }
-
-      // The cursor keeps its array until the next read; emptied, handed-over rows can be collected.
-      resolve({
-        rows: rows.splice(0),
-        result: result as QueryArrayResult<unknown[]>,
-      });
     });
   });
 }

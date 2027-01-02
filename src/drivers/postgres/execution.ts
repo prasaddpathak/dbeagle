@@ -1,7 +1,5 @@
 import { randomUUID } from 'node:crypto';
 
-import Cursor from 'pg-cursor';
-
 import type {
   DatabaseConnection,
   QueryResult,
@@ -28,6 +26,7 @@ import {
   toQueryStats,
 } from './shared';
 import { CLOSE_DEADLINE_MS, settlesWithin } from '../deadlines';
+import { PostgresCursor } from './cursor';
 import { PostgresClientGuard } from './guard';
 import { clampFetchSize, nextFetchSize, rowBytes, type BatchSize } from './batches';
 import { RowQueue } from './rows';
@@ -57,7 +56,7 @@ async function serve<T>(session: PostgresClientGuard, active: ActivePostgresQuer
 async function readBatch(
   session: PostgresClientGuard,
   active: ActivePostgresQuery,
-  cursor: Cursor<unknown[]>,
+  cursor: PostgresCursor,
   requested: number,
   maxBytes: number,
   queue: RowQueue,
@@ -74,16 +73,10 @@ async function readBatch(
     fields = result.fields;
     queue.fields ??= fields;
     rows += 1;
-    // pg-cursor also collects every row of a read for its callback. It adds this one after this event, so
-    // taking the one before out here leaves it one row at most.
-    const collected = (cursor as unknown as { readonly _rows?: unknown[] | null })._rows;
-    if (collected?.length) {
-      collected.pop();
-    }
     queue.push(row, size);
     if (bytes > maxBytes && !overQuota) {
       overQuota = true;
-      session.abandon(new Error('Result memory quota reached.'));
+      session.abandon(new Error('Result size limit reached.'));
     }
   };
 
@@ -150,7 +143,7 @@ function releaseSession(
   }
 }
 
-async function closeQuery(guard: PostgresClientGuard, cursor: Cursor<unknown[]> | undefined): Promise<void> {
+async function closeQuery(guard: PostgresClientGuard, cursor: PostgresCursor | undefined): Promise<void> {
   if (!cursor || guard.broken) {
     return;
   }
@@ -172,7 +165,7 @@ export async function* streamPostgresQuery(options: {
   const startedAt = Date.now();
   const queryId = randomUUID();
   let guard: PostgresClientGuard | undefined;
-  let cursor: Cursor<unknown[]> | undefined;
+  let cursor: PostgresCursor | undefined;
   /** The one read on its way; the next is sent as soon as it has been counted. */
   let reading: { readonly batch: Promise<Batch>; done: boolean } | undefined;
   let aheadFailed = false;
@@ -200,7 +193,7 @@ export async function* streamPostgresQuery(options: {
     state.active.add(session);
     await serve(session, query, () => applySessionSettings(client, state, request.timeoutSeconds));
     throwIfStopped(lifecycle, request.timeoutSeconds, query);
-    cursor = client.query(new Cursor<unknown[]>(request.sql, undefined, { rowMode: 'array' }));
+    cursor = client.query(new PostgresCursor(request.sql));
     const activeCursor = cursor;
     const { pageSize } = request;
     // One row past maxRows is what tells the caller that the result was cut short.
@@ -213,7 +206,7 @@ export async function* streamPostgresQuery(options: {
     let columns: ReturnType<typeof toColumns> = [];
     let pageNumber = 0;
     let rowCount = 0;
-    const rows = new RowQueue(pageSize, session);
+    const rows = new RowQueue(pageSize, activeCursor);
     queue = rows;
     // A server blocked on an unread socket only acts on a cancel once the socket is read again.
     void lifecycle.requested.then(() => rows.close());
@@ -298,7 +291,7 @@ export async function* streamPostgresQuery(options: {
       }
 
       if (overQuota && rows.length === 0) {
-        throw new Error('Result memory quota reached. Release results or reduce maxRows.');
+        throw new Error('Result size limit reached. Release other results, or select fewer rows or columns.');
       }
 
       pageNumber += 1;
@@ -350,7 +343,7 @@ export async function runBoundedPostgresQuery(options: {
   const startedAt = Date.now();
   const queryId = randomUUID();
   let guard: PostgresClientGuard | undefined;
-  let cursor: Cursor<unknown[]> | undefined;
+  let cursor: PostgresCursor | undefined;
   const lifecycle = createQueryLifecycle(
     undefined,
     request.timeoutSeconds,
@@ -373,7 +366,7 @@ export async function runBoundedPostgresQuery(options: {
     await serve(session, active, () => applySessionSettings(client, state, request.timeoutSeconds));
     throwIfStopped(lifecycle, request.timeoutSeconds, active);
     cursor = client.query(
-      new Cursor<unknown[]>(request.sql, request.values ? [...request.values] : undefined, { rowMode: 'array' }),
+      new PostgresCursor(request.sql, request.values),
     );
     const activeCursor = cursor;
 

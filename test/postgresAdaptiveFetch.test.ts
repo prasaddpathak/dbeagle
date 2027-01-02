@@ -37,6 +37,9 @@ class FakeCursor extends EventEmitter {
   close(): Promise<void> {
     return Promise.resolve();
   }
+
+  pause(): void {}
+  resume(): void {}
 }
 
 class FakeClient extends EventEmitter {
@@ -63,7 +66,7 @@ vi.mock('pg', () => ({
   DatabaseError: class extends Error {},
   types: { builtins: { INT4: 23 } },
 }));
-vi.mock('pg-cursor', () => ({ default: FakeCursor }));
+vi.mock('../src/drivers/postgres/cursor', () => ({ PostgresCursor: FakeCursor }));
 
 const settings = { host: 'h', port: 5432, database: 'bench', user: 'u', ssl: false, timeoutSeconds: 0 };
 
@@ -187,7 +190,7 @@ describe('PostgreSQL adaptive fetch', () => {
       for await (const page of driver.stream(connection, { kind: 'stream', sql: 'SELECT n', pageSize: 100, maxBytes: 150_000 })) {
         seen.push(...page.rows.map((row) => row[0]));
       }
-    })()).rejects.toThrow('Result memory quota reached');
+    })()).rejects.toThrow('Result size limit reached');
     expect(destroyed).toBe(1);
     expect(seen.length).toBeGreaterThan(150);
     expect(seen.length).toBeLessThan(700);
@@ -293,7 +296,7 @@ describe('runtime limits with adaptive fetch', () => {
   it('fails at the result quota with the same page granularity', async () => {
     // Each page of 100 small numbers is a few hundred bytes of JSON.
     const result = await run(100_000, { pageSize: 100 }, { maxResultBytes: 10_000 });
-    expect(result).toMatchObject({ status: 'failed', error: expect.stringContaining('Result memory quota reached') });
+    expect(result).toMatchObject({ status: 'failed', error: expect.stringContaining('Result size limit reached') });
     expect(result.rowCount % 100).toBe(0);
     expect(result.rowCount).toBeGreaterThan(1_000);
   });

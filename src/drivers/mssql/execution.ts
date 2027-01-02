@@ -25,6 +25,7 @@ import {
   toQueryStats,
   toTimeoutMs,
 } from './shared';
+import { exactnessCheck } from './exactValues';
 import { executeRequest } from './runtime';
 import { rowWeight } from '../mysql/rows';
 import { PAGE_BYTES } from '../postgres/batches';
@@ -77,6 +78,7 @@ export async function* streamMssqlQuery(options: {
     let currentPage: QueryRow[] = [];
     let readyPage: QueryRow[] | undefined;
     let currentBytes = 0;
+    let checkExact = exactnessCheck([]);
     cancelActiveRequest = async () => {
       if (cancelRequested || !requestStarted || pooledConnection.closed) {
         return;
@@ -169,6 +171,7 @@ export async function* streamMssqlQuery(options: {
       }
 
       columns = toColumns(Array.isArray(metadata) ? metadata as readonly TediousColumnMetadata[] : Object.values(metadata));
+      checkExact = exactnessCheck(columns);
     });
 
     requestHandle.on('row', (row) => {
@@ -177,6 +180,13 @@ export async function* streamMssqlQuery(options: {
       }
 
       const values = toQueryRow(row);
+      try {
+        checkExact(values);
+      } catch (error) {
+        finishWithError(error);
+        void cancelActiveRequest().catch(() => undefined);
+        return;
+      }
       currentPage.push(values);
       currentBytes += rowWeight(values);
 
