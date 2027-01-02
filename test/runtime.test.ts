@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi, type Mock } from 'vitest';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { DBeagleRuntime } from '../src/runtime/runtime';
+import { DBeagleRuntime, storageFromEnvironment } from '../src/runtime/runtime';
 import { DriverRegistry } from '../src/drivers/registry';
 import type { DatabaseDriver } from '../src/drivers/interfaces';
 import type { NativeBinding } from '../src/native/types';
@@ -105,6 +105,52 @@ describe('headless runtime', () => {
     const start = await runtime.invoke('query.start', { connectionId: 'test', sql: 'select 1' }) as { queryId: string };
     expect(await finish(runtime, start.queryId)).toMatchObject({ status: 'failed', rowCount: 0 });
     await expect(runtime.invoke('query.start', { connectionId: 'test', sql: 'select 1' })).rejects.toThrow('Result quota');
+  });
+  it('bounds a page by bytes only when asked, and reads long cells in parts', async () => {
+    const { runtime, stores } = await setup();
+    const { queryId } = await runtime.invoke('query.start', { connectionId: 'test', sql: 'select 1' }) as { queryId: string };
+    await finish(runtime, queryId);
+    const bounded = { columns: [], rows: [], clipped: [], more: true };
+    const store = Object.assign(stores[0]!, { boundedPage: vi.fn(async () => bounded), cellText: vi.fn(() => ({ text: 'x', bytes: 9, next: 1 })) });
+    expect(await runtime.invoke('result.page', { queryId, offset: 1, limit: 2 })).toMatchObject({ rows: [[2], [3]] });
+    expect(store.boundedPage).not.toHaveBeenCalled();
+    const options = { sort: [{ column: 0 }] };
+    expect(await runtime.invoke('result.page', { queryId, offset: 1, limit: 2, maxBytes: 4 << 20, options })).toBe(bounded);
+    expect(store.boundedPage).toHaveBeenCalledWith(1, 2, 4 << 20, options);
+    await expect(runtime.invoke('result.page', { queryId, maxBytes: 9 << 20 })).rejects.toThrow('integer');
+    expect(await runtime.invoke('result.cell', { queryId, row: 7, column: 0, start: 3 })).toMatchObject({ next: 1 });
+    expect(store.cellText).toHaveBeenCalledWith(0, 7, 3, 1 << 20);
+    for (const missing of [{ row: 7 }, { column: 0 }, { row: -1, column: 0 }]) {
+      await expect(runtime.invoke('result.cell', { queryId, ...missing })).rejects.toThrow();
+    }
+  });
+  it('reports what a result takes, and lets other requests run while it is exported', async () => {
+    const { runtime, stores } = await setup();
+    const { queryId } = await runtime.invoke('query.start', { connectionId: 'test', sql: 'select 1' }) as { queryId: string };
+    await finish(runtime, queryId);
+    let written!: (rows: number) => void;
+    const store = Object.assign(stores[0]!, { usage: () => ({ memoryBytes: 5, diskBytes: 6 }), exportAsync: vi.fn(() => new Promise<number>(resolve => { written = resolve; })) });
+    expect(await runtime.invoke('result.stats', { queryId })).toMatchObject({ memoryBytes: 5, diskBytes: 6, storage: 'disk', columnCount: 1 });
+    const exporting = runtime.invoke('result.export', { queryId, format: 'json', path: '/tmp/x.json' });
+    expect(await runtime.invoke('query.status', { queryId })).toMatchObject({ status: 'completed' });
+    written(3);
+    expect(await exporting).toMatchObject({ rowCount: 3 });
+    expect(store.exportAsync).toHaveBeenCalledWith(path.resolve('/tmp/x.json'), 'json', undefined);
+  });
+  it('fails a query whose last rows cannot be stored instead of completing it', async () => {
+    const { runtime, stream, stores } = await setup();
+    stream.mockImplementation(async function* () {
+      yield { columns: [{ name: 'n' }], rows: [[1]], pageNumber: 0, isLast: false };
+      stores[0]!.finalize.mockImplementation(() => { throw new Error('The disk is too full to keep this result.'); });
+    });
+    const { queryId } = await runtime.invoke('query.start', { connectionId: 'test', sql: 'select 1' }) as { queryId: string };
+    expect(await finish(runtime, queryId)).toMatchObject({ status: 'failed', error: expect.stringContaining('disk is too full') });
+    expect(stores[0]!.finalize).toHaveBeenCalledOnce();
+  });
+  it('reads storage limits in megabytes from the environment and rejects anything else', () => {
+    expect(storageFromEnvironment({})).toBeUndefined();
+    expect(storageFromEnvironment({ DBEAGLE_RESULT_MEMORY_MB: '64', DBEAGLE_RESULT_DISK_MB: ' 0 ' })).toEqual({ memoryBytes: 64 << 20, diskBytes: 0 });
+    for (const bad of ['-1', '1.5', 'many']) expect(() => storageFromEnvironment({ DBEAGLE_RESULT_DISK_MB: bad })).toThrow('whole number');
   });
   it('bounds agent requests centrally and denies results after opt-in is revoked', async () => {
     const { runtime: human, dataDir } = await setup();
