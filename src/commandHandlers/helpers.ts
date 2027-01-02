@@ -6,32 +6,6 @@ import type { StoredConnectionConfig } from '../types/connections';
 import { getConnectionCatalog, getConnectionNetworkLocation } from '../types/connections';
 import type { CommandRegistrationDependencies, ConnectionSelectionArg, ConnectionTreeRefreshArg, TablePreviewArg } from './types';
 
-export function formatDuration(milliseconds: number | undefined): string {
-  if (milliseconds === undefined) {
-    return 'unknown time';
-  }
-
-  if (milliseconds < 1000) {
-    return `${milliseconds}ms`;
-  }
-
-  return `${(milliseconds / 1000).toFixed(2)}s`;
-}
-
-export function formatPreview(rows: readonly (readonly unknown[])[], columns: readonly { name: string }[]): string {
-  if (rows.length === 0 || columns.length === 0) {
-    return 'No rows returned.';
-  }
-
-  const header = columns.map((column) => column.name).join(' | ');
-  const body = rows
-    .slice(0, 3)
-    .map((row) => row.map((value) => (value === null ? 'NULL' : String(value))).join(' | '))
-    .join('\n');
-
-  return `${header}\n${body}`;
-}
-
 export function isLikelySqlDocument(document: TextDocument): boolean {
   return getSupportedSqlLanguageIds().includes(document.languageId);
 }
