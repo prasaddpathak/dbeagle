@@ -21,10 +21,6 @@ export class DriverRegistry {
     return this.drivers.get(driverId);
   }
 
-  has(driverId: DriverId): boolean {
-    return this.drivers.has(driverId);
-  }
-
   list(): readonly DatabaseDriver[] {
     return [...this.drivers.values()];
   }
