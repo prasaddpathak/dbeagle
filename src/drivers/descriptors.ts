@@ -1,12 +1,6 @@
 import type { SqlDialect } from '../sql/types';
 import type { ConnectionDriverId } from '../types/connections';
 
-export interface DriverNamespaceDescriptor {
-  readonly catalogTerm: string;
-  readonly schemaTerm: string;
-  readonly notes: string;
-}
-
 export interface DriverConnectionFormDescriptor {
   readonly supported: boolean;
   readonly catalogLabel: string;
@@ -29,7 +23,6 @@ export interface DriverDescriptor {
   readonly defaultPort: number;
   readonly defaultSsl: boolean;
   readonly supportedLanguageIds: readonly string[];
-  readonly namespace: DriverNamespaceDescriptor;
   readonly connectionForm: DriverConnectionFormDescriptor;
 }
 
@@ -41,11 +34,6 @@ const DRIVER_DESCRIPTOR_LIST: readonly DriverDescriptor[] = [
     defaultPort: 8080,
     defaultSsl: false,
     supportedLanguageIds: ['sql', 'trino'],
-    namespace: {
-      catalogTerm: 'catalog',
-      schemaTerm: 'schema',
-      notes: 'Trino naturally exposes catalogs and schemas, so DBeagle uses the shared model directly.',
-    },
     connectionForm: {
       supported: true,
       catalogLabel: 'Catalog',
@@ -68,11 +56,6 @@ const DRIVER_DESCRIPTOR_LIST: readonly DriverDescriptor[] = [
     defaultPort: 5432,
     defaultSsl: false,
     supportedLanguageIds: ['sql', 'postgres'],
-    namespace: {
-      catalogTerm: 'database',
-      schemaTerm: 'schema',
-      notes: 'Each connection targets one PostgreSQL database. DBeagle maps that database into the shared catalog slot and keeps schemas as-is.',
-    },
     connectionForm: {
       supported: true,
       catalogLabel: 'Database',
@@ -93,11 +76,6 @@ const DRIVER_DESCRIPTOR_LIST: readonly DriverDescriptor[] = [
     defaultPort: 3306,
     defaultSsl: false,
     supportedLanguageIds: ['sql', 'mysql'],
-    namespace: {
-      catalogTerm: 'database',
-      schemaTerm: 'database',
-      notes: 'MySQL treats schemas and databases as the same namespace. DBeagle reuses the shared tree by mapping each database into both the catalog and schema slots.',
-    },
     connectionForm: {
       supported: true,
       catalogLabel: 'Database',
@@ -118,11 +96,6 @@ const DRIVER_DESCRIPTOR_LIST: readonly DriverDescriptor[] = [
     defaultPort: 1433,
     defaultSsl: false,
     supportedLanguageIds: ['sql', 'mssql', 'tsql'],
-    namespace: {
-      catalogTerm: 'database',
-      schemaTerm: 'schema',
-      notes: 'SQL Server databases and schemas map cleanly onto the shared catalog and schema slots.',
-    },
     connectionForm: {
       supported: true,
       catalogLabel: 'Database',
@@ -143,11 +116,6 @@ const DRIVER_DESCRIPTOR_LIST: readonly DriverDescriptor[] = [
     defaultPort: 5433,
     defaultSsl: false,
     supportedLanguageIds: ['sql'],
-    namespace: {
-      catalogTerm: 'database',
-      schemaTerm: 'schema',
-      notes: 'Vertica follows a database/schema hierarchy that fits the shared model.',
-    },
     connectionForm: {
       supported: true,
       catalogLabel: 'Database',
@@ -169,10 +137,6 @@ const DRIVER_DESCRIPTORS = new Map<ConnectionDriverId, DriverDescriptor>(
 
 export const DEFAULT_DRIVER_ID: ConnectionDriverId = 'trino';
 export const DEFAULT_SQL_DIALECT: SqlDialect = 'ansi';
-
-export function getDefaultDriverDescriptor(): DriverDescriptor {
-  return getDriverDescriptor(DEFAULT_DRIVER_ID);
-}
 
 export function getDefaultConnectionFormDriverId(): ConnectionDriverId {
   return DRIVER_DESCRIPTOR_LIST.find((descriptor) => descriptor.connectionForm.supported)?.id ?? DEFAULT_DRIVER_ID;
@@ -207,10 +171,6 @@ export function supportsConnectionForm(driverId: ConnectionDriverId): boolean {
 
 export function getDriverConnectionFormDescriptor(driverId: ConnectionDriverId): DriverConnectionFormDescriptor {
   return getDriverDescriptor(driverId).connectionForm;
-}
-
-export function getDriverNamespaceDescriptor(driverId: ConnectionDriverId): DriverNamespaceDescriptor {
-  return getDriverDescriptor(driverId).namespace;
 }
 
 export function getSupportedSqlLanguageIds(): readonly string[] {
