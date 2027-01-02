@@ -13,6 +13,7 @@ const DRAIN_MS = 2_000;
 export async function serveStdio(runtime: RuntimeEndpoint, input: Readable = process.stdin, output: Writable = process.stdout): Promise<void> {
   const pending = new Set<Promise<void>>();
   let buffered = '';
+  let skipping = false;
   input.setEncoding('utf8');
   const send = async (value: unknown) => {
     let text = JSON.stringify(value);
@@ -30,7 +31,13 @@ export async function serveStdio(runtime: RuntimeEndpoint, input: Readable = pro
         const line = buffered.slice(0, newline);
         buffered = buffered.slice(newline + 1);
         if (!line.trim()) continue;
-        if (Buffer.byteLength(line) > MAX_RPC_BYTES) throw new Error('Request exceeds transport limit.');
+        if (skipping) { skipping = false; continue; }
+        if (Buffer.byteLength(line) > MAX_RPC_BYTES) {
+          // Oversized requests get a per-request error, never a dead runtime:
+          // the id is unknowable without parsing megabytes, so answer null.
+          await send({ jsonrpc: '2.0', id: null, error: { code: -32600, message: 'Request exceeds transport limit.' } });
+          continue;
+        }
         let value: unknown;
         try { value = JSON.parse(line); }
         catch { await send({ jsonrpc: '2.0', id: null, error: { code: -32700, message: 'Invalid JSON.' } }); continue; }
@@ -39,7 +46,13 @@ export async function serveStdio(runtime: RuntimeEndpoint, input: Readable = pro
         pending.add(task);
         void task.finally(() => pending.delete(task)).catch(() => undefined);
       }
-      if (Buffer.byteLength(buffered) > MAX_RPC_BYTES) throw new Error('Request exceeds transport limit.');
+      if (Buffer.byteLength(buffered) > MAX_RPC_BYTES) {
+        await send({ jsonrpc: '2.0', id: null, error: { code: -32600, message: 'Request exceeds transport limit.' } });
+        // Drop the poisoned partial frame; everything up to the next newline
+        // is the rest of the same oversized line.
+        buffered = '';
+        skipping = true;
+      }
     }
     await settlesWithin(Promise.allSettled(pending), DRAIN_MS);
   } finally {

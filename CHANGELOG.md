@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## Unreleased
 
+### Fixed
+
+- a request larger than the 8 MB transport bound no longer ends the runtime; it is answered with an error and later requests are served as before
+
 ## [0.4.0] - 2027-01-02
 
 ### Added
