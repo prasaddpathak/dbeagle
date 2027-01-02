@@ -16,6 +16,3 @@ serde = { version = "1.0", features = ["derive"] }
 # Nested values are kept as JSON text, so a float has to come back exactly.
 serde_json = { version = "1.0", features = ["float_roundtrip"] }
 tempfile = "3.20"
-
-[dev-dependencies]
-tempfile = "3.20"
